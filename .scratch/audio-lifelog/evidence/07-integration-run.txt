@@ -1,0 +1,60 @@
+AUD-001-07 — integrated lifecycle run log (real captured output)
+
+Environment
+  Worktree: /home/ubuntu/Personal Projects/Audio-Lifelog-wt07
+  Branch: ticket/07-lifecycle-integration
+  Host date: 2026-11-22T21:07:12Z (JUnit XML timestamps)
+  Build: ./gradlew --offline clean assembleDebug testDebugUnitTest --no-daemon
+  Result: BUILD SUCCESSFUL — 17 suites, 82 tests, 0 failures, 0 errors
+  JDK: /usr/lib/jvm/java-17-openjdk-arm64 (OpenJDK 17.0.21.1)
+  SDK: /home/ubuntu/Android/Sdk (API 34 platform only)
+
+Evidence class: JVM + Robolectric. No device and no emulator/system image is
+available on this host. The traces below are copied verbatim from the JUnit
+XML <system-out> of the named test classes. They are NOT on-device evidence.
+
+1) com.audio.lifelog.integration.LifelogIntegrationTest (pure JVM, real wiring
+   of the domain, fusion, audio and haptics modules with fake seams)
+TRACE face-down t=0..3 | state=RECORDING | commands=[START] | cues=[DOUBLE_PULSE] | session=ses-1 | opus=1 | json=0
+TRACE repeat face-down t=3.5..4 | state=RECORDING | commands=[] | cues=[] | session=ses-1 | opus=1 | json=0
+TRACE lift t=4.5 | state=SUSPENDED | commands=[PAUSE] | cues=[] | session=ses-1 | opus=1 | json=0
+TRACE repeat lift t=5..5.5 | state=SUSPENDED | commands=[] | cues=[] | session=ses-1 | opus=1 | json=0
+TRACE replace t=6..9 | state=RECORDING | commands=[RESUME] | cues=[SINGLE_PULSE] | session=ses-1 | opus=1 | json=0
+TRACE disarm while recording | state=DISARMED | commands=[STOP] | cues=[LONG_BUZZ] | session=null | opus=1 | json=1
+TRACE final | state=DISARMED | commands=[start, pause, resume, stop] | session=ses-1 | files=[LIFELOG_20231114_221323_ses-1_part01.opus, LIFELOG_20231114_221323_ses-1_part01.json] | writtenJson=1
+
+   Additional assertions in the same class (not printed as trace lines):
+   - lift_pausesWithinOneSensorEventCycle: PAUSE is emitted by the orientation
+     event of the first lift reading; the measured wall time from injecting
+     that reading to observing PAUSE was <= 500 ms (0 ms measured, no sleep).
+   - replacementBeforeThirtySeconds_resumesSameFileWithoutCreatingASecond:
+     same session id, one started file, one .opus, zero .json while resumed.
+   - absencePastThirtySeconds_finalizesOnceAndWritesMetadataOnce: one
+     MetadataWritten effect, one finalized part, one .opus, one .json, with
+     pauseCount=1 and fileSize equal to the real fake-written file length.
+
+2) com.audio.lifelog.ServiceLifecycleIntegrationTest (Robolectric, real service
+   construction with injected android.hardware.SensorEvent values and a
+   test-only MediaRecorder double that creates an empty file and logs commands)
+TRACE service destroyed | state=DISARMED | commands=[start, stop] | opus=1 | json=1 | notification=null
+TRACE service face-down | state=RECORDING | commands=[start] | opus=1 | json=0 | notification=Recording — audio session in progress
+TRACE service lifted | state=SUSPENDED | commands=[start, pause] | opus=1 | json=0 | notification=Recording paused — replace the phone within 30 s
+TRACE service replaced | state=RECORDING | commands=[start, pause, resume] | opus=1 | json=0 | notification=Recording — audio session in progress
+TRACE service finalized | state=DISARMED | commands=[start, pause, resume, stop] | opus=1 | json=1 | notification=Disarmed — sensors off
+TRACE service timed out | state=IDLE | commands=[start, pause, stop] | opus=1 | json=1 | notification=Armed — waiting for face-down placement
+
+   Vibrator patterns were asserted at each live transition through
+   ShadowVibrator: double {0,120,120,120}, single {0,120}, long {0,600}.
+   OnDestroy cancellation produced one STOP and one metadata file with no
+   duplicate write.
+
+Still device-only (not observed here, no evidence claimed):
+  - The acceptance item "full sequence reproducible on an emulator with
+    injected sensor events" requires an emulator run; only JVM/Robolectric
+    equivalents were executed.
+  - Real sensor timestamp base/cadence at SENSOR_DELAY_NORMAL and the <=500 ms
+    lift-to-pause latency against hardware delivery.
+  - Real MediaRecorder Opus/Ogg muxing on the selected OEM codec path.
+  - A physical vibrator, user vibration/Do Not Disturb settings, and haptic
+    perceptibility.
+  - Notification drawer rendering and Quick Settings tile interaction.

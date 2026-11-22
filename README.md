@@ -181,3 +181,49 @@ Capability note: `EncoderCapability.hasOpusEncoder()` is deliberately named for 
 actually answer. There is no public Ogg-muxing query; the production adapter infers Ogg support
 from a discoverable Opus encoder and fails safe to AAC-LC. Confirming real Ogg muxing on a device
 remains an open item for AUD-001-07.
+
+## Lifecycle integration (AUD-001-07)
+
+The single live wiring point is `integration/LifelogRuntime`: it owns one `DebounceStateMachine`,
+builds one `SensorFusionAdapter` over the injected `SensorEventSource`, and applies each
+`Transition` to the injected `AudioCaptureCoordinator` and `HapticCuePlayer`. Effects are applied
+in emission order, then `onClockTick()` is pumped once per event so the audio module's 60-minute
+rollover and metadata poll obligations are settled in one place. `LifelogForegroundService` is the
+only production constructor: it supplies the Android sensor sampler, `RecordingStore`,
+`SystemRecordingClock`, `AndroidMediaRecorderBackend`, `AndroidEncoderCapability` and
+`AndroidVibratorOutput`. `SensorListenerController` keeps its registration boundary and forwards
+raw `SensorEvent`s to the sampler; there is still no listener while DISARMED.
+
+Critique handovers settled here:
+
+- **Cancellation:** `onDestroy` injects a `TimerTick` and `DisarmEvent.DISARM`, so a session left
+  open by process teardown is finalized through the same domain path as a tile disarm. Domain
+  idempotence means a second disarm cannot emit a second STOP or metadata write.
+- **Threading:** every `LifelogRuntime` entry point is synchronized. Sensor callbacks and
+  arm/disarm intents cross the same monitor, so recorder commands are serialized; the notification
+  is refreshed once per sensor batch or command.
+- **Vibration settings:** `VIBRATE` is declared. Cues are advisory: if no vibrator is present the
+  runtime uses a no-op output and the lifecycle still completes. The OS remains free to suppress
+  vibration under user settings or Do Not Disturb; the app does not try to override that, and
+  there is no audio fallback for a missed cue.
+
+Verified on this host (JVM/Robolectric only — NOT device or emulator evidence):
+
+- `LifelogIntegrationTest` (5 tests), `PostureSensorSamplerTest` (1 test) and
+  `ServiceLifecycleIntegrationTest` (3 tests) drive fake sensor readings and injected
+  `SensorEvent`s through the real wiring and observe actual commands, haptic patterns, session ids
+  and files. The command sequence is exactly `start, pause, resume, stop` with no duplicates; a
+  lift pauses on the first posture event of the cycle; a replacement under 30 s reuses the same
+  file; an absence past 30 s writes one metadata JSON; DISARMED readings start nothing. The sampler
+  emits one coherent reading per complete sensor triple, so no fresh value is paired with stale
+  posture values.
+- `./gradlew --offline clean assembleDebug testDebugUnitTest` — BUILD SUCCESSFUL, 17 suites,
+  82 tests, 0 failures. The recorded run log is
+  `.scratch/audio-lifelog/evidence/07-integration-run.txt`.
+
+Still device/emulator-only: the acceptance item that requires an emulator run with injected
+sensor events; real sensor timestamp base/cadence and the hardware lift-to-pause latency; real
+MediaRecorder Ogg/Opus muxing on an OEM codec path; physical vibrator and user vibration settings;
+notification drawer and Quick Settings rendering. Robolectric's MediaRecorder double creates an
+empty file and logs commands — it encodes no audio and proves no codec claim.
+

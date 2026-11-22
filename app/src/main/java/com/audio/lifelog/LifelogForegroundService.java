@@ -5,26 +5,49 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.SystemClock;
+import android.os.Vibrator;
 
+import com.audio.lifelog.audiocapture.AndroidEncoderCapability;
+import com.audio.lifelog.audiocapture.AndroidMediaRecorderBackend;
+import com.audio.lifelog.audiocapture.AudioCaptureCoordinator;
+import com.audio.lifelog.audiocapture.RecorderConfigurationPolicy;
+import com.audio.lifelog.audiocapture.RecordingStore;
+import com.audio.lifelog.audiocapture.SystemRecordingClock;
 import com.audio.lifelog.debounce.ArmEvent;
 import com.audio.lifelog.debounce.DebounceStateMachine;
 import com.audio.lifelog.debounce.DisarmEvent;
 import com.audio.lifelog.debounce.DomainEvent;
-import com.audio.lifelog.debounce.Effect;
 import com.audio.lifelog.debounce.SessionMetadata;
 import com.audio.lifelog.debounce.State;
+import com.audio.lifelog.debounce.TimerTick;
 import com.audio.lifelog.debounce.Transition;
+import com.audio.lifelog.haptics.AndroidVibratorOutput;
+import com.audio.lifelog.haptics.HapticCuePlayer;
+import com.audio.lifelog.haptics.VibratorOutput;
+import com.audio.lifelog.integration.LifelogRuntime;
+import com.audio.lifelog.integration.PostureSensorSampler;
 import com.audio.lifelog.permissions.PermissionChecks;
 
 /**
- * Android adapter for the arm/disarm lifecycle. It owns one {@code DebounceStateMachine} and maps
- * each returned {@link Transition} to framework side effects. It is the only place that maps
- * domain state to "is the service in the foreground / are sensors registered / what does the
- * notification say"; arm and disarm decisions themselves stay in the pure domain module.
+ * Android adapter for the arm/disarm lifecycle and the single live construction point for the
+ * v0.0.1 modules. Domain decisions stay in {@link DebounceStateMachine}; this class maps platform
+ * sensor callbacks into the runtime and the resulting state into the foreground notification.
+ *
+ * <p><strong>Cancellation:</strong> {@code onDestroy} injects a domain disarm so an open session
+ * is finalized through the same path as a tile disarm. Domain idempotence prevents a second stop.
+ * <strong>Threading:</strong> sensor callbacks and command intents both enter {@link LifelogRuntime}'s
+ * synchronized boundary, so commands and effects are serialized; the notification is refreshed
+ * once per batch. <strong>Vibration settings:</strong> cues are advisory. The platform vibrator is
+ * used only when present; a missing motor degrades to a no-op rather than failing the lifecycle,
+ * and the OS remains free to suppress vibration under user settings or Do Not Disturb.
  */
 public final class LifelogForegroundService extends Service {
     public static final String ACTION_ARM = "com.audio.lifelog.action.ARM";
@@ -34,17 +57,26 @@ public final class LifelogForegroundService extends Service {
     private static final String CHANNEL_ID = "lifelog_armed";
     private static final int NOTIFICATION_ID = 1;
 
-    private DebounceStateMachine machine;
+    private LifelogRuntime runtime;
     private SensorListenerController sensors;
-    private SessionMetadata lastFinalizedSession;
+    private PostureSensorSampler sampler;
     private boolean foregrounded;
 
     @Override
     public void onCreate() {
         super.onCreate();
         createChannel();
-        machine = new DebounceStateMachine();
-        sensors = new SensorListenerController(this);
+        long originNanos = SystemClock.elapsedRealtimeNanos();
+        sampler = new PostureSensorSampler(originNanos, SystemClock::elapsedRealtimeNanos);
+        sensors = new SensorListenerController(this, this::onPostureEvent);
+
+        RecordingStore store = new RecordingStore(getFilesDir());
+        AudioCaptureCoordinator audio = new AudioCaptureCoordinator(store,
+                new AndroidMediaRecorderBackend(),
+                RecorderConfigurationPolicy.configure(new AndroidEncoderCapability()),
+                new SystemRecordingClock());
+        runtime = new LifelogRuntime(new DebounceStateMachine(), sampler, audio,
+                new HapticCuePlayer(vibratorOutput()));
     }
 
     @Override
@@ -62,18 +94,22 @@ public final class LifelogForegroundService extends Service {
 
         String action = intent == null ? ACTION_ARM : intent.getAction();
         boolean disarm = ACTION_DISARM.equals(action)
-                || (ACTION_TOGGLE.equals(action) && machine.state() != State.DISARMED);
+                || (ACTION_TOGGLE.equals(action) && runtime.state() != State.DISARMED);
         if (disarm) {
             // The tile sends TOGGLE; the domain decides what that means from the current state.
-            dispatch(DisarmEvent.DISARM);
+            runtime.dispatch(TimerTick.at(sampler.nowSeconds()));
+            runtime.dispatch(DisarmEvent.DISARM);
+            sensors.setArmed(false);
+            refreshNotification();
             stopSelf();
             return START_NOT_STICKY;
         }
 
-        dispatch(ArmEvent.ARM);
+        runtime.dispatch(ArmEvent.ARM);
+        sensors.setArmed(runtime.state() != State.DISARMED);
         if (!foregrounded) {
             try {
-                startForeground(NOTIFICATION_ID, buildNotification(machine.state()),
+                startForeground(NOTIFICATION_ID, buildNotification(runtime.state()),
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
                 foregrounded = true;
             } catch (SecurityException e) {
@@ -85,20 +121,17 @@ public final class LifelogForegroundService extends Service {
         return START_STICKY;
     }
 
-    /**
-     * The single public input seam for domain events. Callers (service actions today, posture
-     * readings in a later ticket) inject events; all state changes and side effects flow from the
-     * returned transition through {@link #apply}.
-     */
+    /** The single public input seam for domain events; all effects flow through the runtime. */
     public Transition dispatch(DomainEvent event) {
-        Transition transition = machine.onEvent(event);
-        apply(transition);
+        Transition transition = runtime.dispatch(event);
+        sensors.setArmed(runtime.state() != State.DISARMED);
+        refreshNotification();
         return transition;
     }
 
     /** Public state dump for status/tile callers and JVM observation; no internals exposed. */
     public State state() {
-        return machine.state();
+        return runtime.state();
     }
 
     /** Public safety observation: there must be no listener while {@link State#DISARMED}. */
@@ -108,37 +141,59 @@ public final class LifelogForegroundService extends Service {
 
     /** The domain's finalized-session record from the latest transition, if there was one. */
     public SessionMetadata lastFinalizedSession() {
-        return lastFinalizedSession;
+        return runtime.lastFinalizedSession();
     }
 
-    private void apply(Transition transition) {
-        for (Effect effect : transition.effects()) {
-            if (effect instanceof Effect.MetadataWritten) {
-                lastFinalizedSession = ((Effect.MetadataWritten) effect).metadata();
-            }
-            // Recorder commands and haptic cues are owned by tickets 05 and 06.
+    private void onPostureEvent(SensorEvent event) {
+        long timestampNanos = event.timestamp;
+        switch (event.sensor.getType()) {
+            case Sensor.TYPE_ACCELEROMETER:
+                sampler.onAccelerometer(event.values, timestampNanos);
+                break;
+            case Sensor.TYPE_GRAVITY:
+                sampler.onGravity(event.values, timestampNanos);
+                break;
+            case Sensor.TYPE_PROXIMITY:
+                sampler.onProximity(event.values, timestampNanos);
+                break;
+            default:
+                return;
         }
-        sensors.setArmed(machine.state() != State.DISARMED);
-        if (foregrounded) {
-            // Refresh on DISARMED too: never leave recording text on screen after a disarm,
-            // even for the instant before the service removes its notification in onDestroy.
-            refreshNotification();
+        runtime.pumpSensors();
+        refreshNotification();
+    }
+
+    private VibratorOutput vibratorOutput() {
+        Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+        if (vibrator == null || !vibrator.hasVibrator()) {
+            return pattern -> { };
         }
+        return new AndroidVibratorOutput(vibrator);
     }
 
     private void refreshNotification() {
+        if (!foregrounded) {
+            return;
+        }
         NotificationManager manager = getSystemService(NotificationManager.class);
-        manager.notify(NOTIFICATION_ID, buildNotification(machine.state()));
+        manager.notify(NOTIFICATION_ID, buildNotification(runtime.state()));
     }
 
     @Override
     public void onDestroy() {
-        sensors.setArmed(false);
-        if (foregrounded) {
-            stopForeground(Service.STOP_FOREGROUND_REMOVE);
-            foregrounded = false;
+        try {
+            if (runtime != null && runtime.state() != State.DISARMED) {
+                runtime.dispatch(TimerTick.at(sampler.nowSeconds()));
+                runtime.dispatch(DisarmEvent.DISARM);
+            }
+        } finally {
+            sensors.setArmed(false);
+            if (foregrounded) {
+                stopForeground(Service.STOP_FOREGROUND_REMOVE);
+                foregrounded = false;
+            }
+            super.onDestroy();
         }
-        super.onDestroy();
     }
 
     @Override
