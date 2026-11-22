@@ -6,6 +6,7 @@
     <string name="status_denied">RECORD_AUDIO denied — service remains disarmed</string>
     <string name="status_ready">RECORD_AUDIO granted — press Arm service</string>
     <string name="status_permission_requested">Waiting for RECORD_AUDIO permission…</string>
+    <string name="status_notifications_denied">Notifications denied — enable them in Settings to arm (a persistent notification is required)</string>
     <string name="arm_service">Arm service</string>
     <string name="stop_service">Stop service</string>
     <string name="battery_title">Ignore battery optimizations?</string>

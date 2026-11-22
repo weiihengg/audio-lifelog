@@ -33,6 +33,11 @@ public final class LifelogForegroundService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        // Intentional: do not post a foreground notification the user cannot see in the drawer.
+        if (!PermissionChecks.hasPostNotifications(this)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         try {
             startForeground(NOTIFICATION_ID, buildNotification(),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);

@@ -48,4 +48,25 @@ public class FirstRunGateTest {
 
         assertFalse(new FirstRunGate(store).shouldShowBatteryPrompt());
     }
+
+    @Test
+    public void deferredResponse_doesNotConsumeTheOneTimePrompt() {
+        FakeStore store = new FakeStore();
+        FirstRunGate gate = new FirstRunGate(store);
+
+        gate.recordBatteryPromptResponse(BatteryPromptResponse.DEFERRED);
+
+        assertTrue("Later/back/outside is a deferral, not an acceptance",
+                new FirstRunGate(store).shouldShowBatteryPrompt());
+    }
+
+    @Test
+    public void acceptedResponse_consumesTheOneTimePrompt() {
+        FakeStore store = new FakeStore();
+        FirstRunGate gate = new FirstRunGate(store);
+
+        gate.recordBatteryPromptResponse(BatteryPromptResponse.ACCEPTED);
+
+        assertFalse(new FirstRunGate(store).shouldShowBatteryPrompt());
+    }
 }

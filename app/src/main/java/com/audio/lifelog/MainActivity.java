@@ -5,14 +5,13 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.widget.TextView;
 
+import com.audio.lifelog.permissions.BatteryPromptResponse;
 import com.audio.lifelog.permissions.FirstRunGate;
 import com.audio.lifelog.permissions.OnboardingFlagStore;
 import com.audio.lifelog.permissions.PermissionChecks;
@@ -54,8 +53,7 @@ public final class MainActivity extends Activity {
             return;
         }
         permissionRequestInFlight = false;
-        boolean granted = PermissionChecks.hasRecordAudio(this);
-        statusText.setText(granted ? R.string.status_ready : R.string.status_denied);
+        updateStatusFromPermissions();
         maybePromptBatteryOptimization();
     }
 
@@ -65,9 +63,7 @@ public final class MainActivity extends Activity {
         if (!PermissionChecks.hasRecordAudio(this)) {
             needed.add(Manifest.permission.RECORD_AUDIO);
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED) {
+        if (!PermissionChecks.hasPostNotifications(this)) {
             needed.add(Manifest.permission.POST_NOTIFICATIONS);
         }
         if (needed.isEmpty()) {
@@ -78,15 +74,32 @@ public final class MainActivity extends Activity {
         return true;
     }
 
+    /** RECORD_AUDIO takes precedence; notifications are checked only where the OS has the permission. */
+    private void updateStatusFromPermissions() {
+        if (!PermissionChecks.hasRecordAudio(this)) {
+            statusText.setText(R.string.status_denied);
+        } else if (!PermissionChecks.hasPostNotifications(this)) {
+            statusText.setText(R.string.status_notifications_denied);
+        } else {
+            statusText.setText(R.string.status_ready);
+        }
+    }
+
     private void onArmClicked() {
         boolean granted = PermissionChecks.hasRecordAudio(this);
-        switch (ServiceStartPolicy.decide(granted, permissionRequestInFlight)) {
+        boolean notificationsAllowed = PermissionChecks.hasPostNotifications(this);
+        switch (ServiceStartPolicy.decide(granted, permissionRequestInFlight, notificationsAllowed)) {
             case REQUEST_RECORD_AUDIO:
                 requestRequiredPermissionsIfNeeded();
                 statusText.setText(R.string.status_permission_requested);
                 break;
             case STAY_DISARMED:
                 statusText.setText(R.string.status_denied);
+                break;
+            case NOTIFICATIONS_DENIED:
+                // Intentional: on API 33+ without POST_NOTIFICATIONS the FGS notice is absent
+                // from the drawer, so the promised persistent notification cannot be honoured.
+                statusText.setText(R.string.status_notifications_denied);
                 break;
             case START_FOREGROUND_SERVICE:
                 startForegroundService(new Intent(this, LifelogForegroundService.class));
@@ -115,13 +128,15 @@ public final class MainActivity extends Activity {
                             .setData(Uri.parse("package:" + getPackageName()));
                     try {
                         startActivity(intent);
+                        // Acceptance is the only path that consumes the one-time prompt.
+                        gate.recordBatteryPromptResponse(BatteryPromptResponse.ACCEPTED);
                     } catch (ActivityNotFoundException ignored) {
-                        // OEM without the exemption screen: keep the app usable.
+                        // OEM without the exemption screen: keep the prompt for a later pass.
                     }
                 })
-                .setNegativeButton(R.string.battery_later, null)
-                // Mark on dismissal (a choice was made), not on appearance.
-                .setOnDismissListener(dialog -> gate.markPromptShown())
+                .setNegativeButton(R.string.battery_later,
+                        (dialog, which) -> gate.recordBatteryPromptResponse(BatteryPromptResponse.DEFERRED))
+                // No OnDismissListener: back/outside taps are implicit deferrals, not acceptance.
                 .show();
     }
 }

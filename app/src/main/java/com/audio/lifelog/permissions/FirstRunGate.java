@@ -17,4 +17,16 @@ public final class FirstRunGate {
     public void markPromptShown() {
         store.markBatteryPromptShown();
     }
+
+    /**
+     * Records how the user responded and consumes the one-time prompt only on acceptance.
+     * A deferral ("Later", back, or a tap outside) deliberately leaves the flag untouched so
+     * the prompt can be offered again on a later onboarding pass. Binding this to a generic
+     * dismiss callback would treat a deferral as acceptance and suppress the prompt forever.
+     */
+    public void recordBatteryPromptResponse(BatteryPromptResponse response) {
+        if (response == BatteryPromptResponse.ACCEPTED) {
+            markPromptShown();
+        }
+    }
 }
