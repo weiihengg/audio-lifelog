@@ -18,4 +18,15 @@
     <string name="battery_message">Audio Lifelog needs to keep its sensor listener alive while the screen is off. Allow it to ignore battery optimizations so long stationary sessions are not frozen by Doze.</string>
     <string name="battery_allow">Allow</string>
     <string name="battery_later">Later</string>
+    <string name="audit_title">Audit recordings</string>
+    <string name="open_audit">Audit recordings</string>
+    <string name="empty_sessions">No finalized sessions yet</string>
+    <string name="select_prompt">Select a session to play or delete it</string>
+    <string name="position_zero">0 s / 0 s</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="delete">Delete</string>
+    <string name="delete_title">Delete this session?</string>
+    <string name="delete_message">The audio part and its metadata JSON will be permanently removed from app-private storage.</string>
+    <string name="codec_label">Codec: </string>
 </resources>
