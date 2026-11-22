@@ -1,0 +1,60 @@
+# AUD-001-09 test evidence
+# host: Linux 6.8.0-1058-oracle aarch64
+
+# === full suite on the interpreter with faster-whisper installed ===
+# command: /usr/bin/python3 -m unittest discover -s tests -p 'test_verify_audio.py' -v
+test_probe_generated_opus_reports_input_rate_and_packets (test_verify_audio.ContainerProbeTest) ... ok
+test_probe_reads_codec_from_bytes_not_the_filename (test_verify_audio.ContainerProbeTest) ... ok
+test_gap_between_packets_is_reported_with_timestamps (test_verify_audio.DroppedFrameTest) ... ok
+test_no_gap_for_contiguous_packets (test_verify_audio.DroppedFrameTest) ... ok
+test_opus_head_input_rate_parsed_from_hexdump (test_verify_audio.DroppedFrameTest) ... ok
+test_packets_are_considered_in_pts_order (test_verify_audio.DroppedFrameTest) ... ok
+test_small_jitter_within_tolerance_is_not_a_drop (test_verify_audio.DroppedFrameTest) ... ok
+test_backend_maps_model_output_into_domain_types (test_verify_audio.FasterWhisperBackendTest) ... ok
+test_model_loader_receives_model_device_and_compute_type (test_verify_audio.FasterWhisperBackendTest) ... ok
+test_segment_without_words_is_kept (test_verify_audio.FasterWhisperBackendTest) ... ok
+test_transcribe_enables_vad_and_word_timestamps (test_verify_audio.FasterWhisperBackendTest) ... ok
+test_cli_json_reports_timestamped_segments_and_confidence (test_verify_audio.FixtureEndToEndTest) ... ok
+test_cli_runs_generated_opus_fixture_without_api_key (test_verify_audio.FixtureEndToEndTest) ... ok
+test_real_faster_whisper_transcribes_the_spoken_fixture (test_verify_audio.FixtureEndToEndTest) ... ok
+test_average_confidence_is_none_without_words (test_verify_audio.ReportTest) ... ok
+test_average_confidence_weights_words_not_segments (test_verify_audio.ReportTest) ... ok
+test_build_report_carries_duration_drops_and_confidence (test_verify_audio.ReportTest) ... ok
+test_json_report_roundtrips (test_verify_audio.ReportTest) ... ok
+test_run_verification_wires_probe_and_backend (test_verify_audio.ReportTest) ... ok
+test_text_output_contains_all_four_required_sections (test_verify_audio.ReportTest) ... ok
+test_text_output_marks_missing_confidence_as_na (test_verify_audio.ReportTest) ... ok
+
+----------------------------------------------------------------------
+Ran 21 tests in 11.002s
+
+OK
+# exit_code=0
+
+# === hermetic seams on the pip-less Python 3.14 venv (CLI tests skip) ===
+# command: python3 -m unittest discover -s tests -p 'test_verify_audio.py' -v
+test_probe_generated_opus_reports_input_rate_and_packets (test_verify_audio.ContainerProbeTest.test_probe_generated_opus_reports_input_rate_and_packets) ... ok
+test_probe_reads_codec_from_bytes_not_the_filename (test_verify_audio.ContainerProbeTest.test_probe_reads_codec_from_bytes_not_the_filename) ... ok
+test_gap_between_packets_is_reported_with_timestamps (test_verify_audio.DroppedFrameTest.test_gap_between_packets_is_reported_with_timestamps) ... ok
+test_no_gap_for_contiguous_packets (test_verify_audio.DroppedFrameTest.test_no_gap_for_contiguous_packets) ... ok
+test_opus_head_input_rate_parsed_from_hexdump (test_verify_audio.DroppedFrameTest.test_opus_head_input_rate_parsed_from_hexdump) ... ok
+test_packets_are_considered_in_pts_order (test_verify_audio.DroppedFrameTest.test_packets_are_considered_in_pts_order) ... ok
+test_small_jitter_within_tolerance_is_not_a_drop (test_verify_audio.DroppedFrameTest.test_small_jitter_within_tolerance_is_not_a_drop) ... ok
+test_backend_maps_model_output_into_domain_types (test_verify_audio.FasterWhisperBackendTest.test_backend_maps_model_output_into_domain_types) ... ok
+test_model_loader_receives_model_device_and_compute_type (test_verify_audio.FasterWhisperBackendTest.test_model_loader_receives_model_device_and_compute_type) ... ok
+test_segment_without_words_is_kept (test_verify_audio.FasterWhisperBackendTest.test_segment_without_words_is_kept) ... ok
+test_transcribe_enables_vad_and_word_timestamps (test_verify_audio.FasterWhisperBackendTest.test_transcribe_enables_vad_and_word_timestamps) ... ok
+setUpClass (test_verify_audio.FixtureEndToEndTest) ... skipped 'faster-whisper not installed; install with: /usr/bin/python3 -m pip install --user faster-whisper'
+test_average_confidence_is_none_without_words (test_verify_audio.ReportTest.test_average_confidence_is_none_without_words) ... ok
+test_average_confidence_weights_words_not_segments (test_verify_audio.ReportTest.test_average_confidence_weights_words_not_segments) ... ok
+test_build_report_carries_duration_drops_and_confidence (test_verify_audio.ReportTest.test_build_report_carries_duration_drops_and_confidence) ... ok
+test_json_report_roundtrips (test_verify_audio.ReportTest.test_json_report_roundtrips) ... ok
+test_run_verification_wires_probe_and_backend (test_verify_audio.ReportTest.test_run_verification_wires_probe_and_backend) ... ok
+test_text_output_contains_all_four_required_sections (test_verify_audio.ReportTest.test_text_output_contains_all_four_required_sections) ... ok
+test_text_output_marks_missing_confidence_as_na (test_verify_audio.ReportTest.test_text_output_marks_missing_confidence_as_na) ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 0.407s
+
+OK (skipped=1)
+# exit_code=0

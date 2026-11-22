@@ -346,3 +346,73 @@ confirmation outstanding). The human explicitly invoked this task in tonight's f
 proceeded using the already-settled canonical model from tickets 02/04; no state-model decision
 was re-litigated here.
 
+## Workstation transcription verifier (AUD-001-09)
+
+`verify_audio.py` is a standalone local CLI. It reads codec and container from the **bytes**
+through `ffprobe` and never infers them from the `.opus` suffix, so a ticket-05 AAC-LC fallback
+named `.opus` is reported as `aac` / `mov,mp4,...` rather than mis-decoded as Opus. The
+`audio_duration_s`, `dropped_frames` (packet-timeline gaps), `segments` (start/end/text plus
+per-word probability) and `average_word_confidence` fields are the report contract, available as
+text or `--json`. No API key or account is used and the verifier makes no network service call;
+the one network dependency is the first model download (item 3 below). `--json` makes the report
+contract assertable by tests; `--device` / `--compute-type` exist because this host is aarch64 CPU
+while a GPU workstation needs different inference settings.
+
+**Seam decision:** `FasterWhisperBackend` takes a `model_factory` with `WhisperModel`'s
+constructor signature. Tests inject a recording factory to observe the exact construction
+arguments and assert `transcribe(..., vad_filter=True, word_timestamps=True)` without touching a
+private method. `probe_audio` and the pure `detect_dropped_frames` are separate seams, so
+orchestration, confidence math and gap detection are testable with no model installed. Silero VAD
+is the model bundled inside faster-whisper (`silero_vad_v6.onnx`); no separate `silero-vad`
+package is needed.
+
+Verified on this host (real inference, not a fake backend):
+
+- `/usr/bin/python3 -m unittest discover -s tests -p 'test_verify_audio.py' -v` -- **21 tests, 0
+  failures**. Run log: `.scratch/audio-lifelog/evidence/09-tests-run.txt`. Three CLI subprocess
+  tests generate a speech-bearing 16 kHz mono Ogg-Opus fixture with
+  `scripts/make-verification-fixture.sh` and run the real model.
+  `FasterWhisperBackendTest.test_transcribe_enables_vad_and_word_timestamps` observes
+  `vad_filter=True` and `word_timestamps=True` at the injected factory seam;
+  `FixtureEndToEndTest.test_real_faster_whisper_transcribes_the_spoken_fixture` asserts the
+  spoken keywords appear in the real transcript.
+- A real CLI run with `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and `HF_TOKEN` unset: exit code 0,
+  `audio_duration_s: 2.9715`, `dropped_frames: 0`, `vad_filter: True`, one segment
+  `[0.000 -> 2.820] The quick brown fox jumps over the lazy dog.` and
+  `average_word_confidence: 0.7510` (nine word probabilities, mean). A second run using the CLI's
+  default `base` model (the spec's "medium or base" guidance) also exited 0 with the exact
+  transcript and `average_word_confidence: 0.8420`. Full log:
+  `.scratch/audio-lifelog/evidence/09-cli-run.txt`.
+- Container probe reads the 16 kHz capture rate from OpusHead bytes 12-15 (`0x3e80`) while
+  ffprobe reports the Opus stream at 48 kHz by RFC 7845; a real AAC/MPEG-4 stream deliberately
+  named `.opus` is still reported as `aac`. Both are JVM-free Python tests through `probe_audio`.
+- The hermetic seams also pass on the pip-less Python 3.14 venv (18 tests, 3 CLI tests skipped
+  with an explicit install command). Dependency pins are in `requirements-verify.txt`.
+
+Bounded claims and what is still missing:
+
+1. The fixture was produced by host `ffmpeg`/`flite`, not by Android `MediaRecorder`. A pulled
+   device part has not been verified; on a device, `adb pull <filesDir>/lifelog_recordings/<part>.opus`
+   and run `/usr/bin/python3 verify_audio.py <part> --model base`. Opus-vs-AAC fallback handling
+   is covered by a synthetic `.opus`-named AAC file, not a device artifact.
+2. Both `tiny` (fast iteration) and the default `base` model were run end to end; `medium` was not.
+   There is still no word-error-rate benchmark against a human transcript -- the fixture asserts
+   keyword presence (and the captured output shows the exact expected sentence), not WER.
+3. The first run downloads the CTranslate2 model from HuggingFace (network dependent). That is a
+   model download, not an API key; with a cached model the verifier runs offline. Model inference
+   is device/network dependent on a fresh host: if `faster-whisper` cannot be installed or the
+   model cannot be fetched, `verify_audio.py` still builds and its orchestration/output seams are
+   tested through the injected fake, but that host has no genuine transcription evidence until
+   `python3 -m pip install -r requirements-verify.txt` succeeds and the model is cached.
+4. Dropped-frame detection reports holes in the container packet timeline, measured from ffprobe
+   PTS/duration. The detector is tested against a synthetic gap; no real Opus artifact with a
+   deliberately missing packet was produced, so the zero-drop result on the fixture is a clean
+   baseline, not a corruption-recovery test. OpusHead parsing also depends on ffprobe's hex-dump
+   layout; an ffprobe version that changes that layout would report `opus_input_rate_hz: 0`
+   instead of failing loudly.
+5. The default `int8` CPU compute type was verified on this aarch64 host only; GPU/CUDA paths and
+   other architectures were not exercised.
+6. Ticket 09 remains marked `approved-provisionally`. The human explicitly invoked this task in
+   tonight's flow, so the build proceeded without re-opening the canonical state-model decision;
+   no ticket 01-08 or 10 file was modified.
+

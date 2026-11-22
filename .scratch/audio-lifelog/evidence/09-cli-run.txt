@@ -1,0 +1,143 @@
+# AUD-001-09 workstation verifier - real CLI evidence
+# host: Linux 6.8.0-1058-oracle aarch64
+# python: Python 3.10.12
+# no API key: OPENAI_API_KEY / ANTHROPIC_API_KEY / HF_TOKEN unset below
+
+# === 1. generate fixture (scripts/make-verification-fixture.sh) ===
+# fixture: /home/ubuntu/.hermes/profiles/senior-coder/cache/scratch/tmp.nSbe7e2sEL/LIFELOG_20261122_220000_session09_part01.opus
+# phrase: the quick brown fox jumps over the lazy dog
+# ffmpeg: ffmpeg version 4.4.2-0ubuntu0.22.04.1 Copyright (c) 2000-2021 the FFmpeg developers
+# ffprobe:
+codec_name=opus
+sample_rate=48000
+channels=1
+format_name=ogg
+duration=2.971500
+# NOTES: ffprobe reports Opus at 48 kHz by RFC 7845; the 16 kHz input rate
+# lives in OpusHead bytes 12-15 and is parsed by verify_audio.py.
+
+# === 2. CLI text mode (faster-whisper tiny, vad_filter=True) ===
+# command: env -u OPENAI_API_KEY -u ANTHROPIC_API_KEY -u HF_TOKEN \
+#   /usr/bin/python3 verify_audio.py <fixture> --model tiny
+audio_file: /home/ubuntu/.hermes/profiles/senior-coder/cache/scratch/tmp.nSbe7e2sEL/LIFELOG_20261122_220000_session09_part01.opus
+codec: opus
+container: ogg
+sample_rate: 48000 hz (opus input rate: 16000 hz)
+channels: 1
+audio_duration_s: 2.9715
+dropped_frames: 0
+backend: faster-whisper
+model: tiny
+vad_filter: True
+language: en
+segments:
+  [0.000 -> 2.820] The quick brown fox jumps over the lazy dog.
+average_word_confidence: 0.7510
+# exit_code=0
+
+# === 3. CLI JSON mode ===
+# command: /usr/bin/python3 verify_audio.py <fixture> --model tiny --json
+{
+  "audio_file": "/home/ubuntu/.hermes/profiles/senior-coder/cache/scratch/tmp.nSbe7e2sEL/LIFELOG_20261122_220000_session09_part01.opus",
+  "codec": "opus",
+  "container": "ogg",
+  "sample_rate_hz": 48000,
+  "opus_input_rate_hz": 16000,
+  "channels": 1,
+  "audio_duration_s": 2.9715,
+  "dropped_frame_count": 0,
+  "dropped_frames": [],
+  "backend": "faster-whisper",
+  "model": "tiny",
+  "vad_filter": true,
+  "language": "en",
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 2.82,
+      "text": " The quick brown fox jumps over the lazy dog.",
+      "words": [
+        {
+          "text": " The",
+          "start": 0.0,
+          "end": 0.38,
+          "probability": 0.7578051090240479
+        },
+        {
+          "text": " quick",
+          "start": 0.38,
+          "end": 0.6,
+          "probability": 0.8933266401290894
+        },
+        {
+          "text": " brown",
+          "start": 0.6,
+          "end": 0.98,
+          "probability": 0.4524824917316437
+        },
+        {
+          "text": " fox",
+          "start": 0.98,
+          "end": 1.28,
+          "probability": 0.4676482081413269
+        },
+        {
+          "text": " jumps",
+          "start": 1.28,
+          "end": 1.64,
+          "probability": 0.3458493947982788
+        },
+        {
+          "text": " over",
+          "start": 1.64,
+          "end": 2.04,
+          "probability": 0.9965259432792664
+        },
+        {
+          "text": " the",
+          "start": 2.04,
+          "end": 2.26,
+          "probability": 0.9882354736328125
+        },
+        {
+          "text": " lazy",
+          "start": 2.26,
+          "end": 2.5,
+          "probability": 0.9068801403045654
+        },
+        {
+          "text": " dog.",
+          "start": 2.5,
+          "end": 2.82,
+          "probability": 0.9500808715820312
+        }
+      ]
+    }
+  ],
+  "average_word_confidence": 0.7509815858470069
+}
+# exit_code=0
+
+# === 4. dependency versions ===
+# faster-whisper 1.2.1 / ctranslate2 4.9.1 / av 17.1.0 / onnxruntime 1.23.2
+# Silero VAD v6 ONNX asset bundled with faster-whisper (no separate install)
+
+# === 5. spec-allowed default model: base (Build_V0.0.1 section 5) ===
+# command: env -u OPENAI_API_KEY -u ANTHROPIC_API_KEY -u HF_TOKEN \
+#   /usr/bin/python3 verify_audio.py <fixture>   # no --model flag => base
+audio_file: /home/ubuntu/.hermes/profiles/senior-coder/cache/scratch/tmp.81toJRLrCS/LIFELOG_20261122_220000_session09_part01.opus
+codec: opus
+container: ogg
+sample_rate: 48000 hz (opus input rate: 16000 hz)
+channels: 1
+audio_duration_s: 2.9715
+dropped_frames: 0
+backend: faster-whisper
+model: base
+vad_filter: True
+language: en
+segments:
+  [0.000 -> 2.680] The quick brown fox jumps over the lazy dog.
+average_word_confidence: 0.8420
+# exit_code=0
+# note: base is the CLI default; tiny was used above only for fast iteration

@@ -1,0 +1,9 @@
+# AUD-001-09 workstation verifier dependencies.
+# Verified on this host with /usr/bin/python3 (3.10.12) on aarch64.
+# Install: /usr/bin/python3 -m pip install --user -r requirements-verify.txt
+# faster-whisper bundles the Silero VAD ONNX model; no separate silero-vad
+# package and no API key are needed.
+faster-whisper==1.2.1
+ctranslate2==4.9.1
+av==17.1.0
+onnxruntime==1.23.2
