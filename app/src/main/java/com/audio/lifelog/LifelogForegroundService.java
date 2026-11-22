@@ -23,12 +23,9 @@ import com.audio.lifelog.audiocapture.RecordingStore;
 import com.audio.lifelog.audiocapture.SystemRecordingClock;
 import com.audio.lifelog.debounce.ArmEvent;
 import com.audio.lifelog.debounce.DebounceStateMachine;
-import com.audio.lifelog.debounce.DisarmEvent;
 import com.audio.lifelog.debounce.DomainEvent;
 import com.audio.lifelog.debounce.SessionMetadata;
 import com.audio.lifelog.debounce.State;
-import com.audio.lifelog.debounce.TimerTick;
-import com.audio.lifelog.debounce.Transition;
 import com.audio.lifelog.haptics.AndroidVibratorOutput;
 import com.audio.lifelog.haptics.HapticCuePlayer;
 import com.audio.lifelog.haptics.VibratorOutput;
@@ -41,13 +38,19 @@ import com.audio.lifelog.permissions.PermissionChecks;
  * v0.0.1 modules. Domain decisions stay in {@link DebounceStateMachine}; this class maps platform
  * sensor callbacks into the runtime and the resulting state into the foreground notification.
  *
- * <p><strong>Cancellation:</strong> {@code onDestroy} injects a domain disarm so an open session
- * is finalized through the same path as a tile disarm. Domain idempotence prevents a second stop.
- * <strong>Threading:</strong> sensor callbacks and command intents both enter {@link LifelogRuntime}'s
- * synchronized boundary, so commands and effects are serialized; the notification is refreshed
- * once per batch. <strong>Vibration settings:</strong> cues are advisory. The platform vibrator is
- * used only when present; a missing motor degrades to a no-op rather than failing the lifecycle,
- * and the OS remains free to suppress vibration under user settings or Do Not Disturb.
+ * <p><strong>Ownership:</strong> {@link LifelogRuntime} owns both lifecycle protocols. Both exit
+ * paths call its one {@code finalizeOpenSession} method instead of spelling out a tick/disarm
+ * sequence, and the one sink registered at construction performs the entire state-change fan-out
+ * (listener gating plus notification refresh) for every command and every sensor batch. The
+ * service only maps platform inputs and builds Android outputs.
+ *
+ * <p><strong>Cancellation:</strong> teardown and tile disarm share that finalize path; domain
+ * idempotence prevents a second STOP or metadata write. <strong>Threading:</strong> sensor
+ * callbacks and command intents both enter {@link LifelogRuntime}'s synchronized boundary, so
+ * commands and effects are serialized. <strong>Vibration settings:</strong> cues are advisory. The
+ * platform vibrator is used only when present; a missing motor degrades to a no-op rather than
+ * failing the lifecycle, and the OS remains free to suppress vibration under user settings or Do
+ * Not Disturb.
  */
 public final class LifelogForegroundService extends Service {
     public static final String ACTION_ARM = "com.audio.lifelog.action.ARM";
@@ -75,8 +78,14 @@ public final class LifelogForegroundService extends Service {
                 new AndroidMediaRecorderBackend(),
                 RecorderConfigurationPolicy.configure(new AndroidEncoderCapability()),
                 new SystemRecordingClock());
+        // The one state-change fan-out: the runtime calls this after every command and every
+        // sensor batch, so listener gating and notification state can never drift apart.
         runtime = new LifelogRuntime(new DebounceStateMachine(), sampler, audio,
-                new HapticCuePlayer(vibratorOutput()));
+                new HapticCuePlayer(vibratorOutput()),
+                state -> {
+                    sensors.setArmed(state != State.DISARMED);
+                    refreshNotification();
+                });
     }
 
     @Override
@@ -97,16 +106,13 @@ public final class LifelogForegroundService extends Service {
                 || (ACTION_TOGGLE.equals(action) && runtime.state() != State.DISARMED);
         if (disarm) {
             // The tile sends TOGGLE; the domain decides what that means from the current state.
-            runtime.dispatch(TimerTick.at(sampler.nowSeconds()));
-            runtime.dispatch(DisarmEvent.DISARM);
-            sensors.setArmed(false);
-            refreshNotification();
+            // The shared owner ticks the clock and disarms; its sink unregisters and refreshes.
+            runtime.finalizeOpenSession(sampler.nowSeconds());
             stopSelf();
             return START_NOT_STICKY;
         }
 
         runtime.dispatch(ArmEvent.ARM);
-        sensors.setArmed(runtime.state() != State.DISARMED);
         if (!foregrounded) {
             try {
                 startForeground(NOTIFICATION_ID, buildNotification(runtime.state()),
@@ -121,12 +127,9 @@ public final class LifelogForegroundService extends Service {
         return START_STICKY;
     }
 
-    /** The single public input seam for domain events; all effects flow through the runtime. */
-    public Transition dispatch(DomainEvent event) {
-        Transition transition = runtime.dispatch(event);
-        sensors.setArmed(runtime.state() != State.DISARMED);
-        refreshNotification();
-        return transition;
+    /** The single public input seam for domain events; all effects and fan-out flow inside the runtime. */
+    public void dispatch(DomainEvent event) {
+        runtime.dispatch(event);
     }
 
     /** Public state dump for status/tile callers and JVM observation; no internals exposed. */
@@ -160,7 +163,6 @@ public final class LifelogForegroundService extends Service {
                 return;
         }
         runtime.pumpSensors();
-        refreshNotification();
     }
 
     private VibratorOutput vibratorOutput() {
@@ -183,10 +185,12 @@ public final class LifelogForegroundService extends Service {
     public void onDestroy() {
         try {
             if (runtime != null && runtime.state() != State.DISARMED) {
-                runtime.dispatch(TimerTick.at(sampler.nowSeconds()));
-                runtime.dispatch(DisarmEvent.DISARM);
+                // Same owner as the tile disarm: teardown cannot invent a second finalize path.
+                runtime.finalizeOpenSession(sampler.nowSeconds());
             }
         } finally {
+            // Teardown safety net only; the state-change fan-out itself lives in the runtime's
+            // sink. This guarantees no listener survives even if a dispatch throws.
             sensors.setArmed(false);
             if (foregrounded) {
                 stopForeground(Service.STOP_FOREGROUND_REMOVE);

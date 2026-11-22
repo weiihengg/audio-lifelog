@@ -3,7 +3,6 @@ package com.audio.lifelog;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -35,6 +34,9 @@ import org.robolectric.shadows.ShadowSensorManager;
 import org.robolectric.shadows.ShadowVibrator;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -76,7 +78,7 @@ public class ServiceLifecycleIntegrationTest {
     }
 
     @Test
-    public void fullSequenceWithInjectedSensorEvents_wiresServiceThroughAllModules() {
+    public void fullSequenceWithInjectedSensorEvents_wiresServiceThroughAllModules() throws IOException {
         LifelogForegroundService service = startArmed();
         baseNanos = SystemClock.elapsedRealtimeNanos() + 1_000_000_000L;
         assertEquals(State.IDLE, service.state());
@@ -114,7 +116,10 @@ public class ServiceLifecycleIntegrationTest {
                 FileCreatingMediaRecorder.COMMANDS);
         assertEquals(1, files(".opus").size());
         assertEquals(1, files(".json").size());
-        assertNotNull(service.lastFinalizedSession());
+        String json = new String(Files.readAllBytes(files(".json").get(0).toPath()),
+                StandardCharsets.UTF_8);
+        assertTrue("the JSON session id comes from the committed part filename",
+                json.contains("\"sessionId\": \"" + sessionIdFromPart(files(".opus").get(0)) + "\""));
         assertArrayEquals(new long[] {0, 600},
                 shadowOf((Vibrator) app.getSystemService(Context.VIBRATOR_SERVICE)).getPattern());
         assertFalse(service.isSensorListenerRegistered());
@@ -156,7 +161,39 @@ public class ServiceLifecycleIntegrationTest {
         assertFalse(service.isSensorListenerRegistered());
     }
 
+    @Test
+    public void disarmThenDestroy_reusesSharedFinalizeWithoutASecondWrite() {
+        LifelogForegroundService service = startArmed();
+        baseNanos = SystemClock.elapsedRealtimeNanos() + 1_000_000_000L;
+        injectRange(0.0, 3.0, true, true);
+        assertEquals(State.RECORDING, service.state());
+
+        Intent disarm = new Intent(app, LifelogForegroundService.class)
+                .setAction(LifelogForegroundService.ACTION_DISARM);
+        service.onStartCommand(disarm, 0, 2);
+        assertEquals(app.getString(R.string.notification_disarmed), notificationText());
+        service.onDestroy();
+        trace("disarm then destroy", service);
+
+        assertEquals(State.DISARMED, service.state());
+        assertEquals(Arrays.asList("start", "stop"), FileCreatingMediaRecorder.COMMANDS);
+        assertEquals(1, files(".opus").size());
+        assertEquals(1, files(".json").size());
+        assertFalse(service.isSensorListenerRegistered());
+    }
+
     // --- helpers -----------------------------------------------------------------------------
+
+    /** LIFELOG_&lt;stamp&gt;_&lt;session&gt;_part&lt;NN&gt;.opus — session read from the artifact. */
+    private static String sessionIdFromPart(File part) {
+        String name = part.getName();
+        int dateMark = name.indexOf('_');
+        int timeMark = name.indexOf('_', dateMark + 1);
+        int sessionStart = name.indexOf('_', timeMark + 1) + 1;
+        int partMarker = name.indexOf("_part", sessionStart);
+        assertTrue("unexpected part name: " + name, sessionStart > 0 && partMarker > sessionStart);
+        return name.substring(sessionStart, partMarker);
+    }
 
     private Sensor addSensor(int type) {
         Sensor sensor = ShadowSensor.newInstance(type);

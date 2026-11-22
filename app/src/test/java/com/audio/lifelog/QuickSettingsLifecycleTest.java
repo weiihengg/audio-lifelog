@@ -23,7 +23,6 @@ import com.audio.lifelog.debounce.ProximityEvent;
 import com.audio.lifelog.debounce.SessionMetadata;
 import com.audio.lifelog.debounce.State;
 import com.audio.lifelog.debounce.TimerTick;
-import com.audio.lifelog.debounce.Transition;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -86,9 +85,10 @@ public class QuickSettingsLifecycleTest {
         return shadowOf(manager).getNotification(NOTIFICATION_ID);
     }
 
-    /** Drives the public domain-event seam; returns the observation for effect assertions. */
-    private Transition dispatch(LifelogForegroundService service, com.audio.lifelog.debounce.DomainEvent event) {
-        return service.dispatch(event);
+    /** Drives the public domain-event seam; outcomes are read at the service's output seams. */
+    private void dispatch(LifelogForegroundService service,
+            com.audio.lifelog.debounce.DomainEvent event) {
+        service.dispatch(event);
     }
 
     private void reachRecording(LifelogForegroundService service) {

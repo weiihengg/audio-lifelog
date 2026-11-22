@@ -3,10 +3,12 @@ package com.audio.lifelog.integration;
 import com.audio.lifelog.audiocapture.AudioCaptureCoordinator;
 import com.audio.lifelog.audiocapture.PartMetadata;
 import com.audio.lifelog.debounce.DebounceStateMachine;
+import com.audio.lifelog.debounce.DisarmEvent;
 import com.audio.lifelog.debounce.DomainEvent;
 import com.audio.lifelog.debounce.Effect;
 import com.audio.lifelog.debounce.SessionMetadata;
 import com.audio.lifelog.debounce.State;
+import com.audio.lifelog.debounce.TimerTick;
 import com.audio.lifelog.debounce.Transition;
 import com.audio.lifelog.haptics.HapticCuePlayer;
 import com.audio.lifelog.sensorfusion.SensorEventSource;
@@ -16,51 +18,79 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * The single live wiring point for the v0.0.1 lifecycle. It takes the already-built domain,
- * fusion, audio and haptics modules at their public seams and applies every {@link Transition}
- * to the two live effect consumers (recorder and vibrator). Nothing here owns a threshold, a
- * clock or a state transition: those remain in their original modules.
+ * fusion, audio and haptics modules at their public seams, applies every {@link Transition} to
+ * the two live effect consumers (recorder and vibrator), and hands the resulting state to ONE
+ * registered fan-out sink. Nothing here owns a threshold, a clock or a state transition: those
+ * remain in their original modules.
+ *
+ * <p><strong>Behaviour-only external seam:</strong> the entry points return {@code void}. Callers
+ * observe commands, files, haptic patterns and notification state at the output adapters; a
+ * consumed domain {@link Transition} never crosses this boundary for a caller to re-read.
+ *
+ * <p><strong>Single owner:</strong> {@link #finalizeOpenSession(long)} is the only close-out
+ * protocol (tick, then domain disarm), used by both the disarm intent and service teardown. The
+ * sink registered at construction is the only state-change fan-out: every command and every
+ * sensor batch calls it exactly once, after effects have been applied.
  *
  * <p><strong>Threading contract:</strong> all public entry points are synchronized, so a sensor
  * callback and an arm/disarm command are serialized through one monitor. Effects are applied in
- * emission order before the next event is handled. Cancellation is the domain's DisarmEvent:
- * on service teardown the caller injects it so an open session is finalized exactly once.
+ * emission order before the next event is handled.
  */
 public final class LifelogRuntime {
     private final DebounceStateMachine machine;
     private final SensorFusionAdapter fusion;
     private final AudioCaptureCoordinator audio;
     private final HapticCuePlayer haptics;
+    private final Consumer<State> stateSink;
     private final List<PartMetadata> finalizedParts = new ArrayList<>();
 
     private SessionMetadata lastFinalizedSession;
 
     public LifelogRuntime(DebounceStateMachine machine, SensorEventSource source,
             AudioCaptureCoordinator audio, HapticCuePlayer haptics) {
+        this(machine, source, audio, haptics, state -> { });
+    }
+
+    /**
+     * @param stateSink the single state-change fan-out; receives the state after every command
+     *                  and every drained sensor batch, with effects already applied
+     */
+    public LifelogRuntime(DebounceStateMachine machine, SensorEventSource source,
+            AudioCaptureCoordinator audio, HapticCuePlayer haptics, Consumer<State> stateSink) {
         this.machine = Objects.requireNonNull(machine, "machine");
         this.fusion = new SensorFusionAdapter(source, machine);
         this.audio = Objects.requireNonNull(audio, "audio");
         this.haptics = Objects.requireNonNull(haptics, "haptics");
+        this.stateSink = Objects.requireNonNull(stateSink, "stateSink");
     }
 
     /** The single input boundary for lifecycle commands and injected clock ticks. */
-    public synchronized Transition dispatch(DomainEvent event) {
+    public synchronized void dispatch(DomainEvent event) {
         Transition transition = machine.onEvent(event);
         apply(transition);
-        return transition;
+        stateSink.accept(machine.state());
     }
 
-    /** Drains one sensor cycle and applies every derived transition before returning. */
-    public synchronized List<Transition> pumpSensors() {
-        List<Transition> transitions = fusion.pump();
-        for (Transition transition : transitions) {
+    /** Drains one sensor cycle, applying every derived transition before fanning out once. */
+    public synchronized void pumpSensors() {
+        for (Transition transition : fusion.pump()) {
             apply(transition);
         }
-        return Collections.unmodifiableList(new ArrayList<>(transitions));
+        stateSink.accept(machine.state());
     }
 
+    /** The one close-out protocol shared by the disarm intent and service teardown. */
+    public synchronized void finalizeOpenSession(long nowSeconds) {
+        dispatch(TimerTick.at(nowSeconds));
+        dispatch(DisarmEvent.DISARM);
+    }
+
+    // Read model for status/tile callers. These describe the runtime's own record; they are not
+    // consumed domain effects and carry no behaviour the caller could re-apply.
     public synchronized State state() {
         return machine.state();
     }
