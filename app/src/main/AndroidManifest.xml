@@ -30,6 +30,19 @@
             android:name=".LifelogForegroundService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- Stateless action tile: the QS panel shows the label, and a tap sends TOGGLE. The tile
+             intentionally claims no live on/off state — the domain owns that, and the service
+             state dump is the authoritative view. -->
+        <service
+            android:name=".LifelogTileService"
+            android:exported="true"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

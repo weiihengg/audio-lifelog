@@ -100,3 +100,60 @@ Not verifiable on this host (no device, no emulator, no system image, only API 3
    must not persist the flag; "Allow" must; then
    `adb shell am force-stop com.audio.lifelog`, relaunch, and verify with
    `adb shell run-as com.audio.lifelog cat shared_prefs/onboarding.xml`.
+
+## Evidence status for AUD-001-04 (Quick Settings tile + arm/disarm lifecycle)
+
+**Seam decision (Critique N-1 / Task 2 finding B):** the pure `DebounceStateMachine` is the single
+owner of the armed/disarmed rule. `DisarmEvent.DISARM` was added to the domain and reuses the
+30-second timeout's finalize path; the Activity, `LifelogForegroundService` and
+`LifelogTileService` only inject events — none keeps a parallel "is armed" flag or a second
+disarm implementation. The tile sends one `ACTION_TOGGLE`; the service turns it into ARM/DISARM
+from the domain's current state.
+
+Verified here (JVM/Robolectric observations through public interfaces — NOT device evidence):
+
+- `QuickSettingsLifecycleTest.tileClick_sendsToggleToService_andNeverOpensTheApp` — calling the
+  tile's `onClick()` starts the service with `ACTION_TOGGLE` and starts no Activity (stands in for
+  the emulator tile interaction + before/after state dump).
+- `QuickSettingsLifecycleTest.stateDump_beforeAndAfterTileToggle_goesArmedThenDisarmed` and
+  `stateDump_whileDisarmed_registersNoSensorListener` / `arming_registersListeners_andDisarmingUnregistersThem`
+  — the service's public `state()` / `isSensorListenerRegistered()` dump shows IDLE with a listener
+  and DISARMED with `ShadowSensorManager.getListeners()` empty (stands in for the service state
+  dump in DISARMED).
+- `QuickSettingsLifecycleTest.notificationText_distinguishesArmedFromRecording` —
+  `ShadowNotificationManager.getNotification(1).extras[EXTRA_TEXT]` reads the armed text after
+  arming and the recording text after the domain reaches RECORDING (stands in for the notification
+  dump in both states).
+- `QuickSettingsLifecycleTest.disarmWhileRecording_publishesSessionMetadataAndStopsListening`
+  plus `DebounceStateMachineTest.disarmWhileRecording_finalizesSessionThenReturnsToDisarmed`,
+  `disarmWhileSuspended_finalizesOnce_withoutDoubleCountingRecordedTime` and
+  `rearmAfterDisarm_startsFreshSession_withoutStaleTrigger` — one `SessionMetadata` is produced by
+  disarm, the STOP command and LONG_BUZZ cue are emitted once, and the session/trigger state is
+  cleared. `Service.lastFinalizedSession()` exposes that record to callers.
+- `clean assembleDebug testDebugUnitTest`: APK builds; 51 JVM/Robolectric tests pass across eight
+  suites (40 pre-existing tests remain green).
+
+Not verifiable on this host (no device, no emulator, no system image, only API 34 platform):
+
+1. The tile actually appearing in the OS Quick Settings panel and a real one-gesture tap there.
+   Robolectric calls `onClick()` directly; the QS panel is not rendered. The tile is deliberately
+   a stateless action tile — it shows only its label, not a live armed/disarmed icon — so the
+   service state dump, not the tile's appearance, is the authoritative observation. On a device:
+   `adb shell cmd statusbar add-tile com.audio.lifelog/.LifelogTileService`, drag it into the
+   panel, tap it, and confirm with `adb shell dumpsys activity services com.audio.lifelog` that
+   `LifelogForegroundService` exists after the first tap and is gone after the second.
+2. Real `SensorManager` registration against hardware sensors and the absence of hardware sampling
+   while DISARMED. Robolectric uses `ShadowSensorManager` with synthetic sensors; the listener's
+   callback delivers no samples into the capture path in this ticket at all. On a device:
+   `adb shell dumpsys sensorservice` and check the active listener list for the app's uid before
+   and after a tile tap.
+3. Notification text in the real drawer. Robolectric reads the shadow `NotificationManager`.
+   On a device: `adb shell dumpsys notification --noredact com.audio.lifelog` while armed and
+   again while recording, checking channel `lifelog_armed` and the two text strings.
+4. An on-disk session metadata JSON after disarm. This ticket only produces the domain's
+   `SessionMetadata` record — there is no writer or audio file yet (ticket 05). On a device with
+   ticket 05 landed: `adb shell run-as com.audio.lifelog ls -l files/lifelog_recordings/` and
+   inspect the companion `.json` after disarming during a capture.
+5. Tile arming when RECORD_AUDIO or POST_NOTIFICATIONS is denied. The service's existing
+   permission gate stops it in that case, so a tile tap correctly leaves the app disarmed; the
+   OS's response to a denied state cannot be observed on this host.

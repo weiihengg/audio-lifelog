@@ -7,6 +7,11 @@
     <string name="status_ready">RECORD_AUDIO granted — press Arm service</string>
     <string name="status_permission_requested">Waiting for RECORD_AUDIO permission…</string>
     <string name="status_notifications_denied">Notifications denied — enable them in Settings to arm (a persistent notification is required)</string>
+    <string name="notification_armed">Armed — waiting for face-down placement</string>
+    <string name="notification_recording">Recording — audio session in progress</string>
+    <string name="notification_suspended">Recording paused — replace the phone within 30 s</string>
+    <string name="notification_disarmed">Disarmed — sensors off</string>
+    <string name="tile_label">Audio Lifelog</string>
     <string name="arm_service">Arm service</string>
     <string name="stop_service">Stop service</string>
     <string name="battery_title">Ignore battery optimizations?</string>
