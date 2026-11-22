@@ -7,7 +7,9 @@ import java.util.Objects;
 /**
  * Pure domain engine for the 30-second desk-trigger debounce. It has no Android dependencies,
  * no clock of its own and no file I/O: time arrives in {@link TimerTick} events and every
- * recorder/haptic/metadata decision leaves as an observable {@link Transition}.
+ * recorder/haptic/metadata decision leaves as an observable {@link Transition}. Arming
+ * ({@link ArmEvent}) and disarming ({@link DisarmEvent}) are domain decisions too: callers inject
+ * the events, never a parallel "is armed" flag of their own.
  */
 public final class DebounceStateMachine {
 
@@ -47,10 +49,21 @@ public final class DebounceStateMachine {
             if (state == State.DISARMED) {
                 recording.enter(State.IDLE);
             }
+        } else if (event instanceof DisarmEvent) {
+            // Disarming is defined here, once, for every caller (Activity, tile, service):
+            // finalize an open session through the same path as the timeout, then go dormant.
+            if (state != State.DISARMED) {
+                if (currentSessionId != null) {
+                    finalizeSession(recording, State.DISARMED);
+                } else {
+                    recording.enter(State.DISARMED);
+                    clearSession();
+                }
+            }
         } else if (event instanceof TimerTick) {
             nowSeconds = Math.max(nowSeconds, ((TimerTick) event).seconds());
             if (state == State.SUSPENDED && nowSeconds - suspendedAtSecond >= DEBOUNCE_SECONDS) {
-                finalizeSession(recording);
+                finalizeSession(recording, State.IDLE);
             }
         } else if (event instanceof OrientationEvent) {
             OrientationEvent orientation = (OrientationEvent) event;
@@ -111,14 +124,20 @@ public final class DebounceStateMachine {
         recording.emit(new Effect.HapticCueEmitted(HapticCue.SINGLE_PULSE));
     }
 
-    private void finalizeSession(Recording recording) {
+    /** Finalizes the open session, then continues to {@code afterFinalize} (IDLE or DISARMED). */
+    private void finalizeSession(Recording recording, State afterFinalize) {
+        // A capture interrupted while still face-down has not banked its open segment yet; a
+        // suspended one banked that segment on lift. Count the open segment exactly once.
+        if (state == State.RECORDING) {
+            recordedSeconds += nowSeconds - segmentStartSecond;
+        }
         SessionMetadata metadata = new SessionMetadata(currentSessionId, sessionStartSecond,
                 nowSeconds, pauseCount, recordedSeconds);
         recording.enter(State.FINALIZED);
         recording.emit(new Effect.RecorderCommandEmitted(RecorderCommand.STOP, currentSessionId));
         recording.emit(new Effect.HapticCueEmitted(HapticCue.LONG_BUZZ));
         recording.emit(new Effect.MetadataWritten(metadata));
-        recording.enter(State.IDLE);
+        recording.enter(afterFinalize);
         clearSession();
     }
 

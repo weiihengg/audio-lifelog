@@ -193,6 +193,96 @@ public class DebounceStateMachineTest {
         assertEquals(State.IDLE, machine.state());
     }
 
+    @Test
+    public void disarmFromIdle_returnsToDisarmed_withoutTouchingRecorder() {
+        DebounceStateMachine machine = armedMachine();
+
+        Transition t = machine.onEvent(DisarmEvent.DISARM);
+
+        assertEquals(State.DISARMED, machine.state());
+        assertEquals(State.IDLE, t.fromState());
+        assertEquals(Arrays.asList(State.DISARMED), t.statesVisited());
+        assertTrue("disarming an idle service must not drive the recorder",
+                t.recorderCommands().isEmpty());
+        assertTrue(t.hapticCues().isEmpty());
+        assertTrue(t.metadataWrites().isEmpty());
+        assertNull(machine.currentSessionId());
+    }
+
+    @Test
+    public void disarmWhileRecording_finalizesSessionThenReturnsToDisarmed() {
+        DebounceStateMachine machine = armedMachine();
+        machine.onEvent(TimerTick.at(10));
+        String sessionId = startRecording(machine);
+
+        Transition t = machine.onEvent(DisarmEvent.DISARM);
+
+        assertEquals(State.DISARMED, machine.state());
+        assertEquals(State.RECORDING, t.fromState());
+        assertEquals("FINALIZED is traversed before DISARMED, as on the timeout path",
+                Arrays.asList(State.FINALIZED, State.DISARMED), t.statesVisited());
+        assertEquals(Arrays.asList(RecorderCommand.STOP), t.recorderCommands());
+        assertEquals(Arrays.asList(HapticCue.LONG_BUZZ), t.hapticCues());
+        assertEquals("disarm finalizes exactly once", 1, t.metadataWrites().size());
+        SessionMetadata metadata = t.metadataWrites().get(0);
+        assertEquals(sessionId, metadata.sessionId());
+        assertEquals(10, metadata.startedAtSecond());
+        assertEquals(10, metadata.finalizedAtSecond());
+        assertNull("session is closed after disarm", machine.currentSessionId());
+    }
+
+    @Test
+    public void disarmWhileSuspended_finalizesOnce_withoutDoubleCountingRecordedTime() {
+        DebounceStateMachine machine = armedMachine();
+        machine.onEvent(TimerTick.at(10));
+        String sessionId = startRecording(machine);
+        machine.onEvent(TimerTick.at(14));
+        machine.onEvent(OrientationEvent.LIFTED);
+        machine.onEvent(TimerTick.at(20)); // still inside the 30 s window
+
+        Transition t = machine.onEvent(DisarmEvent.DISARM);
+
+        assertEquals(State.DISARMED, machine.state());
+        assertEquals(1, t.metadataWrites().size());
+        SessionMetadata metadata = t.metadataWrites().get(0);
+        assertEquals(sessionId, metadata.sessionId());
+        assertEquals("one lift means one pause", 1, metadata.pauseCount());
+        assertEquals("only the pre-lift segment counts", 4, metadata.recordedSeconds());
+        assertEquals(20, metadata.finalizedAtSecond());
+    }
+
+    @Test
+    public void disarmWhileDisarmed_isIdempotentAndClearsNothing() {
+        DebounceStateMachine machine = new DebounceStateMachine();
+
+        Transition t = machine.onEvent(DisarmEvent.DISARM);
+
+        assertEquals(State.DISARMED, machine.state());
+        assertTrue(t.statesVisited().isEmpty());
+        assertTrue(t.effects().isEmpty());
+    }
+
+    @Test
+    public void rearmAfterDisarm_startsFreshSession_withoutStaleTrigger() {
+        DebounceStateMachine machine = armedMachine();
+        machine.onEvent(TimerTick.at(10));
+        startRecording(machine);
+        machine.onEvent(DisarmEvent.DISARM);
+
+        machine.onEvent(ArmEvent.ARM);
+        assertEquals(State.IDLE, machine.state());
+        // No new sensor readings: stale face-down/covered/still flags must not restart capture.
+        assertTrue("re-arming alone must not start a session",
+                machine.onEvent(TimerTick.at(12)).recorderCommands().isEmpty());
+        assertEquals(State.IDLE, machine.state());
+
+        machine.onEvent(OrientationEvent.FACE_DOWN);
+        machine.onEvent(ProximityEvent.COVERED);
+        Transition t = machine.onEvent(stationarySample());
+        assertEquals(Arrays.asList(RecorderCommand.START), t.recorderCommands());
+        assertNotNull(machine.currentSessionId());
+    }
+
     private static MotionVariance stationarySample() {
         return MotionVariance.sample(0.01, 3);
     }
