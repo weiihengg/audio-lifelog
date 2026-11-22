@@ -29,4 +29,13 @@ public final class FirstRunGate {
             markPromptShown();
         }
     }
+
+    /**
+     * Re-opens the one-time prompt when the exemption screen was shown but the exemption was
+     * not actually granted. Consuming the prompt on the intent launch alone would suppress it
+     * forever after a user declined in Settings.
+     */
+    public void recordExemptionDeclined() {
+        store.resetBatteryPromptShown();
+    }
 }

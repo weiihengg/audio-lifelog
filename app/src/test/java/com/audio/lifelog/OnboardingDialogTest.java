@@ -15,6 +15,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.provider.Settings;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -25,6 +26,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
 import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowActivity;
 
 /**
  * Observes the real battery-exemption AlertDialog on the JVM (no device). Answers the QA gap
@@ -34,6 +36,8 @@ import org.robolectric.shadows.ShadowAlertDialog;
 @Config(sdk = 34)
 @ConscryptMode(ConscryptMode.Mode.OFF) // this aarch64 host has no Conscrypt JNI build
 public class OnboardingDialogTest {
+    private static final String KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown";
+
     private Application app;
 
     @Before
@@ -77,7 +81,7 @@ public class OnboardingDialogTest {
 
         assertFalse(first.isShowing());
         assertFalse("Later must not consume the one-time prompt",
-                onboardingPrefs().getBoolean("battery_prompt_shown", false));
+                onboardingPrefs().getBoolean(KEY_BATTERY_PROMPT_SHOWN, false));
         AlertDialog second = launchAndGetDialog();
         assertNotSame(first, second);
     }
@@ -89,7 +93,7 @@ public class OnboardingDialogTest {
         first.cancel();
         shadowOf(Looper.getMainLooper()).idle();
 
-        assertFalse(onboardingPrefs().getBoolean("battery_prompt_shown", false));
+        assertFalse(onboardingPrefs().getBoolean(KEY_BATTERY_PROMPT_SHOWN, false));
         AlertDialog second = launchAndGetDialog();
         assertNotSame(first, second);
     }
@@ -101,9 +105,47 @@ public class OnboardingDialogTest {
         click(first, AlertDialog.BUTTON_POSITIVE);
 
         assertTrue("Allow must consume the one-time prompt",
-                onboardingPrefs().getBoolean("battery_prompt_shown", false));
+                onboardingPrefs().getBoolean(KEY_BATTERY_PROMPT_SHOWN, false));
         Robolectric.buildActivity(MainActivity.class).setup();
         AlertDialog latest = ShadowAlertDialog.getLatestAlertDialog();
         assertTrue("accepted prompt must not reappear", latest == null || !latest.isShowing());
+    }
+
+    @Test
+    public void alreadyExemptDevice_doesNotConsumeTheOneTimePrompt() {
+        PowerManager powerManager = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
+        shadowOf(powerManager).setIgnoringBatteryOptimizations(app.getPackageName(), true);
+
+        Robolectric.buildActivity(MainActivity.class).setup();
+
+        AlertDialog latest = ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue("an already-exempt device must not be prompted",
+                latest == null || !latest.isShowing());
+        assertFalse("consume only a prompt that was actually shown",
+                onboardingPrefs().getBoolean(KEY_BATTERY_PROMPT_SHOWN, false));
+    }
+
+    @Test
+    public void declinesInSettings_onResult_reOffersPromptOnNextLaunch() {
+        Activity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
+        AlertDialog first = ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(first);
+
+        click(first, AlertDialog.BUTTON_POSITIVE);
+        assertTrue(onboardingPrefs().getBoolean(KEY_BATTERY_PROMPT_SHOWN, false));
+
+        // Observe the Settings launch through the shadow, then drive the real result callback
+        // with the exemption still not granted (user backed out / declined in Settings).
+        ShadowActivity.IntentForResult settings =
+                shadowOf(activity).getNextStartedActivityForResult();
+        assertNotNull("Allow must launch the exemption Settings screen", settings);
+        assertEquals(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                settings.intent.getAction());
+        shadowOf(activity).receiveResult(settings.intent, Activity.RESULT_CANCELED, null);
+        shadowOf(Looper.getMainLooper()).idle();
+
+        assertFalse("a declined exemption must make the prompt available again",
+                onboardingPrefs().getBoolean(KEY_BATTERY_PROMPT_SHOWN, false));
+        launchAndGetDialog();
     }
 }

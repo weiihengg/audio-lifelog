@@ -8,4 +8,10 @@ public interface OnboardingFlagStore {
     boolean isBatteryPromptShown();
 
     void markBatteryPromptShown();
+
+    /**
+     * Makes the one-time prompt available again. Used when the user opened the exemption screen
+     * but declined: accepting the intent is not the same as being granted the exemption.
+     */
+    void resetBatteryPromptShown();
 }

@@ -26,4 +26,9 @@ public final class SharedPreferencesOnboardingFlagStore implements OnboardingFla
     public void markBatteryPromptShown() {
         prefs.edit().putBoolean(KEY_BATTERY_PROMPT_SHOWN, true).apply();
     }
+
+    @Override
+    public void resetBatteryPromptShown() {
+        prefs.edit().remove(KEY_BATTERY_PROMPT_SHOWN).apply();
+    }
 }

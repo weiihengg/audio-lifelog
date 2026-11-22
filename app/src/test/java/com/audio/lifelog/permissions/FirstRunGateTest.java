@@ -21,6 +21,11 @@ public class FirstRunGateTest {
         public void markBatteryPromptShown() {
             shown = true;
         }
+
+        @Override
+        public void resetBatteryPromptShown() {
+            shown = false;
+        }
     }
 
     @Test
@@ -68,5 +73,18 @@ public class FirstRunGateTest {
         gate.recordBatteryPromptResponse(BatteryPromptResponse.ACCEPTED);
 
         assertFalse(new FirstRunGate(store).shouldShowBatteryPrompt());
+    }
+
+    @Test
+    public void declinedExemption_reopensTheOneTimePrompt() {
+        FakeStore store = new FakeStore();
+        FirstRunGate gate = new FirstRunGate(store);
+        gate.recordBatteryPromptResponse(BatteryPromptResponse.ACCEPTED);
+        assertFalse(gate.shouldShowBatteryPrompt());
+
+        gate.recordExemptionDeclined();
+
+        assertTrue("declining in Settings must re-offer the prompt",
+                new FirstRunGate(store).shouldShowBatteryPrompt());
     }
 }

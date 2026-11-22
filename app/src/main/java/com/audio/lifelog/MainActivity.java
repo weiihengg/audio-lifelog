@@ -23,6 +23,7 @@ import java.util.List;
 /** Onboarding entry point: requests permissions before arming the microphone service. */
 public final class MainActivity extends Activity {
     private static final int REQUEST_PERMISSIONS = 1;
+    private static final int REQUEST_BATTERY_EXEMPTION = 2;
 
     private OnboardingFlagStore onboardingFlags;
     private TextView statusText;
@@ -55,6 +56,27 @@ public final class MainActivity extends Activity {
         permissionRequestInFlight = false;
         updateStatusFromPermissions();
         maybePromptBatteryOptimization();
+    }
+
+    /**
+     * The exemption screen reports no reliable grant result; re-check the actual OS state. A
+     * user who opened Settings but declined must be offered the prompt again on a later pass.
+     */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_BATTERY_EXEMPTION) {
+            return;
+        }
+        if (!isBatteryOptimizationExempt()) {
+            new FirstRunGate(onboardingFlags).recordExemptionDeclined();
+        }
+    }
+
+    /** Single source of truth for the exemption state the OS reports for this package. */
+    private boolean isBatteryOptimizationExempt() {
+        PowerManager powerManager = (PowerManager) getSystemService(POWER_SERVICE);
+        return powerManager != null && powerManager.isIgnoringBatteryOptimizations(getPackageName());
     }
 
     /** @return true when a runtime permission request was started. */
@@ -111,13 +133,12 @@ public final class MainActivity extends Activity {
     }
 
     private void maybePromptBatteryOptimization() {
-        FirstRunGate gate = new FirstRunGate(onboardingFlags);
-        if (!gate.shouldShowBatteryPrompt()) {
+        if (isBatteryOptimizationExempt()) {
+            // Already exempt: nothing to ask. Do not consume a prompt that was never shown.
             return;
         }
-        PowerManager powerManager = (PowerManager) getSystemService(POWER_SERVICE);
-        if (powerManager != null && powerManager.isIgnoringBatteryOptimizations(getPackageName())) {
-            gate.markPromptShown();
+        FirstRunGate gate = new FirstRunGate(onboardingFlags);
+        if (!gate.shouldShowBatteryPrompt()) {
             return;
         }
         new AlertDialog.Builder(this)
@@ -127,8 +148,10 @@ public final class MainActivity extends Activity {
                     Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
                             .setData(Uri.parse("package:" + getPackageName()));
                     try {
-                        startActivity(intent);
-                        // Acceptance is the only path that consumes the one-time prompt.
+                        // For-result so onActivityResult can detect a user who declines in Settings.
+                        startActivityForResult(intent, REQUEST_BATTERY_EXEMPTION);
+                        // Acceptance intent is the only path that consumes the one-time prompt;
+                        // a decline re-opens it via onActivityResult.
                         gate.recordBatteryPromptResponse(BatteryPromptResponse.ACCEPTED);
                     } catch (ActivityNotFoundException ignored) {
                         // OEM without the exemption screen: keep the prompt for a later pass.
