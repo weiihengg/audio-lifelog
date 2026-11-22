@@ -1,0 +1,156 @@
+# Specification: Context-Aware Audio Lifelog (v0.0.1 MVP)
+
+## Problem Statement
+
+Users frequently attend high-value lectures, seminars, and meetings where critical spoken knowledge is lost unless actively recorded and transcribed. However, existing audio recording solutions suffer from two fatal extremes:
+1. **Manual voice recorders** require deliberate user discipline to start, stop, and name files, causing users to forget to record or leave recordings running endlessly in pockets/bags.
+2. **24/7 continuous wearable lifeloggers** capture hundreds of megabytes of useless pocket rustle, private bathroom visits, and background street noise, destroying battery life and raising serious privacy concerns.
+
+Users need a zero-friction, privacy-preserving audio lifelogger on their personal smartphone that captures audio *only* when placed intentionally face-down on a flat surface, tolerates brief physical interruptions (e.g. checking a message), and produces ultra-compact, high-clarity speech recordings ready for local AI transcription.
+
+---
+
+## Solution
+
+Version 0.0.1 delivers the standalone **Edge Capture & Desk-Trigger MVP**:
+- An Android foreground application that monitors device posture using hardware sensors (gravity vector and proximity).
+- Automatic activation strictly when the device is placed stationary and **Face-Down** on a flat surface.
+- A **30-second debounce state machine**: immediately pausing audio when the phone is picked up, resuming into the same file if returned within 30 seconds, and cleanly finalizing the session if lifted longer.
+- Low-power, speech-optimized audio capture producing **16kHz mono Opus** files (~12 MB/hour) stored securely in sandboxed app-private storage.
+- Discreet tactile **haptic vibration patterns** that confirm state transitions (recording started, paused, finalized) without requiring visual screen confirmation.
+- An in-app audit dashboard allowing the user to review, play back, and delete local recordings, alongside a workstation Python verification script to benchmark transcription fidelity with `faster-whisper`.
+
+---
+
+## Testing Seams
+
+The primary seam for testing the v0.0.1 system is the **Sensor-Driven State Machine & Audio Coordinator**:
+- **Seam Definition**: The pure domain state engine decouples hardware sensor listeners from the Android `MediaRecorder` runtime.
+- **Verification Strategy**: Automated tests inject simulated posture inputs (`OrientationEvent.FACE_DOWN`, `ProximityEvent.COVERED`, `MotionVariance`, `TimerTick`) and assert the exact lifecycle transitions (`IDLE` $\rightarrow$ `ARMED` $\rightarrow$ `RECORDING` $\rightarrow$ `SUSPENDED` $\rightarrow$ `FINALIZED`), issued recorder commands (`start`, `pause`, `resume`, `stop`), and haptic trigger cues without needing physical device hardware.
+- **Audio Decoding Seam**: Workstation-side test suite feeding generated Opus chunks into `faster-whisper` + Silero VAD to verify container compliance, timestamp integrity, and word error rate (WER).
+
+---
+
+## User Stories
+
+1. As a privacy-conscious user, I want the recording service to be completely dormant until I explicitly arm it, so that ambient audio is never monitored without my consent.
+2. As a user, I want a Quick Settings tile to toggle the armed state from anywhere in the OS, so that I can arm or disarm desk detection in a single gesture without opening the app.
+3. As a student or professional, I want audio recording to start automatically when I place my phone face-down on a desk, so that I never miss the beginning of a lecture or meeting.
+4. As a user placing my phone face-down, I want a distinct double-pulse haptic vibration when recording starts, so that I know the session has begun without looking at the screen.
+5. As a user, I want the system to ignore momentary surface vibrations (like typing or tapping), so that false start triggers are prevented.
+6. As a user who needs to glance at a notification during a meeting, I want recording to immediately pause when I lift the phone, so that loud handling noise and private screen-glancing remarks are excluded.
+7. As a user returning my phone to the desk within 30 seconds, I want recording to resume seamlessly into the existing audio file, so that short interruptions do not fragment a coherent discussion.
+8. As a user returning my phone to the desk, I want a single short haptic pulse on resume, so that I am reassured the session is continuing.
+9. As a user leaving a meeting room, I want the session to automatically stop and finalize once the phone has been off the desk for 30 seconds, so that I do not capture my journey or hallway chatter.
+10. As a user whose session has finalized, I want a single long haptic buzz, so that I know the meeting capture has safely closed and saved.
+11. As a user attending a 2-hour lecture, I want speech recorded in 16kHz mono Opus at ~24-32 kbps, so that storage impact is negligible (~25 MB total) while preserving high transcription accuracy.
+12. As a user sitting several meters from a speaker, I want the audio engine to utilize Android's `AudioSource.VOICE_RECOGNITION`, so that hardware automatic gain control and acoustic echo cancellation boost distant speech clarity.
+13. As a user in a multi-hour session, I want recordings to automatically roll over at a 60-minute duration ceiling, so that a sudden battery death or process termination cannot corrupt the entire file.
+14. As a user concerned about data privacy, I want audio files saved strictly within sandboxed app-private storage, so that no other app or media scanner on the phone can view or access them.
+15. As a user, I want a persistent low-priority foreground notification while the service is armed or recording, so that the Android system does not kill the process in low-memory situations.
+16. As a user, I want an in-app recording list displaying timestamps, durations, and file sizes, so that I can review what has been captured throughout the day.
+17. As a user, I want an in-app audio player with scrubbing controls, so that I can immediately audit the volume and quality of captured sessions.
+18. As a user, I want the ability to manually delete any session file from the app, so that accidental or sensitive recordings can be permanently erased on demand.
+19. As a user configuring the app, I want an onboarding prompt to exempt the app from battery optimizations, so that Doze mode does not freeze background sensor listeners during long stationary periods.
+20. As a developer/user on my computer, I want a standalone Python CLI script to verify and transcribe pulled `.opus` files using `faster-whisper`, so that I can validate that edge capture produces production-grade transcriptions.
+
+---
+
+## Implementation Decisions
+
+### 1. State Machine Architecture (Debounce Engine)
+The core trigger state machine operates under four deterministic states:
+
+```
+                  ┌──────────────┐
+                  │   DISARMED   │
+                  └──────┬───────┘
+                         │ (User Arms Service / QS Tile)
+                         ▼
+                  ┌──────────────┐
+       ┌─────────►│     IDLE     │◄───────────────────┐
+       │          └──────┬───────┘                    │
+       │                 │                            │
+       │                 │ [Face-Down & Stationary]   │
+       │                 ▼                            │
+       │          ┌──────────────┐                    │
+       │          │  RECORDING   │                    │
+       │          └──────┬───────┘                    │
+       │                 │ [Phone Lifted]             │
+       │                 ▼                            │
+       │          ┌──────────────┐                    │
+[30s Timeout]     │  SUSPENDED   │                    │
+       │          └──────┬───────┘                    │
+       │                 │                            │
+       │                 │ [Replaced Face-Down < 30s] │
+       │                 ▼                            │
+       └─────────────────┴────────────────────────────┘
+```
+
+- **State Descriptions**:
+  - `DISARMED`: Sensors completely disabled; no battery drain.
+  - `IDLE`: Sensor listeners active at low sampling rate (`SENSOR_DELAY_NORMAL`). Awaiting stationary face-down posture.
+  - `RECORDING`: Audio stream active via `MediaRecorder`. Double-pulse vibration triggered on entry.
+  - `SUSPENDED`: Audio stream immediately paused (`MediaRecorder.pause()`). 30-second countdown timer initiated. If replaced face-down before expiration, state transitions back to `RECORDING` with `MediaRecorder.resume()` and a single short vibration. If timeout occurs, file is closed, flushed to disk, and transitions to `IDLE` with a long vibration.
+
+### 2. Edge Sensor Fusion Rules (Face-Down Mode)
+To trigger the transition from `IDLE` to `RECORDING`:
+- **Gravity Vector**: Measured along the Z-axis. Condition: $Z \le -8.5 \text{ m/s}^2$ (confirming screen is pointing down toward the ground).
+- **Proximity Sensor**: Condition: Distance report equals `NEAR` / $0.0 \text{ cm}$ (confirming screen is resting against an opaque surface).
+- **Stillness Verification**: Accelerometer variance $\sigma^2 < 0.05 \text{ m/s}^2$ sustained over a sliding window of $\ge 3.0$ seconds to ensure the phone is resting on a rigid structure, not held in hand or sliding inside a bag.
+
+### 3. Audio Recording Engine
+- **Engine**: Android `MediaRecorder` API.
+- **Audio Source**: `AudioSource.VOICE_RECOGNITION` (activating speech-specific AGC and noise reduction in the Android audio HAL).
+- **Output Container & Codec**: Opus encoded in Ogg (`OutputFormat.OGG`, `AudioEncoder.OPUS`) or AAC-LC fallback if device OEM lacks hardware Opus encoder.
+- **Audio Channels & Sampling Rate**: Single channel (Mono) at 16,000 Hz.
+- **Bitrate**: Fixed at 32 kbps (ideal balance of voice clarity and minimal storage).
+- **Chunk Safety Limit**: Audio file automatically rolled over at 60 minutes of continuous recording, continuing into `session_<id>_part02.opus`.
+
+### 4. Storage & File Naming Contract
+- Files reside strictly in `context.filesDir + "/lifelog_recordings/"`.
+- Naming convention: `LIFELOG_<YYYYMMDD_HHMMSS>_<session_id>_part<NN>.opus`.
+- Companion metadata: A lightweight atomic `.json` metadata file containing start time, end time, total recorded duration, pause count, and file size written upon session finalization.
+
+### 5. Workstation Verification Tooling
+- A single standalone Python script (`verify_audio.py`) utilizing `faster-whisper` (medium or base model) with Silero VAD (`vad_filter=True`).
+- Benchmarks audio duration, detects dropped frames, outputs timestamped transcript segments, and logs average word confidence.
+
+---
+
+## Testing Decisions
+
+### What Makes a Good Test
+- Tests must verify observable system behavior (e.g. "when device is placed face down, recorder enters recording state and vibration fires"), never internal private variables.
+- Sensor inputs are abstracted via an input event interface, allowing deterministic simulation of physical motions without depending on Android hardware sensors.
+
+### Modules Under Test
+1. **DebounceStateMachineTest**:
+   - Verify `IDLE` to `RECORDING` transition when face-down + proximity conditions are met.
+   - Verify immediate transition to `SUSPENDED` upon phone lift and assertion that recorder pause command is emitted.
+   - Verify transition back to `RECORDING` if returned face-down within 29 seconds.
+   - Verify transition to `IDLE` and file finalization if suspended for 31 seconds.
+2. **AudioFileWriterTest**:
+   - Verify output directory creation, file naming format, and metadata JSON serialization upon completion.
+   - Verify 60-minute segment rollover generation.
+3. **Workstation Pipeline Compatibility Test**:
+   - Automated test feeding sample 16kHz Opus test files into `verify_audio.py` to assert transcription output and timestamp parsing.
+
+---
+
+## Out of Scope (Deferred to v0.0.2 & v0.0.3)
+
+- **Wi-Fi SSID Matching & Whitelist Filters**: Connecting to specific Wi-Fi networks (Phase 2).
+- **Google Activity Recognition (`ActivityTransitionClient`)**: Differentiating walking/running/driving in transit (Phase 2).
+- **Automated WorkManager Nightly Sync**: Scheduled background upload to home workstation (Phase 2).
+- **Local Network Discovery (mDNS)** & FastAPI Ingestion Server (Phase 2/3).
+- **Workstation LLM Knowledge Extraction & Vector Database (LanceDB / Ollama)**: AI summarization and semantic search indexing (Phase 3).
+- **Face-Up Desk Mode**: Dual-orientation placement detection (Deferred until Face-Down precision is proven).
+
+---
+
+## Further Notes
+
+- Target SDK: Android 14 (API 34), Minimum SDK: Android 12 (API 31).
+- Android 12+ requires `FOREGROUND_SERVICE_TYPE_MICROPHONE` declared in `AndroidManifest.xml` and an active runtime permission flow for `RECORD_AUDIO`.
+- Physical testing should be benchmarked across at least two distinct desk surfaces (e.g. wood desk, mousepad) to calibrate the accelerometer variance threshold.

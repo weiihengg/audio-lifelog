@@ -1,0 +1,158 @@
+# Project Intent & System Architecture: Context-Aware Audio Lifelog (Android & Local Workstation)
+# This is the general Intent that outlines the very broad scope of the build 
+## 1. Executive Summary & Mission
+**Context-Aware Audio Lifelog** is a privacy-first, low-power ambient audio capture system on Android paired with an offline local PC processing pipeline. 
+
+Its mission is to capture high-value verbal interactions throughout the day (lectures, discussions, meetings) **without draining phone battery or recording useless pocket noise**, and offload raw audio nightly to a local workstation for transcription, knowledge extraction, and personal AI agent indexing.
+
+---
+
+## 2. System Architecture & Separation of Responsibilities
+
+The system splits strictly between **Edge Capture (Mobile Phone)** and **Compute & Knowledge Storage (Home Workstation)**:
+
+```
+[ PHYSICAL ENVIRONMENT ]
+       │ (Lectures, meetings, desk conversations)
+       ▼
+[ Android Phone (Edge Capture) ]
+   ├─ Low-Power Sensor Hub (CHRE):
+   │    ├─ Wi-Fi SSID Matcher (Campus / Office / Home)
+   │    ├─ Activity Recognition (`DetectedActivity.STILL`)
+   │    └─ Gravity / Proximity Sensor (Face-down on desk)
+   ├─ Debounce State Machine (30s threshold)
+   ├─ Audio Recording Service (`MediaRecorder` / Opus 16kHz mono)
+   └─ Nightly Sync Worker (`WorkManager`: Charging + Unmetered Wi-Fi)
+       │
+       ▼ (Local LAN HTTP / SFTP Transfer at ~2:00 AM)
+[ Local Workstation / PC (Compute & Memory Engine) ]
+   ├─ 1. Audio Ingestion & File Staging
+   ├─ 2. Speech-to-Text (`whisper.cpp` / faster-whisper)
+   ├─ 3. Silence Trimming & Text Normalization
+   ├─ 4. LLM Knowledge Extraction (Action items, summaries, key facts)
+   ├─ 5. Embeddings & Vector Database (Chroma / Qdrant / LanceDB)
+   └─ 6. Relational Knowledge Graph (SQLite: dates, locations, topics)
+       │
+       ▼ (Search / Retrieval)
+[ Personal AI Agents ]
+   └─ Answers user queries: "What did the professor say about Chapter 4?"
+```
+
+---
+
+## 3. Explicit Non-Goals (What This System Does NOT Do)
+
+To ensure high reliability, low power consumption, and realistic engineering scope:
+
+* **NO 24/7 Continuous Recording:** The phone does **not** record in moving pockets, bags, or outdoors. Audio is strictly captured when stationary context conditions are met.
+* **NO Cloud Processing / Third-Party APIs:** Zero audio or transcriptions leave the local network. No OpenAI, Anthropic, or cloud STT APIs are used.
+* **NO Real-Time On-Phone Diarization / Transcription:** The phone does not run Whisper or complex neural networks. It acts purely as a low-power acoustic sensor and buffer.
+* **NO Call Wiretapping / System Audio Interception:** The app does not attempt to bypass Android security to record private phone calls or VOIP audio.
+
+---
+
+## 4. Edge Trigger Engine: Sensor-Fusion Contract
+
+Audio recording is controlled by a state machine that evaluates **three hardware-level conditions**:
+
+```
+Trigger Condition = [Connected to Whitelisted Wi-Fi] 
+                    AND [Activity = STILL] 
+                    AND [Orientation = Flat / Face-Down (or Face-Up Desk Mode)]
+```
+
+### A. Location & Network Filtering (Whitelisted Wi-Fi)
+* **Mechanism:** Passive broadcast listener on network state changes.
+* **Contract:** The recording engine is armed **only** when the device is associated with pre-configured SSIDs (e.g., `"Campus_Student"`, `"Office_5G"`).
+* **Power Cost:** Zero battery overhead (reads cached OS state; no GPS polling).
+
+### B. Motion / Activity Recognition
+* **Mechanism:** Android `ActivityTransitionClient`.
+* **Contract:** Transitioning into `DetectedActivity.STILL` arms the trigger. Transitioning into `WALKING`, `RUNNING`, or `IN_VEHICLE` immediately suspends recording.
+* **Power Cost:** Negligible (<0.5% battery/day); managed entirely by the hardware sensor hub.
+
+### C. Surface Placement (Desk / Tabletop Mode)
+* **Mechanism:** `Sensor.TYPE_GRAVITY` + `Sensor.TYPE_PROXIMITY`.
+* **Contract:** 
+  * Gravity vector $Z \approx -9.8 \text{ m/s}^2$ (Screen Face-Down) OR $Z \approx +9.8 \text{ m/s}^2$ (Screen Face-Up on Table).
+  * Accelerometer variance $< 0.05 \text{ m/s}^2$ for $\ge 5$ continuous seconds (confirming it is on a rigid surface, not held in hand).
+
+### D. The Debounce Buffer (The 30-Second Rule)
+* If the user lifts the phone from the desk to check a notification or move seats, the recording enters `SUSPENDED` state.
+* If returned to the desk within **30 seconds**, the audio session continues uninterrupted into the same file.
+* If the phone remains off the desk for $> 30$ seconds, the session is closed, encoded, and saved to internal storage.
+
+---
+
+## 5. Technical Specifications & Storage Bounds
+
+### Mobile Audio Pipeline
+* **Target OS:** Android 12+ (API Level 31+)
+* **Service Type:** `FOREGROUND_SERVICE_TYPE_MICROPHONE` (with persistent low-priority status notification).
+* **Audio Format:** Opus in Ogg container (`audio/ogg; codecs=opus`) or AAC-LC (`audio/mp4a-latm`).
+* **Sampling Rate:** 16,000 Hz (16 kHz mono is the native standard for Whisper).
+* **Bitrate:** 24 kbps to 32 kbps (sufficient for high speech intelligibility).
+* **Storage Footprint:**
+  * 1 Hour of Audio: **~11 MB to 14 MB**.
+  * Typical Daily Budget (2–4 hours): **~25 MB to 55 MB**.
+* **Daily Battery Budget:** **$\le 5\% - 8\%$ total battery impact** over a 16-hour day.
+
+---
+
+## 6. Nightly Synchronization & PC Ingestion Pipeline
+
+### Mobile Sync Contract (`WorkManager`)
+A scheduled `CoroutineWorker` executes nightly under strict OS constraints:
+1. `setRequiresCharging(true)`
+2. `setRequiredNetworkType(NetworkType.UNMETERED)` (Home Wi-Fi)
+
+### Data Transfer Flow
+* Once connected to home Wi-Fi and charging, the worker scans internal storage for unprocessed `.opus` files.
+* Files are uploaded via an authenticated local REST endpoint or SFTP directly to the user's desktop/server.
+* Upon receiving a `200 OK` cryptographic hash verification (SHA-256), the mobile app marks the local file as uploaded and purges it after 48 hours.
+
+### Workstation Processing Pipeline
+1. **ASR (Speech-to-Text):** `faster-whisper` (medium or large-v3 quantized to INT8) on CUDA.
+2. **Post-Processing & Diarization (Optional):** VAD-based silence stripping; chunking into conversational segments with timestamp metadata.
+3. **Information Extraction (Local LLM via Ollama / vLLM):**
+   * Produces structured JSON:
+     ```json
+     {
+       "session_id": "2026-10-22_lecture_01",
+       "timestamp": "2026-10-22T10:15:00Z",
+       "duration_sec": 3120,
+       "location_tag": "Campus_LectureHall_B",
+       "summary": "Lecture on heat transfer mechanisms and boundary layer theory.",
+       "action_items": ["Review Chapter 4 Biot number examples by Thursday"],
+       "key_facts": ["Prandtl number relates kinematic viscosity to thermal diffusivity."]
+     }
+     ```
+4. **Vector Database Ingestion:** Chunks and extracted facts embedded via `bge-small-en` or `nomic-embed-text` into the local Vector Store.
+
+---
+
+## 7. Security, Privacy & Local Sovereignty
+
+* **No Cloud Reliance:** The entire data loop operates strictly within the user's phone, home Wi-Fi, and local PC.
+* **On-Device Encryption:** Staged audio files stored in app-private sandboxed storage (`context.filesDir`).
+* **Hardware Visual Cue:** Transparent compliance with Android's system microphone indicator.
+* **Kill Switch:** A permanent Quick Settings Tile in Android allows the user to immediately mute/disable the trigger engine at any time.
+
+---
+
+## 8. Phased Development Roadmap
+
+### Phase 1: MVP Trigger & Audio Recorder
+* Android app with manual Quick Settings tile + basic Desk Detection (Stationary + Face-Down).
+* MediaRecorder pipeline generating 16kHz Opus files.
+* Battery consumption and audio clarity benchmarking.
+
+### Phase 2: Sensor-Fusion & Debounce Polish
+* Integrate `ActivityTransitionClient` (STILL) + Wi-Fi SSID whitelist.
+* Implement 30-second debounce state machine.
+* `WorkManager` nightly sync worker to local desktop endpoint.
+
+### Phase 3: Desktop Ingestion & Agent RAG Pipeline
+* Python desktop ingestion daemon listening for uploads.
+* Automated Whisper transcription + Ollama fact extraction.
+* Vector DB storage and integration with personal AI assistant harnesses.
