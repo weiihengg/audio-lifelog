@@ -10,10 +10,6 @@ public final class FirstRunGate {
         this.store = Objects.requireNonNull(store, "store");
     }
 
-    public static boolean shouldShowBatteryPrompt(OnboardingFlagStore store) {
-        return new FirstRunGate(store).shouldShowBatteryPrompt();
-    }
-
     public boolean shouldShowBatteryPrompt() {
         return !store.isBatteryPromptShown();
     }

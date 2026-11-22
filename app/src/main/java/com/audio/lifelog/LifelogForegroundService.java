@@ -1,16 +1,16 @@
 package com.audio.lifelog;
 
-import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+
+import com.audio.lifelog.permissions.PermissionChecks;
 
 /**
  * Persistent foreground service for the armed state. This ticket establishes the service and
@@ -29,7 +29,7 @@ public final class LifelogForegroundService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         // API 34 throws SecurityException when a microphone FGS starts without RECORD_AUDIO.
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (!PermissionChecks.hasRecordAudio(this)) {
             stopSelf();
             return START_NOT_STICKY;
         }

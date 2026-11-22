@@ -15,6 +15,7 @@ import android.widget.TextView;
 
 import com.audio.lifelog.permissions.FirstRunGate;
 import com.audio.lifelog.permissions.OnboardingFlagStore;
+import com.audio.lifelog.permissions.PermissionChecks;
 import com.audio.lifelog.permissions.ServiceStartPolicy;
 
 import java.util.ArrayList;
@@ -53,8 +54,7 @@ public final class MainActivity extends Activity {
             return;
         }
         permissionRequestInFlight = false;
-        boolean granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                == PackageManager.PERMISSION_GRANTED;
+        boolean granted = PermissionChecks.hasRecordAudio(this);
         statusText.setText(granted ? R.string.status_ready : R.string.status_denied);
         maybePromptBatteryOptimization();
     }
@@ -62,7 +62,7 @@ public final class MainActivity extends Activity {
     /** @return true when a runtime permission request was started. */
     private boolean requestRequiredPermissionsIfNeeded() {
         List<String> needed = new ArrayList<>();
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (!PermissionChecks.hasRecordAudio(this)) {
             needed.add(Manifest.permission.RECORD_AUDIO);
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -79,8 +79,7 @@ public final class MainActivity extends Activity {
     }
 
     private void onArmClicked() {
-        boolean granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                == PackageManager.PERMISSION_GRANTED;
+        boolean granted = PermissionChecks.hasRecordAudio(this);
         switch (ServiceStartPolicy.decide(granted, permissionRequestInFlight)) {
             case REQUEST_RECORD_AUDIO:
                 requestRequiredPermissionsIfNeeded();
@@ -121,8 +120,8 @@ public final class MainActivity extends Activity {
                     }
                 })
                 .setNegativeButton(R.string.battery_later, null)
+                // Mark on dismissal (a choice was made), not on appearance.
+                .setOnDismissListener(dialog -> gate.markPromptShown())
                 .show();
-        // Count the prompt as shown as soon as it appears so it never recurs on later runs.
-        gate.markPromptShown();
     }
 }

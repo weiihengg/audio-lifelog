@@ -27,7 +27,7 @@ public class FirstRunGateTest {
     public void freshInstall_showsBatteryPrompt() {
         FakeStore store = new FakeStore();
 
-        assertTrue(FirstRunGate.shouldShowBatteryPrompt(store));
+        assertTrue(new FirstRunGate(store).shouldShowBatteryPrompt());
     }
 
     @Test
