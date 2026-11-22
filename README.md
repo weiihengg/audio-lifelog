@@ -181,3 +181,94 @@ Capability note: `EncoderCapability.hasOpusEncoder()` is deliberately named for 
 actually answer. There is no public Ogg-muxing query; the production adapter infers Ogg support
 from a discoverable Opus encoder and fails safe to AAC-LC. Confirming real Ogg muxing on a device
 remains an open item for AUD-001-07.
+
+## Lifecycle integration (AUD-001-07)
+
+The single live wiring point is `integration/LifelogRuntime`: it owns one `DebounceStateMachine`,
+builds one `SensorFusionAdapter` over the injected `SensorEventSource`, and applies each
+`Transition` to the injected `AudioCaptureCoordinator` and `HapticCuePlayer`. Effects are applied
+in emission order, then `onClockTick()` is pumped once per event so the audio module's 60-minute
+rollover and metadata poll obligations are settled in one place. All three command entry points
+return `void`: a consumed domain `Transition` never crosses the external seam for a caller to
+re-read. `LifelogForegroundService` is the only production constructor: it supplies the Android
+sensor sampler, `RecordingStore`, `SystemRecordingClock`, `AndroidMediaRecorderBackend`,
+`AndroidEncoderCapability` and `AndroidVibratorOutput`. `SensorListenerController` keeps its
+registration boundary and forwards raw `SensorEvent`s to the sampler; there is still no listener
+while DISARMED.
+
+Critique handovers settled here:
+
+- **Finalize / state fan-out have one owner.** `LifelogRuntime.finalizeOpenSession(nowSeconds)`
+  is the only tick-then-disarm protocol; the disarm intent and `onDestroy` both call it instead of
+  each spelling out the two events. The service registers one state sink at construction and the
+  runtime calls it once after every command and every drained sensor batch; that sink is the only
+  place that gates listeners and refreshes the notification. `onDestroy` keeps a bare
+  `setArmed(false)` as a teardown safety net, not as a second fan-out.
+- **Cancellation:** teardown reuses the tile-disarm path. Domain idempotence means a second
+  disarm cannot emit a second STOP or metadata write; `finalizeOpenSession` is safe to call twice.
+- **Threading:** every `LifelogRuntime` entry point is synchronized. Sensor callbacks and
+  arm/disarm intents cross the same monitor, so recorder commands are serialized and the
+  listener gate and notification cannot drift apart.
+- **Vibration settings:** `VIBRATE` is declared. Cues are advisory: if no vibrator is present the
+  runtime uses a no-op output and the lifecycle still completes. The OS remains free to suppress
+  vibration under user settings or Do Not Disturb; the app does not try to override that, and
+  there is no audio fallback for a missed cue.
+
+Verified on this host (JVM/Robolectric only — NOT device or emulator evidence):
+
+- `LifelogIntegrationTest` (7 tests), `PostureSensorSamplerTest` (1 test) and
+  `ServiceLifecycleIntegrationTest` (4 tests) drive fake sensor readings and injected
+  `SensorEvent`s through the real wiring and observe only the output adapters: the recorder
+  command log (with the injected-clock time captured at each command), committed parts/JSON,
+  captured vibrator patterns and notification state. The command sequence is exactly
+  `start, pause, resume, stop` with no duplicates; the PAUSE command carries the lift reading's
+  injected timestamp (one 500 ms cycle, no wall-clock claim); a replacement under 30 s reuses the
+  file whose name supplies the session id; an absence past 30 s emits one STOP and one metadata
+  JSON whose file identity is unchanged by further idle ticks; DISARMED readings start nothing.
+  The sampler emits one coherent reading per complete sensor triple, so no fresh value is paired
+  with stale posture values. The runtime exposes only `state()` and `lastFinalizedSession()` as
+  read-model accessors; unused state accessors were removed after the tests moved to artifacts.
+- `./gradlew clean testDebugUnitTest assembleDebug --console=plain` — BUILD SUCCESSFUL, 17 suites,
+  85 tests, 0 failures, 0 errors. The recorded run log is
+  `.scratch/audio-lifelog/evidence/07-integration-run.txt`.
+
+Still device/emulator-only: the acceptance item that requires an emulator run with injected
+sensor events; real sensor timestamp base/cadence and the hardware lift-to-pause latency; real
+MediaRecorder Ogg/Opus muxing on an OEM codec path; physical vibrator and user vibration settings;
+notification drawer and Quick Settings rendering. Robolectric's MediaRecorder double creates an
+empty file and logs commands — it encodes no audio and proves no codec claim.
+
+### Host-only test shims — when to remove them
+
+Three switches are present **only** because the test host is aarch64 with a qemu-run, x86_64
+AAPT2. None is app behaviour. A device or CI measurement must not be taken against a shadowed
+baseline while they are still active:
+
+1. **Global MediaRecorder shadow** — `app/src/test/resources/robolectric.properties` contains
+   `shadows=com.audio.lifelog.testing.FileCreatingMediaRecorder`. Stock Robolectric never creates
+   the configured output file and does not intercept pause/resume, so `RecordingStore` would have
+   nothing to size at STOP. The double writes an empty file and logs `start/pause/resume/stop`. It
+   changes **every** Robolectric suite, and it masks real MediaRecorder behaviour, Ogg muxing and
+   any OEM encoder path. Remove the `shadows=` line when the host's Robolectric `MediaRecorder`
+   writes the configured output file and supports pause/resume (or when each suite supplies its
+   own local double). Until then, treat the file/command evidence as wiring evidence only — never
+   as a codec or audio-content claim.
+2. **`@ConscryptMode(OFF)`** — on `ServiceLifecycleIntegrationTest`,
+   `QuickSettingsLifecycleTest`, `RecordAudioPermissionTest`, `OnboardingDialogTest`,
+   `ForegroundNotificationTest`, `AndroidMediaRecorderAdapterTest` and
+   `AndroidVibratorOutputTest`. This aarch64 host has no Conscrypt JNI build, so Robolectric falls
+   back to BouncyCastle. Remove all seven annotations when Robolectric runs on a host with a
+   usable Conscrypt JNI (x86_64, or an aarch64 JNI build); re-run the full suite and compare
+   results before trusting TLS/provider-dependent behaviour.
+3. **`QEMU_LD_PREFIX`** — exported in the Build section above. It supplies an amd64 sysroot so
+   AGP's x86_64 AAPT2 can run under qemu-user; it affects the build toolchain only, not the app or
+   the test doubles. Drop it on a native x86_64 host or when a native aarch64 AAPT2 is used.
+
+**Device test path (do this before making any real-framework claim):** install the assembled APK
+on a device/emulator with a real `MediaRecorder`, real sensors, a real vibrator and a real
+notification drawer; drive the same lifecycle with `adb` and read the artefacts with
+`adb shell run-as com.audio.lifelog ls -l files/lifelog_recordings/`. That run does not load any
+Robolectric shadow or `@ConscryptMode` override, so it is the baseline for latency, codec and
+haptic-perceptibility claims. The JVM numbers above are not comparable to it until switches 1
+and 2 are removed, and even then they remain framework observations, not hardware evidence.
+

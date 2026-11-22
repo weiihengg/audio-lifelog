@@ -7,13 +7,15 @@ import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * Owns the posture sensors' listener registration for the foreground service. Registration is the
  * privacy boundary for this ticket: while DISARMED there is no listener, so no sensor can be
- * sampled into the capture path. Delivering samples into {@code SensorFusionAdapter} belongs to a
- * later lifecycle-integration ticket; this class owns only the idempotent registration lifecycle
- * that makes the "no listener while DISARMED" guarantee observable.
+ * sampled into the capture path. This class owns the idempotent registration lifecycle that makes
+ * the "no listener while DISARMED" guarantee observable. A sample sink, when supplied by the
+ * lifecycle integration, receives raw events for fusion; with no sink this class keeps its
+ * original registration-only behaviour.
  */
 public final class SensorListenerController {
     private static final int[] POSTURE_SENSORS = {
@@ -21,11 +23,11 @@ public final class SensorListenerController {
     };
 
     private final SensorManager manager;
+    private final Consumer<SensorEvent> sampleSink;
     private final SensorEventListener listener = new SensorEventListener() {
         @Override
         public void onSensorChanged(SensorEvent event) {
-            // No delivery in this ticket: registration state is the tested boundary. The tile
-            // and service never depend on a sample here, so an empty callback cannot arm audio.
+            sampleSink.accept(event);
         }
 
         @Override
@@ -35,6 +37,12 @@ public final class SensorListenerController {
     private boolean registered;
 
     public SensorListenerController(Context context) {
+        this(context, event -> { });
+    }
+
+    /** Preserves the registration-only constructor and adds the integration's sample seam. */
+    public SensorListenerController(Context context, Consumer<SensorEvent> sampleSink) {
+        this.sampleSink = Objects.requireNonNull(sampleSink, "sampleSink");
         manager = (SensorManager) Objects.requireNonNull(context, "context")
                 .getSystemService(Context.SENSOR_SERVICE);
     }

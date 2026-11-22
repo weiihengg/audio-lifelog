@@ -17,13 +17,13 @@ import android.content.Intent;
 import android.hardware.Sensor;
 import android.hardware.SensorManager;
 
+import com.audio.lifelog.audiocapture.RecordingStore;
 import com.audio.lifelog.debounce.MotionVariance;
 import com.audio.lifelog.debounce.OrientationEvent;
 import com.audio.lifelog.debounce.ProximityEvent;
-import com.audio.lifelog.debounce.SessionMetadata;
 import com.audio.lifelog.debounce.State;
 import com.audio.lifelog.debounce.TimerTick;
-import com.audio.lifelog.debounce.Transition;
+import com.audio.lifelog.testing.PartFileName;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -35,6 +35,13 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
 import org.robolectric.shadows.ShadowSensor;
 import org.robolectric.shadows.ShadowSensorManager;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * JVM FRAMEWORK OBSERVATION — NOT on-device evidence.
@@ -86,9 +93,10 @@ public class QuickSettingsLifecycleTest {
         return shadowOf(manager).getNotification(NOTIFICATION_ID);
     }
 
-    /** Drives the public domain-event seam; returns the observation for effect assertions. */
-    private Transition dispatch(LifelogForegroundService service, com.audio.lifelog.debounce.DomainEvent event) {
-        return service.dispatch(event);
+    /** Drives the public domain-event seam; outcomes are read at the service's output seams. */
+    private void dispatch(LifelogForegroundService service,
+            com.audio.lifelog.debounce.DomainEvent event) {
+        service.dispatch(event);
     }
 
     private void reachRecording(LifelogForegroundService service) {
@@ -177,24 +185,41 @@ public class QuickSettingsLifecycleTest {
     }
 
     @Test
-    public void disarmWhileRecording_publishesSessionMetadataAndStopsListening() {
+    public void disarmWhileRecording_publishesSessionMetadataAndStopsListening() throws IOException {
         LifelogForegroundService service = startWith(LifelogForegroundService.ACTION_ARM);
         reachRecording(service);
-        assertNull(service.lastFinalizedSession());
+        assertEquals("nothing is committed while recording", 0, files(".json").size());
 
         service.onStartCommand(commandIntent(LifelogForegroundService.ACTION_DISARM), 0, 2);
 
         assertEquals(State.DISARMED, service.state());
-        SessionMetadata metadata = service.lastFinalizedSession();
-        assertNotNull("session metadata must exist after disarming while RECORDING", metadata);
-        assertNotNull(metadata.sessionId());
-        assertFalse(metadata.sessionId().isEmpty());
-        assertEquals("the interrupted session is finalized, not left open", 0,
-                metadata.pauseCount());
+        assertEquals("one committed JSON after disarm", 1, files(".json").size());
+        String content = new String(Files.readAllBytes(files(".json").get(0).toPath()),
+                StandardCharsets.UTF_8);
+        String session = PartFileName.sessionIdOf(files(".opus").get(0));
+        assertFalse("the committed session id must not be empty", session.isEmpty());
+        assertTrue("the JSON carries the session id from the part filename",
+                content.contains("\"sessionId\": \"" + session + "\""));
+        assertTrue("the interrupted session is finalized without a pause",
+                content.contains("\"pauseCount\": 0"));
         assertFalse(service.isSensorListenerRegistered());
         assertTrue(shadowOf(sensorManager).getListeners().isEmpty());
         assertEquals("notification must not keep recording text after disarm",
                 app.getString(R.string.notification_disarmed),
                 textOf(postedNotification()).toString());
+    }
+
+    private List<File> files(String suffix) {
+        File directory = new File(app.getFilesDir(), RecordingStore.DIRECTORY_NAME);
+        List<File> matches = new ArrayList<>();
+        File[] listed = directory.listFiles();
+        if (listed != null) {
+            for (File file : listed) {
+                if (file.isFile() && file.getName().endsWith(suffix)) {
+                    matches.add(file);
+                }
+            }
+        }
+        return matches;
     }
 }
