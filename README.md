@@ -255,14 +255,19 @@ baseline while they are still active:
    as a codec or audio-content claim.
 2. **`@ConscryptMode(OFF)`** — on `ServiceLifecycleIntegrationTest`,
    `QuickSettingsLifecycleTest`, `RecordAudioPermissionTest`, `OnboardingDialogTest`,
-   `ForegroundNotificationTest`, `AndroidMediaRecorderAdapterTest` and
-   `AndroidVibratorOutputTest`. This aarch64 host has no Conscrypt JNI build, so Robolectric falls
-   back to BouncyCastle. Remove all seven annotations when Robolectric runs on a host with a
+   `ForegroundNotificationTest`, `AndroidMediaRecorderAdapterTest`, `AndroidVibratorOutputTest`
+   and the two new dashboard suites `AndroidMediaPlayerControlTest` and
+   `AuditDashboardActivityTest`. This aarch64 host has no Conscrypt JNI build, so Robolectric falls
+   back to BouncyCastle. Remove all nine annotations when Robolectric runs on a host with a
    usable Conscrypt JNI (x86_64, or an aarch64 JNI build); re-run the full suite and compare
    results before trusting TLS/provider-dependent behaviour.
 3. **`QEMU_LD_PREFIX`** — exported in the Build section above. It supplies an amd64 sysroot so
    AGP's x86_64 AAPT2 can run under qemu-user; it affects the build toolchain only, not the app or
    the test doubles. Drop it on a native x86_64 host or when a native aarch64 AAPT2 is used.
+4. **`AndroidMediaPlayerControl.mediaPlayer()`** — a read-only framework handle so JVM tests can
+   inspect `ShadowMediaPlayer` (`getPendingSeek`, `getDataSource`). It is not used in production.
+   Remove the accessor when playback observations can be made against a real device or when the
+   test suite supplies its own local MediaPlayer double.
 
 **Device test path (do this before making any real-framework claim):** install the assembled APK
 on a device/emulator with a real `MediaRecorder`, real sensors, a real vibrator and a real
@@ -271,4 +276,73 @@ notification drawer; drive the same lifecycle with `adb` and read the artefacts 
 Robolectric shadow or `@ConscryptMode` override, so it is the baseline for latency, codec and
 haptic-perceptibility claims. The JVM numbers above are not comparable to it until switches 1
 and 2 are removed, and even then they remain framework observations, not hardware evidence.
+
+## In-app audit dashboard (AUD-001-08)
+
+`com.audio.lifelog.dashboard` owns the whole feature. `FinalizedSessionScanner` reads only
+`RecordingStore.directory()` and pairs each `.opus` part with its companion JSON; a part without
+JSON is still open and is not listed. `FinalizedSession` carries the artifact-derived timestamp,
+duration, real on-disk size and authoritative codec. `AuditPlayer` opens the part by filesystem
+path and selects the decoder through `RecordingStore.codecOf(File)` — the `.opus` suffix is only a
+name and is never used to infer a codec, so an AAC-LC/MPEG-4 fallback still reports `aac-lc`.
+`DashboardController` is the single owner of select → play → scrub and confirm → delete; the
+`AlertDialog` callback is the only route to `SessionDeleter`, which removes the part and its
+companion JSON and rejects any path outside the app-private directory. The main screen's
+"Audit recordings" button opens `AuditDashboardActivity`.
+
+v0.0.1 metadata is per part (there is no aggregate session file), so a rolled session appears as
+one row per part with its own timestamp, duration and size; the row states `session / partNN`.
+Aggregating rolled parts into one row would require metadata ticket 05 deliberately does not write.
+
+Verified here (JVM/Robolectric observations through public seams — NOT device evidence):
+
+- `FinalizedSessionScannerTest` (4) builds real part files and JSON in a temporary `filesDir` via
+  `MetadataJson.serialize`/`RecordingStore.writeMetadataAtomic`, then observes newest-first rows,
+  exact ISO timestamp, per-part duration, the real `Files.size` byte count, exclusion of an
+  un-finalized part, the empty list, and `aac-lc/mpeg-4` for a `.opus`-named fallback part.
+- `DashboardControllerTest` (5) observes list rendering, that `requestDelete` deletes nothing
+  until the UI runs the confirmation callback, that confirmation removes both files and stops
+  playback, that a scrub reaches the player and updates the observed position/codec, and the
+  fresh-store empty state.
+- `AuditPlayerTest` (5) observes prepare-before-start, the exact part path passed to the control
+  (never a Uri), codec from metadata for both Opus and AAC fallback, a scrub changing the observed
+  position from 0 to 60 000 ms and clamping at 0/duration, pause/stop forwarding, and no start
+  after a prepare failure.
+- `AndroidMediaPlayerControlTest` (1) drives a real `MediaPlayer` through the production adapter
+  with a registered shadow media info: `prepare`/`start`, `getDuration() == 90 000`, and
+  `seekTo(60 000)` observed as `ShadowMediaPlayer.getPendingSeek() == 60 000`. The shadow supplies
+  duration/position; it decodes nothing.
+- `SessionDeleterTest` (2) observes both files gone after delete and an outside-directory part
+  rejected without touching the file.
+- `AuditDashboardActivityTest` (5) inflates the real screen under Robolectric: fresh install shows
+  the empty string and zero rows; a finalized part's row contains `2026-11-22T13:45:06Z`,
+  `3600 s`, `4096 B` and `opus/ogg`; selecting a row and invoking the public scrub seam moves the
+  SeekBar to 30 000 ms and the position label to `30 s`; the delete dialog's positive button
+  removes both files and returns to the empty state while the negative button keeps them.
+  The scrub seam is gated until a part is prepared, so no MediaPlayer call is made from IDLE.
+- `./gradlew clean testDebugUnitTest assembleDebug` — BUILD SUCCESSFUL, 23 suites, 107 tests,
+  0 failures, 0 errors (85 pre-existing tests unchanged, 22 new). APK produced. Mutation checks:
+  disabling the companion-JSON deletion failed four delete tests; hard-coding `OPUS_OGG` failed
+  the fallback codec test; both edits were restored and the full suite re-run green.
+
+Still device/emulator-only (not observed, not claimed):
+
+1. The blocking scrubbing criterion's literal evidence — emulator interaction with a real seek
+   position change. The JVM chain above (public scrub seam → `AuditPlayer.seekTo` → real
+   `MediaPlayer.seekTo` shadow observation, plus a fake whose position changes) is a proxy only.
+2. Real `MediaPlayer` decoding/playback of Ogg-Opus or AAC-LC fallback bytes. These artifacts were
+   produced by task 05/07 code but this host has no audio output or encoder path to render them.
+3. Actual touch scrubbing and visible screen rendering; Robolectric drives listeners directly and
+   does not rasterize views. On a device: open Audit recordings, tap a row, press Play, drag the
+   SeekBar and confirm the position label/`dumpsys media_session` seek target changes.
+4. Dashboard inspection against files on disk with a real filesystem. On a device:
+   `adb shell run-as com.audio.lifelog ls -l files/lifelog_recordings/` before and after a
+   confirmed delete.
+5. `finalizedPart_rowShowsTimestampDurationAndSize` is a JVM framework observation; it does not
+   prove pixels on a screen.
+
+Process note: ticket 08 is still marked `approved-provisionally` (canonical state-model
+confirmation outstanding). The human explicitly invoked this task in tonight's flow, so the build
+proceeded using the already-settled canonical model from tickets 02/04; no state-model decision
+was re-litigated here.
 

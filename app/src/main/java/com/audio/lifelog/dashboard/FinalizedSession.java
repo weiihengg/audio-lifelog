@@ -1,0 +1,101 @@
+package com.audio.lifelog.dashboard;
+
+import com.audio.lifelog.audiocapture.RecordingCodec;
+
+import java.io.File;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.Objects;
+
+/**
+ * One finalized recording artifact: a part file and the companion JSON written when it closed.
+ * Every displayed fact is derived from those two files, never from a second in-memory cache.
+ *
+ * <p>v0.0.1 writes per-part metadata only (there is no session aggregate file), so a rolled
+ * session appears as one row per part. The part number is shown to make that explicit.
+ */
+public final class FinalizedSession {
+    private final File partFile;
+    private final File metadataFile;
+    private final String sessionId;
+    private final int partNumber;
+    private final String startIso;
+    private final long startEpochMillis;
+    private final long durationSeconds;
+    private final long sizeBytes;
+    private final RecordingCodec codec;
+
+    FinalizedSession(File partFile, File metadataFile, String sessionId, int partNumber,
+            String startIso, long durationSeconds, long sizeBytes, RecordingCodec codec) {
+        this.partFile = Objects.requireNonNull(partFile, "partFile");
+        this.metadataFile = Objects.requireNonNull(metadataFile, "metadataFile");
+        this.sessionId = Objects.requireNonNull(sessionId, "sessionId");
+        this.partNumber = partNumber;
+        this.startIso = Objects.requireNonNull(startIso, "startIso");
+        this.startEpochMillis = OffsetDateTime.parse(startIso).toInstant().toEpochMilli();
+        this.durationSeconds = durationSeconds;
+        this.sizeBytes = sizeBytes;
+        this.codec = Objects.requireNonNull(codec, "codec");
+    }
+
+    public File partFile() {
+        return partFile;
+    }
+
+    public File metadataFile() {
+        return metadataFile;
+    }
+
+    public String sessionId() {
+        return sessionId;
+    }
+
+    public int partNumber() {
+        return partNumber;
+    }
+
+    /** ISO start timestamp persisted by the recorder, shown verbatim in the list. */
+    public String startIso() {
+        return startIso;
+    }
+
+    public long startEpochMillis() {
+        return startEpochMillis;
+    }
+
+    public long durationSeconds() {
+        return durationSeconds;
+    }
+
+    /** Real byte length of the part file on disk, not a cached number. */
+    public long sizeBytes() {
+        return sizeBytes;
+    }
+
+    /** Authoritative codec/container from {@code RecordingStore.codecOf}, never the suffix. */
+    public RecordingCodec codec() {
+        return codec;
+    }
+
+    public String timestampLabel() {
+        return startIso;
+    }
+
+    public String durationLabel() {
+        return durationSeconds + " s";
+    }
+
+    public String sizeLabel() {
+        return sizeBytes + " B";
+    }
+
+    public String identityLabel() {
+        return sessionId + " / part" + String.format(java.util.Locale.US, "%02d", partNumber);
+    }
+
+    @Override
+    public String toString() {
+        return identityLabel() + " " + timestampLabel() + " " + durationLabel() + " "
+                + sizeLabel();
+    }
+}

@@ -43,6 +43,9 @@ public final class MainActivity extends Activity {
             LifelogCommands.disarm(this);
             statusText.setText(R.string.status_disarmed);
         });
+        findViewById(R.id.dashboard_button).setOnClickListener(
+                v -> startActivity(new Intent(this,
+                        com.audio.lifelog.dashboard.AuditDashboardActivity.class)));
 
         if (!requestRequiredPermissionsIfNeeded()) {
             maybePromptBatteryOptimization();
