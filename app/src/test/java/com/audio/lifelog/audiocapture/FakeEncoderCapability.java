@@ -9,7 +9,7 @@ final class FakeEncoderCapability implements EncoderCapability {
     }
 
     @Override
-    public boolean supportsOggOpus() {
+    public boolean hasOpusEncoder() {
         return opusAvailable;
     }
 }

@@ -157,3 +157,27 @@ Not verifiable on this host (no device, no emulator, no system image, only API 3
 5. Tile arming when RECORD_AUDIO or POST_NOTIFICATIONS is denied. The service's existing
    permission gate stops it in that case, so a tile tap correctly leaves the app disarmed; the
    OS's response to a denied state cannot be observed on this host.
+
+## Recording storage & codec contract (AUD-001-05)
+
+All parts are written only under `filesDir/lifelog_recordings/` and named by the v0.0.1 contract
+`LIFELOG_<YYYYMMDD_HHMMSS>_<session_id>_part<NN>.opus`.
+
+**Filename extension follows the v0.0.1 naming contract; codec and container are authoritative
+in metadata. Consumers must not infer codec from extension.**
+
+The `.opus` suffix is literal even when no Opus encoder is available: `RecorderConfigurationPolicy`
+then selects `OUTPUT_FORMAT_MPEG_4` / `AUDIO_ENCODER_AAC` and those AAC-LC bytes are still written
+to a `.opus` file. `RecordingStore.codecOf(PartMetadata)` is the authoritative seam for in-memory
+metadata: it returns `RecordingCodec.OPUS_OGG` or `RecordingCodec.AAC_LC_MPEG4`. The companion JSON
+persists both a `codec` label (`opus` / `aac-lc`) and a `container` (`ogg` / `mpeg-4`), and
+`RecordingStore.codecOf(File)` reads those fields back for a consumer that only has the file. The
+dashboard (AUD-001-08), verifier (AUD-001-09) and any playback path must use one of these seams or
+probe the bytes — never the filename — when choosing a decoder. The JVM test
+`AudioCaptureCoordinatorTest.fallbackRecord_keepsOpusNameButCodecOfReportsAacMpeg4` observes both
+halves of this contract on a real finalized part.
+
+Capability note: `EncoderCapability.hasOpusEncoder()` is deliberately named for what Android can
+actually answer. There is no public Ogg-muxing query; the production adapter infers Ogg support
+from a discoverable Opus encoder and fails safe to AAC-LC. Confirming real Ogg muxing on a device
+remains an open item for AUD-001-07.

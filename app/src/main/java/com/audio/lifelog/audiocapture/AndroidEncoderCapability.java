@@ -10,7 +10,7 @@ import android.media.MediaFormat;
  */
 public final class AndroidEncoderCapability implements EncoderCapability {
     @Override
-    public boolean supportsOggOpus() {
+    public boolean hasOpusEncoder() {
         try {
             for (MediaCodecInfo info :
                     new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {

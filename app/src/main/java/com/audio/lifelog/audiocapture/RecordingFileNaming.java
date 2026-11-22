@@ -5,7 +5,13 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
-/** The on-disk naming contract: LIFELOG_&lt;YYYYMMDD_HHMMSS&gt;_&lt;session&gt;_part&lt;NN&gt;.opus. */
+/**
+ * The on-disk naming contract: LIFELOG_&lt;YYYYMMDD_HHMMSS&gt;_&lt;session&gt;_part&lt;NN&gt;.opus.
+ *
+ * <p>The {@code .opus} suffix is fixed by the v0.0.1 contract and carries no codec information:
+ * the AAC-LC/MPEG-4 fallback is named identically. Codec and container live in metadata — see
+ * {@link RecordingStore} and {@link RecordingCodec}.
+ */
 public final class RecordingFileNaming {
     private static final DateTimeFormatter STAMP =
             DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", Locale.US);

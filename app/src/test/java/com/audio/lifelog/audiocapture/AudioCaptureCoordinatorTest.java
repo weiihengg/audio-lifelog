@@ -104,6 +104,31 @@ public class AudioCaptureCoordinatorTest {
     }
 
     @Test
+    public void fallbackRecord_keepsOpusNameButCodecOfReportsAacMpeg4() throws Exception {
+        AudioCaptureCoordinator subject = coordinator(false);
+
+        subject.handle(RecorderCommand.START, "ses-9");
+        clock.advanceBy(ONE_MINUTE);
+        subject.handle(RecorderCommand.STOP, "ses-9");
+
+        File part = backend.startedFiles().get(0);
+        PartMetadata metadata = subject.lastPartMetadata();
+        assertEquals("the v0.0.1 naming contract keeps .opus even on the AAC-LC fallback path",
+                "LIFELOG_20261122_134506_ses-9_part01.opus", part.getName());
+        assertTrue(part.getName().endsWith(".opus"));
+        assertEquals(RecordingCodec.AAC_LC_MPEG4, store.codecOf(metadata));
+        assertEquals("aac-lc", store.codecOf(metadata).codecLabel());
+        assertEquals("mpeg-4", store.codecOf(metadata).containerLabel());
+        String json = metadataJsonFor(part);
+        assertTrue("persisted codec must agree with the authoritative codecOf seam: " + json,
+                json.contains("\"codec\": \"" + store.codecOf(metadata).codecLabel() + "\""));
+        assertTrue("container must be authoritative in metadata, not guessed from the suffix: "
+                + json, json.contains("\"container\": \"mpeg-4\""));
+        assertEquals("a consumer holding only the companion JSON gets the same answer",
+                RecordingCodec.AAC_LC_MPEG4, store.codecOf(metadataFileFor(part)));
+    }
+
+    @Test
     public void pauseResume_finalizesWithPauseCountDurationAndRealFileSize() throws Exception {
         AudioCaptureCoordinator subject = coordinator(true);
         subject.handle(RecorderCommand.START, "ses-7");

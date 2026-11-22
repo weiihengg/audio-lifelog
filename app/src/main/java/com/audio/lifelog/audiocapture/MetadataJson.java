@@ -1,5 +1,8 @@
 package com.audio.lifelog.audiocapture;
 
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 /** Minimal JSON writer: no Android dependency, deterministic field order, valid escaped strings. */
 public final class MetadataJson {
     private MetadataJson() {
@@ -17,12 +20,23 @@ public final class MetadataJson {
         field(json, "sessionId", quote(metadata.sessionId()), false);
         field(json, "part", Integer.toString(metadata.partNumber()), false);
         field(json, "codec", quote(config.codecLabel()), false);
+        field(json, "container", quote(RecordingCodec.from(config).containerLabel()), false);
         field(json, "audioSource", quote(config.audioSourceLabel()), false);
         field(json, "sampleRateHz", Integer.toString(config.sampleRateHz()), false);
         field(json, "channels", Integer.toString(config.channelCount()), false);
         field(json, "bitrateBps", Integer.toString(config.bitrateBps()), false);
         json.append("\n}\n");
         return json.toString();
+    }
+
+    /** Reads a quoted string field from a serialized record for the storage codec seam. */
+    public static String stringField(String json, String key) {
+        Matcher matcher = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"([^\"]*)\"")
+                .matcher(json);
+        if (!matcher.find()) {
+            throw new IllegalArgumentException("missing string field " + key);
+        }
+        return matcher.group(1);
     }
 
     private static void field(StringBuilder json, String key, String value, boolean first) {

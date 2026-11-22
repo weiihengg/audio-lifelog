@@ -11,6 +11,10 @@ public final class RecorderConfiguration {
     public static final int AUDIO_ENCODER_OPUS = 7;
     /** Mirrors MediaRecorder.AudioEncoder.AAC (AAC-LC). */
     public static final int AUDIO_ENCODER_AAC = 3;
+    /** Mirrors MediaRecorder.OutputFormat.OGG. */
+    public static final int OUTPUT_FORMAT_OGG = 11;
+    /** Mirrors MediaRecorder.OutputFormat.MPEG_4. */
+    public static final int OUTPUT_FORMAT_MPEG_4 = 2;
     /** Mirrors MediaRecorder.AudioSource.VOICE_RECOGNITION. */
     public static final int AUDIO_SOURCE_VOICE_RECOGNITION = 6;
 
@@ -55,9 +59,9 @@ public final class RecorderConfiguration {
         return bitrateBps;
     }
 
-    /** Stable label for metadata and logs, independent of framework integer churn. */
+    /** Stable label for metadata and logs; the enum is the single source of truth. */
     public String codecLabel() {
-        return audioEncoder == AUDIO_ENCODER_OPUS ? "opus" : "aac-lc";
+        return RecordingCodec.from(this).codecLabel();
     }
 
     /** Metadata label derived from the applied source, never a second hand-written string. */

@@ -56,7 +56,7 @@ are retained unchanged. No fake container signature bytes were reintroduced;
    (ffprobe `codec_name`/`format_name`) to select the decoder/container, not the suffix.
 
 3. **Ogg support inferred from Opus encoder presence in `MediaCodecList`.** Documented as a
-   known proxy, not a verified fact. `AndroidEncoderCapability.supportsOggOpus()` returns true
+   known proxy, not a verified fact. `AndroidEncoderCapability.hasOpusEncoder()` returns true
    on any discoverable Opus encoder because Android exposes no public Ogg capability query; a
    device that has an Opus encoder but cannot mux Ogg would be mis-selected and never fall back.
    DEVICE CONFIRMATION is required: on a real device verify that the selected Opus output is a

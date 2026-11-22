@@ -69,6 +69,7 @@ public class RecordingFileStoreTest {
         assertEquals("2", field(json, "pauseCount"));
         assertEquals("4096", field(json, "fileSize"));
         assertEquals("\"opus\"", field(json, "codec"));
+        assertEquals("\"ogg\"", field(json, "container"));
         assertEquals("\"VOICE_RECOGNITION\"", field(json, "audioSource"));
     }
 
@@ -89,6 +90,24 @@ public class RecordingFileStoreTest {
             assertFalse("a temporary file must never remain after commit: " + file.getName(),
                     file.getName().endsWith(".tmp"));
         }
+    }
+
+    @Test
+    public void codecOf_comesFromMetadataNotFromTheOpusExtension() {
+        PartMetadata opusPart = new PartMetadata("ses-7", 1, START, END, ZoneOffset.UTC,
+                60, 0, 4096L,
+                RecorderConfigurationPolicy.configure(new FakeEncoderCapability(true)));
+        PartMetadata fallbackPart = new PartMetadata("ses-7", 1, START, END, ZoneOffset.UTC,
+                60, 0, 4096L,
+                RecorderConfigurationPolicy.configure(new FakeEncoderCapability(false)));
+        RecordingStore store = new RecordingStore(filesDir.getRoot());
+
+        assertTrue("naming is extension-only and codec-independent",
+                store.partFile(START, "ses-7", 1, ZoneOffset.UTC).getName().endsWith(".opus"));
+        assertEquals("same suffix, Opus metadata", RecordingCodec.OPUS_OGG,
+                store.codecOf(opusPart));
+        assertEquals("same suffix, AAC-LC fallback metadata", RecordingCodec.AAC_LC_MPEG4,
+                store.codecOf(fallbackPart));
     }
 
     private static String field(String json, String key) {
