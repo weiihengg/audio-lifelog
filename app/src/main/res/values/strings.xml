@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Audio Lifelog</string>
+    <string name="status_disarmed">Disarmed — microphone permission not yet used</string>
+    <string name="status_armed">Armed — foreground service running with microphone type</string>
+    <string name="status_denied">RECORD_AUDIO denied — service remains disarmed</string>
+    <string name="status_ready">RECORD_AUDIO granted — press Arm service</string>
+    <string name="status_permission_requested">Waiting for RECORD_AUDIO permission…</string>
+    <string name="arm_service">Arm service</string>
+    <string name="stop_service">Stop service</string>
+    <string name="battery_title">Ignore battery optimizations?</string>
+    <string name="battery_message">Audio Lifelog needs to keep its sensor listener alive while the screen is off. Allow it to ignore battery optimizations so long stationary sessions are not frozen by Doze.</string>
+    <string name="battery_allow">Allow</string>
+    <string name="battery_later">Later</string>
+</resources>

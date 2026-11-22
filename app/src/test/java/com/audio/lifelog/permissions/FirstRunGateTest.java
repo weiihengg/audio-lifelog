@@ -1,0 +1,51 @@
+package com.audio.lifelog.permissions;
+
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+/** Behaviour of the "ask for battery-optimization exemption once" gate. */
+public class FirstRunGateTest {
+
+    /** Stub store; no Android framework involved (seam = OnboardingFlagStore). */
+    private static final class FakeStore implements OnboardingFlagStore {
+        private boolean shown;
+
+        @Override
+        public boolean isBatteryPromptShown() {
+            return shown;
+        }
+
+        @Override
+        public void markBatteryPromptShown() {
+            shown = true;
+        }
+    }
+
+    @Test
+    public void freshInstall_showsBatteryPrompt() {
+        FakeStore store = new FakeStore();
+
+        assertTrue(FirstRunGate.shouldShowBatteryPrompt(store));
+    }
+
+    @Test
+    public void afterPromptIsMarkedShown_aNewGateDoesNotShowItAgain() {
+        FakeStore store = new FakeStore();
+        FirstRunGate gate = new FirstRunGate(store);
+
+        assertTrue(gate.shouldShowBatteryPrompt());
+        gate.markPromptShown();
+
+        assertFalse(new FirstRunGate(store).shouldShowBatteryPrompt());
+    }
+
+    @Test
+    public void existingUserWhoAlreadySawPrompt_isNeverPromptedAgain() {
+        FakeStore store = new FakeStore();
+        store.markBatteryPromptShown();
+
+        assertFalse(new FirstRunGate(store).shouldShowBatteryPrompt());
+    }
+}
