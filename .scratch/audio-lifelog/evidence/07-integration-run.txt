@@ -3,9 +3,9 @@ AUD-001-07 — integrated lifecycle run log (real captured output)
 Environment
   Worktree: /home/ubuntu/Personal Projects/Audio-Lifelog-wt07
   Branch: ticket/07-lifecycle-integration
-  Host date: 2026-11-22T21:29:28-39Z (JUnit XML timestamps)
+  Host date: 2026-11-22T21:38:01-12Z (JUnit XML timestamps)
   Build: ./gradlew clean testDebugUnitTest assembleDebug --console=plain
-  Result: BUILD SUCCESSFUL (16s) — 42 actionable tasks, 41 executed, 1 up-to-date
+  Result: BUILD SUCCESSFUL (17s) — 42 actionable tasks, 41 executed, 1 up-to-date
   Tests: 17 suites, 85 tests, 0 skipped, 0 failures, 0 errors
   JDK: /usr/lib/jvm/java-17-openjdk-arm64 (OpenJDK 17)
   SDK: /home/ubuntu/Android/Sdk (API 34 platform only)
@@ -28,10 +28,11 @@ TRACE disarm while recording | state=DISARMED | commands=[start, pause, resume, 
 TRACE final | state=DISARMED | commands=[start, pause, resume, stop] | session=ses-1 | files=[LIFELOG_20231114_221323_ses-1_part01.opus, LIFELOG_20231114_221323_ses-1_part01.json] | writtenJson=1
 
    Additional assertions in the same class (not printed as trace lines):
-   - lift_pausesWithinOneSensorEventCycle: the injected StepClock advances
-     exactly one 500 ms cycle from the last face-down reading to the pump that
-     first shows PAUSE in the recorder log; a later idle cycle emits no second
-     PAUSE. No wall-clock timing claim is made (hardware latency is ticket 10).
+   - lift_pausesWithinOneSensorEventCycle: the recorder adapter captures the
+     injected StepClock time when each command reaches it; PAUSE carries the
+     lift reading's timestamp (BASE_EPOCH_MILLIS + 3500), i.e. one 500 ms cycle
+     from the last face-down reading. A later idle cycle emits no second PAUSE.
+     No wall-clock timing claim is made (hardware latency is ticket 10).
    - replacementBeforeThirtySeconds_resumesSameFileWithoutCreatingASecond:
      the session id is parsed from the first part filename itself, then parsed
      again from the single part still open after RESUME; one started File, one
@@ -39,8 +40,10 @@ TRACE final | state=DISARMED | commands=[start, pause, resume, stop] | session=s
    - absencePastThirtySeconds_finalizesOnceAndWritesMetadataOnce: the JSON's
      sessionId equals the session parsed from the part filename, pauseCount=1
      and fileSize equals the real fake-written file length. "Exactly once" is
-     observed from the artifact: the committed JSON's fileKey is captured after
-     finalize and is unchanged after further idle cycles; no .tmp file remains.
+     observed from the artifact and command seam: no JSON exists before finalize,
+     exactly one STOP reaches the recorder (the sole driver of writeMetadataAtomic),
+     the committed JSON's required fileKey is unchanged after further idle cycles
+     and no .tmp file remains.
    - finalizeOpenSession_isSingleOwnerOfTickThenDisarm / stateChangeFanOut_...:
      the shared close-out owner emits one STOP and one JSON even when called
      twice, and one registered state sink is notified once per command and per

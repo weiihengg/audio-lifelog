@@ -219,13 +219,15 @@ Verified on this host (JVM/Robolectric only — NOT device or emulator evidence)
 - `LifelogIntegrationTest` (7 tests), `PostureSensorSamplerTest` (1 test) and
   `ServiceLifecycleIntegrationTest` (4 tests) drive fake sensor readings and injected
   `SensorEvent`s through the real wiring and observe only the output adapters: the recorder
-  command log, committed parts/JSON, captured vibrator patterns and notification state. The
-  command sequence is exactly `start, pause, resume, stop` with no duplicates; a lift pauses after
-  one injected 500 ms cycle (domain time from `StepClock`, no wall-clock claim); a replacement
-  under 30 s reuses the file whose name supplies the session id; an absence past 30 s writes one
-  metadata JSON whose identity is unchanged by further idle ticks; DISARMED readings start
-  nothing. The sampler emits one coherent reading per complete sensor triple, so no fresh value
-  is paired with stale posture values.
+  command log (with the injected-clock time captured at each command), committed parts/JSON,
+  captured vibrator patterns and notification state. The command sequence is exactly
+  `start, pause, resume, stop` with no duplicates; the PAUSE command carries the lift reading's
+  injected timestamp (one 500 ms cycle, no wall-clock claim); a replacement under 30 s reuses the
+  file whose name supplies the session id; an absence past 30 s emits one STOP and one metadata
+  JSON whose file identity is unchanged by further idle ticks; DISARMED readings start nothing.
+  The sampler emits one coherent reading per complete sensor triple, so no fresh value is paired
+  with stale posture values. The runtime exposes only `state()` and `lastFinalizedSession()` as
+  read-model accessors; unused state accessors were removed after the tests moved to artifacts.
 - `./gradlew clean testDebugUnitTest assembleDebug --console=plain` — BUILD SUCCESSFUL, 17 suites,
   85 tests, 0 failures, 0 errors. The recorded run log is
   `.scratch/audio-lifelog/evidence/07-integration-run.txt`.

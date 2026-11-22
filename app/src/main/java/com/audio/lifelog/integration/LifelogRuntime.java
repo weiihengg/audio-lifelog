@@ -1,7 +1,6 @@
 package com.audio.lifelog.integration;
 
 import com.audio.lifelog.audiocapture.AudioCaptureCoordinator;
-import com.audio.lifelog.audiocapture.PartMetadata;
 import com.audio.lifelog.debounce.DebounceStateMachine;
 import com.audio.lifelog.debounce.DisarmEvent;
 import com.audio.lifelog.debounce.DomainEvent;
@@ -14,9 +13,6 @@ import com.audio.lifelog.haptics.HapticCuePlayer;
 import com.audio.lifelog.sensorfusion.SensorEventSource;
 import com.audio.lifelog.sensorfusion.SensorFusionAdapter;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -46,14 +42,8 @@ public final class LifelogRuntime {
     private final AudioCaptureCoordinator audio;
     private final HapticCuePlayer haptics;
     private final Consumer<State> stateSink;
-    private final List<PartMetadata> finalizedParts = new ArrayList<>();
 
     private SessionMetadata lastFinalizedSession;
-
-    public LifelogRuntime(DebounceStateMachine machine, SensorEventSource source,
-            AudioCaptureCoordinator audio, HapticCuePlayer haptics) {
-        this(machine, source, audio, haptics, state -> { });
-    }
 
     /**
      * @param stateSink the single state-change fan-out; receives the state after every command
@@ -89,27 +79,17 @@ public final class LifelogRuntime {
         dispatch(DisarmEvent.DISARM);
     }
 
-    // Read model for status/tile callers. These describe the runtime's own record; they are not
-    // consumed domain effects and carry no behaviour the caller could re-apply.
+    // Read model for status/tile callers. It describes the runtime's own last finalized record;
+    // it is not a consumed domain effect and carries no behaviour the caller could re-apply.
     public synchronized State state() {
         return machine.state();
-    }
-
-    public synchronized String currentSessionId() {
-        return machine.currentSessionId();
     }
 
     public synchronized SessionMetadata lastFinalizedSession() {
         return lastFinalizedSession;
     }
 
-    /** Every part the audio module has closed, including 60-minute rollovers. */
-    public synchronized List<PartMetadata> finalizedParts() {
-        return Collections.unmodifiableList(new ArrayList<>(finalizedParts));
-    }
-
     private void apply(Transition transition) {
-        PartMetadata before = audio.lastPartMetadata();
         for (Effect effect : transition.effects()) {
             if (effect instanceof Effect.RecorderCommandEmitted) {
                 Effect.RecorderCommandEmitted command = (Effect.RecorderCommandEmitted) effect;
@@ -123,9 +103,5 @@ public final class LifelogRuntime {
         // Tick/poll obligations of the audio module are settled here, once per event: the clock
         // can roll a part over without any domain command, and the closed part must be recorded.
         audio.onClockTick();
-        PartMetadata after = audio.lastPartMetadata();
-        if (after != null && after != before) {
-            finalizedParts.add(after);
-        }
     }
 }

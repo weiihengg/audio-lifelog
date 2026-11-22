@@ -2,6 +2,7 @@ package com.audio.lifelog.integration;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import com.audio.lifelog.audiocapture.AudioCaptureCoordinator;
@@ -15,6 +16,7 @@ import com.audio.lifelog.debounce.State;
 import com.audio.lifelog.debounce.TimerTick;
 import com.audio.lifelog.haptics.HapticCuePlayer;
 import com.audio.lifelog.sensorfusion.SensorReading;
+import com.audio.lifelog.testing.PartFileName;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -29,6 +31,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -43,7 +46,6 @@ import java.util.List;
 public class LifelogIntegrationTest {
     private static final long BASE_EPOCH_MILLIS = 1_700_000_000_000L;
     private static final double STILL_MAGNITUDE = 9.81;
-    private static final long SENSOR_CYCLE_MILLIS = 500L;
 
     @Rule
     public TemporaryFolder files = new TemporaryFolder();
@@ -59,9 +61,9 @@ public class LifelogIntegrationTest {
     @Before
     public void setUp() {
         source = new ScriptedSensorSource();
-        backend = new LoggedRecorderBackend();
-        vibrator = new CapturingVibrator();
         clock = new StepClock(BASE_EPOCH_MILLIS, ZoneId.of("UTC"));
+        backend = new LoggedRecorderBackend(clock);
+        vibrator = new CapturingVibrator();
         store = new RecordingStore(files.getRoot());
         runtime = new LifelogRuntime(new DebounceStateMachine(), source,
                 new AudioCaptureCoordinator(store, backend,
@@ -119,16 +121,17 @@ public class LifelogIntegrationTest {
         assertEquals(Arrays.asList("start"), backend.commands());
         assertEquals(State.RECORDING, runtime.state());
 
-        // The interval is measured with the INJECTED clock: the lift reading is stamped one
-        // 500 ms cycle after the last face-down reading, and PAUSE is asserted after that single
-        // cycle's pump. No wall-clock timing claim is made (device latency is ticket 10).
-        long beforeLiftMillis = clock.nowEpochMillis();
+        // The lift reading is stamped at the next 500 ms cycle. The recorder adapter captures the
+        // INJECTED clock at the moment each command reaches it, so the bound is measured at an
+        // output seam: a PAUSE deferred to a later tick would carry a later timestamp and fail.
+        // No wall-clock claim is made (hardware latency is ticket 10).
+        long liftReadingMillis = BASE_EPOCH_MILLIS + 3_500L;
         posture(3.5, false, false, STILL_MAGNITUDE);
         pump();
 
-        assertEquals("PAUSE is in the recorder log after exactly one injected sensor cycle",
-                SENSOR_CYCLE_MILLIS, clock.nowEpochMillis() - beforeLiftMillis);
         assertEquals(Arrays.asList("start", "pause"), backend.commands());
+        assertEquals("PAUSE reached the recorder at the lift reading's injected cycle",
+                liftReadingMillis, backend.commandTimes().get(1).longValue());
         assertEquals(State.SUSPENDED, runtime.state());
         assertEquals("pause must not open another part", 1, backend.startedFiles().size());
         assertEquals("pause is not a finalization", 0, filesWith(".json").size());
@@ -147,7 +150,7 @@ public class LifelogIntegrationTest {
     public void replacementBeforeThirtySeconds_resumesSameFileWithoutCreatingASecond() {
         feed(0.0, 3.0, true, true, STILL_MAGNITUDE);
         File firstPart = backend.startedFiles().get(0);
-        String session = sessionIdFromPart(firstPart); // derived from the artifact itself
+        String session = PartFileName.sessionIdOf(firstPart); // derived from the artifact itself
 
         feed(3.5, 3.5, false, false, STILL_MAGNITUDE);
         feed(4.0, 10.0, false, false, STILL_MAGNITUDE);
@@ -158,7 +161,7 @@ public class LifelogIntegrationTest {
         assertEquals(Arrays.asList("start", "pause", "resume"), backend.commands());
         assertEquals(State.RECORDING, runtime.state());
         assertEquals("resume stays in the session named by the first part file",
-                session, sessionIdFromPart(backend.startedFiles().get(0)));
+                session, PartFileName.sessionIdOf(backend.startedFiles().get(0)));
         assertEquals("no second file on replacement", 1, backend.startedFiles().size());
         assertEquals(firstPart, backend.startedFiles().get(0));
         assertEquals(1, filesWith(".opus").size());
@@ -170,11 +173,16 @@ public class LifelogIntegrationTest {
     public void absencePastThirtySeconds_finalizesOnceAndWritesMetadataOnce() throws IOException {
         feed(0.0, 3.0, true, true, STILL_MAGNITUDE);
         File part = backend.startedFiles().get(0);
-        String session = sessionIdFromPart(part);
+        String session = PartFileName.sessionIdOf(part);
         feed(3.5, 3.5, false, false, STILL_MAGNITUDE);
+        assertEquals("suspension alone commits nothing", 0, filesWith(".json").size());
         feed(4.0, 33.5, false, false, STILL_MAGNITUDE);
 
         assertEquals(Arrays.asList("start", "pause", "stop"), backend.commands());
+        // One STOP is the observable cause of one closePart in AudioCaptureCoordinator, the only
+        // call site of writeMetadataAtomic: the storage write therefore happens exactly once.
+        assertEquals("one STOP -> one atomic metadata write", 1,
+                Collections.frequency(backend.commands(), "stop"));
         assertEquals(State.IDLE, runtime.state());
         assertEquals(1, filesWith(".opus").size());
         assertEquals(1, filesWith(".json").size());
@@ -189,16 +197,14 @@ public class LifelogIntegrationTest {
 
         // "Exactly once" is read from the artifact/observable seam: the store commits metadata
         // by atomic rename, so a second write would give the JSON a different file identity.
-        Object committedWrite = metadataIdentity(jsonFile);
-        assertTrue("the storage seam must expose a stable artifact identity",
-                committedWrite != null);
+        Object committedWrite = metadataFileKey(jsonFile);
         assertEquals("no temporary file left by the atomic write", 0, filesWith(".tmp").size());
 
         // Further idle clock cycles must neither replace nor append to that artifact.
         feed(34.0, 35.0, false, false, STILL_MAGNITUDE);
         assertEquals(1, filesWith(".json").size());
         assertEquals("further idle ticks must not rewrite the committed metadata",
-                committedWrite, metadataIdentity(filesWith(".json").get(0)));
+                committedWrite, metadataFileKey(filesWith(".json").get(0)));
         assertEquals(0, filesWith(".tmp").size());
         assertEquals(Arrays.asList("start", "pause", "stop"), backend.commands());
     }
@@ -228,7 +234,7 @@ public class LifelogIntegrationTest {
 
         String json = new String(
                 Files.readAllBytes(filesWith(".json").get(0).toPath()), StandardCharsets.UTF_8);
-        String session = sessionIdFromPart(backend.startedFiles().get(0));
+        String session = PartFileName.sessionIdOf(backend.startedFiles().get(0));
         assertTrue(json.contains("\"sessionId\": \"" + session + "\""));
         assertTrue(json.contains("\"pauseCount\": 1"));
 
@@ -261,7 +267,7 @@ public class LifelogIntegrationTest {
         System.out.println("TRACE " + label + " | state=" + runtime.state()
                 + " | commands=" + backend.commands()
                 + " | cues=" + vibrator.shapeNames()
-                + " | session=" + (parts.isEmpty() ? "null" : sessionIdFromPart(parts.get(0)))
+                + " | session=" + (parts.isEmpty() ? "null" : PartFileName.sessionIdOf(parts.get(0)))
                 + " | opus=" + parts.size()
                 + " | json=" + filesWith(".json").size());
     }
@@ -273,26 +279,15 @@ public class LifelogIntegrationTest {
         pump();
     }
 
-    /** LIFELOG_&lt;stamp&gt;_&lt;session&gt;_part&lt;NN&gt;.opus — session id read from the artifact. */
-    private static String sessionIdFromPart(File part) {
-        String name = part.getName();
-        int dateMark = name.indexOf('_');
-        int timeMark = name.indexOf('_', dateMark + 1);
-        int sessionStart = name.indexOf('_', timeMark + 1) + 1;
-        int partMarker = name.indexOf("_part", sessionStart);
-        assertTrue("unexpected part name: " + name, sessionStart > 0 && partMarker > sessionStart);
-        return name.substring(sessionStart, partMarker);
-    }
-
     /**
-     * Identity of the committed metadata artifact. The store writes to a temp file and atomically
-     * renames over the target, so a second write under the same part name changes this identity.
+     * File identity of the committed metadata artifact. The store writes to a temp file and
+     * atomically renames over the target, so a second write changes this identity. A file key is
+     * required — no weaker proxy such as last-modified time is accepted.
      */
-    private static Object metadataIdentity(File json) throws IOException {
-        BasicFileAttributes attributes =
-                Files.readAttributes(json.toPath(), BasicFileAttributes.class);
-        Object fileKey = attributes.fileKey();
-        return fileKey != null ? fileKey : attributes.lastModifiedTime();
+    private static Object metadataFileKey(File json) throws IOException {
+        Object key = Files.readAttributes(json.toPath(), BasicFileAttributes.class).fileKey();
+        assertNotNull("the storage seam must expose the committed file identity", key);
+        return key;
     }
 
     private List<File> filesWith(String suffix) {

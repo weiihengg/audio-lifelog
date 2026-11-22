@@ -20,6 +20,7 @@ import android.os.Vibrator;
 
 import com.audio.lifelog.debounce.State;
 import com.audio.lifelog.testing.FileCreatingMediaRecorder;
+import com.audio.lifelog.testing.PartFileName;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -119,7 +120,7 @@ public class ServiceLifecycleIntegrationTest {
         String json = new String(Files.readAllBytes(files(".json").get(0).toPath()),
                 StandardCharsets.UTF_8);
         assertTrue("the JSON session id comes from the committed part filename",
-                json.contains("\"sessionId\": \"" + sessionIdFromPart(files(".opus").get(0)) + "\""));
+                json.contains("\"sessionId\": \"" + PartFileName.sessionIdOf(files(".opus").get(0)) + "\""));
         assertArrayEquals(new long[] {0, 600},
                 shadowOf((Vibrator) app.getSystemService(Context.VIBRATOR_SERVICE)).getPattern());
         assertFalse(service.isSensorListenerRegistered());
@@ -183,17 +184,6 @@ public class ServiceLifecycleIntegrationTest {
     }
 
     // --- helpers -----------------------------------------------------------------------------
-
-    /** LIFELOG_&lt;stamp&gt;_&lt;session&gt;_part&lt;NN&gt;.opus — session read from the artifact. */
-    private static String sessionIdFromPart(File part) {
-        String name = part.getName();
-        int dateMark = name.indexOf('_');
-        int timeMark = name.indexOf('_', dateMark + 1);
-        int sessionStart = name.indexOf('_', timeMark + 1) + 1;
-        int partMarker = name.indexOf("_part", sessionStart);
-        assertTrue("unexpected part name: " + name, sessionStart > 0 && partMarker > sessionStart);
-        return name.substring(sessionStart, partMarker);
-    }
 
     private Sensor addSensor(int type) {
         Sensor sensor = ShadowSensor.newInstance(type);

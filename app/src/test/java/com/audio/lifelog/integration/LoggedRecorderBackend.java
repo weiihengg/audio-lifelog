@@ -2,6 +2,7 @@ package com.audio.lifelog.integration;
 
 import com.audio.lifelog.audiocapture.RecorderBackend;
 import com.audio.lifelog.audiocapture.RecorderConfiguration;
+import com.audio.lifelog.audiocapture.RecordingClock;
 
 import java.io.File;
 import java.io.IOException;
@@ -13,16 +14,27 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Fake recorder seam that logs the real command sequence and writes deterministic bytes on stop,
- * so metadata file-size checks read a genuine file. It writes no encoded audio.
+ * Fake recorder seam that logs the real command sequence and the INJECTED clock reading at each
+ * command, so a test can see which simulated cycle produced a pause. It writes deterministic bytes
+ * on stop so metadata file-size checks read a genuine file. It writes no encoded audio.
  */
 final class LoggedRecorderBackend implements RecorderBackend {
     private static final byte[] PAYLOAD = "lifelog-integration-fake".getBytes(StandardCharsets.UTF_8);
 
+    private final RecordingClock clock;
     private final List<String> commands = new ArrayList<>();
+    private final List<Long> commandTimes = new ArrayList<>();
     private final List<File> startedFiles = new ArrayList<>();
     private RecorderConfiguration configuration;
     private File current;
+
+    LoggedRecorderBackend() {
+        this(null);
+    }
+
+    LoggedRecorderBackend(RecordingClock clock) {
+        this.clock = clock;
+    }
 
     @Override
     public void configure(RecorderConfiguration configuration) {
@@ -34,7 +46,7 @@ final class LoggedRecorderBackend implements RecorderBackend {
         if (configuration == null) {
             throw new IllegalStateException("configure before start");
         }
-        commands.add("start");
+        log("start");
         startedFiles.add(outputFile);
         current = outputFile;
         try {
@@ -48,12 +60,12 @@ final class LoggedRecorderBackend implements RecorderBackend {
 
     @Override
     public void pause() {
-        commands.add("pause");
+        log("pause");
     }
 
     @Override
     public void resume() {
-        commands.add("resume");
+        log("resume");
     }
 
     @Override
@@ -61,7 +73,7 @@ final class LoggedRecorderBackend implements RecorderBackend {
         if (current == null) {
             throw new IllegalStateException("stop without an open part");
         }
-        commands.add("stop");
+        log("stop");
         try {
             Files.write(current.toPath(), PAYLOAD);
         } catch (IOException e) {
@@ -70,8 +82,18 @@ final class LoggedRecorderBackend implements RecorderBackend {
         current = null;
     }
 
+    private void log(String command) {
+        commands.add(command);
+        commandTimes.add(clock == null ? -1L : clock.nowEpochMillis());
+    }
+
     List<String> commands() {
         return new ArrayList<>(commands);
+    }
+
+    /** Injected-clock epoch millis captured at the moment each command reached the adapter. */
+    List<Long> commandTimes() {
+        return new ArrayList<>(commandTimes);
     }
 
     List<File> startedFiles() {
