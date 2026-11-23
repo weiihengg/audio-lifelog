@@ -43,7 +43,11 @@ public final class DebounceStateMachine {
     private boolean still;
     private boolean lightAdequate;
     private boolean lateralWithinLimit;
-    /** Last injected activity classification; survives finalization until a new event arrives. */
+    /**
+     * Last injected activity classification. It blocks placement only while a session can be
+     * started or resumed; finalization clears it with the session so a source that reports only
+     * on change and goes quiet after a trip cannot latch the guard on forever.
+     */
     private boolean inTransit;
     private int sessionCounter;
 
@@ -236,6 +240,10 @@ public final class DebounceStateMachine {
         recording.emit(new Effect.HapticCueEmitted(HapticCue.LONG_BUZZ));
         recording.emit(new Effect.MetadataWritten(metadata));
         recording.enter(afterFinalize);
+        // The session boundary also resets the last activity classification: a source that goes
+        // quiet after a trip must not leave the next desk session blocked. A producer that is
+        // still in transit re-asserts its classification and re-latches the guard.
+        inTransit = false;
         clearSession();
     }
 

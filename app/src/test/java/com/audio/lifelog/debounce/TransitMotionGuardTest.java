@@ -1,6 +1,7 @@
 package com.audio.lifelog.debounce;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -215,32 +216,46 @@ public class TransitMotionGuardTest {
     }
 
     @Test
-    public void afterTransitFinalization_aFreshStillReportAllowsANewStationaryRecording() {
+    public void afterTransitFinalization_validDeskPlacement_startsANewSessionWithoutAnyActivityReport() {
         DebounceStateMachine machine = armedGuardedMachine(30);
-        startFaceDownRecording(machine, 10);
-        machine.onEvent(ActivityEvent.of(Kind.WALKING));
-        machine.onEvent(TimerTick.at(40)); // transit session finalized
+        String finalizedSession = startFaceDownRecording(machine, 10);
+        machine.onEvent(ActivityEvent.of(Kind.WALKING)); // suspend at 10 s
+        Transition finalizing = machine.onEvent(TimerTick.at(40)); // 30 s expiry -> finalize
+        assertEquals(State.IDLE, machine.state());
+        assertEquals(1, finalizing.metadataWrites().size());
+        assertNull("finalization closed the old session", machine.currentSessionId());
 
-        // The last classification survives the close-out. With no new report the phone stays
-        // inhibited: fail-safe while the source has most recently said the user is moving.
-        machine.onEvent(OrientationEvent.FACE_DOWN);
-        machine.onEvent(ProximityEvent.COVERED);
-        assertEquals("a stale transit report must not start a new session",
-                State.IDLE, machine.state());
-        assertTrue(machine.onEvent(MotionVariance.sample(0.01, 3)).recorderCommands().isEmpty());
-
-        // A fresh STILL report re-enables an ordinary desk trigger. The posture flags set before
-        // the report are still held, so the first fresh orientation event completes the trigger
-        // and emits START; later samples in the same sequence are silent.
-        machine.onEvent(ActivityEvent.of(Kind.STILL));
+        // No further ActivityEvent is injected: a real source may report only on change and go
+        // quiet once the trip ends. A valid desk placement must still open a fresh session.
         machine.onEvent(TimerTick.at(41));
-        List<RecorderCommand> afterStill = new ArrayList<>();
-        afterStill.addAll(commands(machine.onEvent(OrientationEvent.FACE_DOWN)));
-        afterStill.addAll(commands(machine.onEvent(ProximityEvent.COVERED)));
-        afterStill.addAll(commands(machine.onEvent(MotionVariance.sample(0.01, 3))));
+        List<RecorderCommand> newSessionCommands = new ArrayList<>();
+        newSessionCommands.addAll(commands(machine.onEvent(OrientationEvent.FACE_DOWN)));
+        newSessionCommands.addAll(commands(machine.onEvent(ProximityEvent.COVERED)));
+        newSessionCommands.addAll(commands(machine.onEvent(MotionVariance.sample(0.01, 3))));
 
         assertEquals(State.RECORDING, machine.state());
-        assertEquals(Arrays.asList(RecorderCommand.START), afterStill);
+        assertEquals("only the completed desk trigger starts the new session",
+                Arrays.asList(RecorderCommand.START), newSessionCommands);
+        assertNotEquals("the recovery opens a new session id", finalizedSession,
+                machine.currentSessionId());
+        assertTrue("starting the new session writes no metadata yet",
+                machine.onEvent(TimerTick.at(42)).metadataWrites().isEmpty());
+    }
+
+    @Test
+    public void beforeFinalization_aStaleTransitReportStillBlocksANewRecording() {
+        DebounceStateMachine machine = armedGuardedMachine(30);
+        startFaceDownRecording(machine, 10);
+        machine.onEvent(ActivityEvent.of(Kind.WALKING)); // suspend at 10 s
+        machine.onEvent(TimerTick.at(20)); // inside the 30 s window: still suspended
+
+        machine.onEvent(OrientationEvent.FACE_DOWN);
+        machine.onEvent(ProximityEvent.COVERED);
+        Transition t = machine.onEvent(MotionVariance.sample(0.01, 3));
+
+        assertEquals("clearing the latch happens on finalization, not during suspension",
+                State.SUSPENDED, machine.state());
+        assertTrue(commands(t).isEmpty());
     }
 
     @Test
