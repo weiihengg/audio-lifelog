@@ -39,6 +39,10 @@
     <string name="settings_wifi_filter">Wi-Fi whitelist filter (optional)</string>
     <string name="settings_allowed_ssids">Allowed SSIDs, comma separated</string>
     <string name="settings_transit_inhibit">Transit motion guard</string>
+    <string name="transit_permission_title">Allow motion detection?</string>
+    <string name="transit_permission_message">To stop recording while you walk, run, cycle or ride in a vehicle, Audio Lifelog needs activity recognition. Motion data stays on this device; nothing is uploaded.</string>
+    <string name="transit_permission_continue">Continue</string>
+    <string name="transit_permission_cancel">Not now</string>
     <string name="settings_debounce_label">Pause / resume window</string>
     <string name="settings_debounce_15">15 s</string>
     <string name="settings_debounce_30">30 s</string>

@@ -31,4 +31,15 @@ public final class PermissionChecks {
         return context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 == PackageManager.PERMISSION_GRANTED;
     }
+
+    /**
+     * Motion access is optional: it is granted only after the user enables the transit guard and
+     * confirms the explanation. Everywhere else the app must behave as though activity
+     * recognition did not exist, so no caller should check this except the single settings writer
+     * that gates the guard. Minimum SDK is 31, so the permission always exists at runtime.
+     */
+    public static boolean hasActivityRecognition(Context context) {
+        return context.checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
 }

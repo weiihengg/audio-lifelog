@@ -96,7 +96,8 @@ public final class LifelogForegroundService extends Service {
                 RecorderConfigurationPolicy.configure(new AndroidEncoderCapability()),
                 new SystemRecordingClock());
         return new LifelogRuntime(current,
-                new DebounceStateMachine(current.debounceSeconds(), current.deskTriggerMode()),
+                new DebounceStateMachine(current.debounceSeconds(), current.deskTriggerMode(),
+                        current.transitInhibitEnabled()),
                 sampler, audio,
                 new HapticCuePlayer(vibratorOutput()),
                 state -> {

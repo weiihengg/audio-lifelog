@@ -120,17 +120,19 @@ public class SettingsActivityTest {
     }
 
     @Test
-    public void settingsScreen_neverRequestsLocationOrActivityPermission() {
+    public void settingsScreen_requestsNoPermissionBeforeTheTransitRationaleIsConfirmed() {
         Activity activity = Robolectric.buildActivity(SettingsActivity.class).create().get();
         assertNull("opening Settings must not request a permission",
                 shadowOf(activity).getLastRequestedPermission());
 
         box(activity, R.id.wifi_filter_toggle).setChecked(true);
         box(activity, R.id.transit_inhibit_toggle).setChecked(false);
+        // Enabling the guard opens the explanation dialog; the OS request happens only after the
+        // user confirms it, so this step alone must not request a permission.
         box(activity, R.id.transit_inhibit_toggle).setChecked(true);
         box(activity, R.id.wifi_filter_toggle).setChecked(false);
 
-        assertNull("no optional filter may trigger a permission request in this build",
+        assertNull("no permission may be requested without confirming the rationale",
                 shadowOf(activity).getLastRequestedPermission());
     }
 

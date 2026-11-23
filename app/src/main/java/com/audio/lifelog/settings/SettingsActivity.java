@@ -1,6 +1,9 @@
 package com.audio.lifelog.settings;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -13,6 +16,7 @@ import android.widget.RadioGroup;
 import android.widget.Spinner;
 
 import com.audio.lifelog.R;
+import com.audio.lifelog.permissions.PermissionChecks;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -20,11 +24,16 @@ import java.util.List;
 
 /**
  * Dedicated settings screen. Every change is written immediately through the one repository
- * interface; the screen keeps no second copy of the values and requests no permission. The
- * listening domain receives the whole stored record at the next arm, so every preference has
+ * interface; the screen keeps no second copy of the values. All controls except the transit guard
+ * are purely local; switching the guard on is the one place that explains and requests the
+ * optional motion permission, and it persists the guard only after that permission is granted.
+ * The listening domain receives the whole stored record at the next arm, so every preference has
  * the repository as its only persistent owner.
  */
 public final class SettingsActivity extends Activity {
+    /** Distinct from MainActivity's onboarding request code; only the transit guard uses it. */
+    private static final int REQUEST_TRANSIT_ACTIVITY = 7;
+
     /** Orders match DebounceWindow's declaration and the radio layout; never re-sort one alone. */
     private static final int[] DEBOUNCE_RADIO_IDS = {
             R.id.debounce_15_radio, R.id.debounce_30_radio, R.id.debounce_60_radio
@@ -67,7 +76,7 @@ public final class SettingsActivity extends Activity {
         deskMode.setSelection(settings.deskTriggerMode() == DeskTriggerMode.FACE_UP_DESK ? 1 : 0);
         wifiFilter.setChecked(settings.wifiFilterEnabled());
         allowedSsids.setText(String.join(", ", settings.allowedSsids()));
-        transitInhibit.setChecked(settings.transitInhibitEnabled());
+        transitInhibit.setChecked(settings.transitInhibitEnabled() && motionAccessGranted());
         debounceGroup.check(DEBOUNCE_RADIO_IDS[settings.debounceWindow().ordinal()]);
         nightlySync.setChecked(settings.nightlySyncEnabled());
         WorkstationAddress workstation = settings.workstation();
@@ -91,7 +100,14 @@ public final class SettingsActivity extends Activity {
         });
         CompoundButton.OnCheckedChangeListener onToggle = (button, checked) -> saveFromViews();
         wifiFilter.setOnCheckedChangeListener(onToggle);
-        transitInhibit.setOnCheckedChangeListener(onToggle);
+        transitInhibit.setOnCheckedChangeListener((button, checked) -> {
+            if (checked) {
+                onTransitGuardEnabled();
+            } else {
+                // Turning the guard off is purely local; no permission is ever requested here.
+                saveFromViews();
+            }
+        });
         nightlySync.setOnCheckedChangeListener(onToggle);
         workstationAuto.setOnCheckedChangeListener(onToggle);
         debounceGroup.setOnCheckedChangeListener((group, checkedId) -> {
@@ -135,12 +151,78 @@ public final class SettingsActivity extends Activity {
                         ? DeskTriggerMode.FACE_UP_DESK : DeskTriggerMode.FACE_DOWN_ONLY)
                 .wifiFilterEnabled(wifiFilter.isChecked())
                 .allowedSsids(parseSsids(allowedSsids.getText().toString()))
-                .transitInhibitEnabled(transitInhibit.isChecked())
+                .transitInhibitEnabled(transitGuardEffective())
                 .nightlySyncEnabled(nightlySync.isChecked())
                 .debounceWindow(debounceFromCheckedId(debounceGroup.getCheckedRadioButtonId()))
                 .retentionPolicy(retentionFrom(retention.getSelectedItemPosition()))
                 .workstation(readWorkstation(current.workstation()));
         repository.save(builder.build());
+    }
+
+    /**
+     * The single permission check for this screen. Keeping it in one method prevents the render,
+     * persist and enable paths from drifting about what "the guard is effective" means.
+     */
+    private boolean motionAccessGranted() {
+        return PermissionChecks.hasActivityRecognition(this);
+    }
+
+    /**
+     * This screen is the single writer of the transit preference, so it is also the single owner
+     * of the "permission granted before the guard can be on" invariant. No other module has to
+     * re-check a permission to know whether the stored guard is genuinely active.
+     */
+    private boolean transitGuardEffective() {
+        return transitInhibit.isChecked() && motionAccessGranted();
+    }
+
+    private void onTransitGuardEnabled() {
+        if (motionAccessGranted()) {
+            saveFromViews(); // already granted: an OS prompt would be pointless
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.transit_permission_title)
+                .setMessage(R.string.transit_permission_message)
+                .setPositiveButton(R.string.transit_permission_continue,
+                        (dialog, which) -> requestTransitPermission())
+                .setNegativeButton(R.string.transit_permission_cancel,
+                        (dialog, which) -> revertTransitToggle())
+                // Back / outside tap is a cancellation, not an acceptance.
+                .setOnCancelListener(dialog -> revertTransitToggle())
+                .show();
+    }
+
+    private void requestTransitPermission() {
+        requestPermissions(new String[]{Manifest.permission.ACTIVITY_RECOGNITION},
+                REQUEST_TRANSIT_ACTIVITY);
+    }
+
+    private void revertTransitToggle() {
+        if (transitInhibit.isChecked()) {
+            // The listener persists the effective (off) value through the one repository.
+            transitInhibit.setChecked(false);
+        } else {
+            saveFromViews();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+            int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQUEST_TRANSIT_ACTIVITY) {
+            return;
+        }
+        boolean granted = grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (granted) {
+            saveFromViews();
+        } else {
+            // Denial leaves the guard off but changes nothing else: desk capture needs no motion
+            // access, so the app stays fully usable without this optional permission.
+            revertTransitToggle();
+        }
     }
 
     private WorkstationAddress readWorkstation(WorkstationAddress previous) {

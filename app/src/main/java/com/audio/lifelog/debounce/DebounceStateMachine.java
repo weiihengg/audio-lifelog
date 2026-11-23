@@ -28,6 +28,7 @@ public final class DebounceStateMachine {
 
     private final long debounceSeconds;
     private final DeskTriggerMode mode;
+    private final boolean transitInhibitEnabled;
     private State state = State.DISARMED;
     private long nowSeconds;
     private String currentSessionId;
@@ -42,11 +43,13 @@ public final class DebounceStateMachine {
     private boolean still;
     private boolean lightAdequate;
     private boolean lateralWithinLimit;
+    /** Last injected activity classification; survives finalization until a new event arrives. */
+    private boolean inTransit;
     private int sessionCounter;
 
-    /** The v0.0.1 behaviour: face-down only, 30 s window. */
+    /** The v0.0.1 behaviour: face-down only, 30 s window, transit guard off. */
     public DebounceStateMachine() {
-        this(DEBOUNCE_SECONDS, DeskTriggerMode.FACE_DOWN_ONLY);
+        this(DEBOUNCE_SECONDS, DeskTriggerMode.FACE_DOWN_ONLY, false);
     }
 
     /**
@@ -54,7 +57,7 @@ public final class DebounceStateMachine {
      *                        settings repository is the only persistent owner of this value
      */
     public DebounceStateMachine(long debounceSeconds) {
-        this(debounceSeconds, DeskTriggerMode.FACE_DOWN_ONLY);
+        this(debounceSeconds, DeskTriggerMode.FACE_DOWN_ONLY, false);
     }
 
     /**
@@ -64,11 +67,24 @@ public final class DebounceStateMachine {
      *             face-up on/off choice, never duplicated in a second settings copy
      */
     public DebounceStateMachine(long debounceSeconds, DeskTriggerMode mode) {
+        this(debounceSeconds, mode, false);
+    }
+
+    /**
+     * @param debounceSeconds the one settings record's pause/finalize window
+     * @param mode the one settings record's desk-trigger mode
+     * @param transitInhibitEnabled the one settings record's transit-guard choice. When false,
+     *                              activity events are inert; the default constructors pass false
+     *                              so every pre-guard caller keeps its exact behaviour.
+     */
+    public DebounceStateMachine(long debounceSeconds, DeskTriggerMode mode,
+            boolean transitInhibitEnabled) {
         if (debounceSeconds <= 0) {
             throw new IllegalArgumentException("debounce window must be positive: " + debounceSeconds);
         }
         this.debounceSeconds = debounceSeconds;
         this.mode = Objects.requireNonNull(mode, "mode");
+        this.transitInhibitEnabled = transitInhibitEnabled;
     }
 
     public State state() {
@@ -135,6 +151,19 @@ public final class DebounceStateMachine {
         } else if (event instanceof LateralAcceleration) {
             lateralWithinLimit = ((LateralAcceleration) event).magnitude() <= FACE_UP_LATERAL_LIMIT;
             onPostureSignal(lateralWithinLimit, false, recording);
+        } else if (event instanceof ActivityEvent) {
+            if (transitInhibitEnabled) {
+                ActivityEvent activity = (ActivityEvent) event;
+                boolean nowInTransit = activity.meansInTransit();
+                // Transit suspends an active session immediately even when every posture guard
+                // still looks flat (bag, cupholder, pocket). A repeated event while already
+                // suspended only refreshes the classification; it must not restart the window.
+                if (nowInTransit && state == State.RECORDING) {
+                    suspendRecording(recording);
+                }
+                inTransit = nowInTransit;
+            }
+            // With the guard off the whole branch is inert: no state change, no effect emitted.
         }
 
         return recording.finish(state);
@@ -164,6 +193,11 @@ public final class DebounceStateMachine {
 
     /** Face-down and face-up are alternative rule sets, selected by the one settings mode. */
     private boolean placementConfirmed() {
+        // Transit is checked before either posture rule set: a moving phone resting flat in a
+        // bag or cupholder must never satisfy a placement guard while the user enabled the guard.
+        if (transitInhibitEnabled && inTransit) {
+            return false;
+        }
         if (mode == DeskTriggerMode.FACE_UP_DESK) {
             return faceUp && lateralWithinLimit && !covered && lightAdequate && still;
         }
