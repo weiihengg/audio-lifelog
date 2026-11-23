@@ -46,7 +46,8 @@ final class StillnessWindow {
         return sumOfSquares / samples.size();
     }
 
-    /** Whole seconds spanned by the retained samples; the state machine compares this to 3 s. */
+    /** Whole seconds spanned by the retained samples; the state machine compares this to the
+     * canonical stillness window. */
     long spanSeconds() {
         if (samples.size() < 2) {
             return 0L;
