@@ -13,7 +13,7 @@ public final class Settings {
             DeskTriggerMode.FACE_DOWN_ONLY,
             false,
             Collections.emptyList(),
-            true,
+            false,
             DebounceWindow.SECONDS_30,
             true,
             WorkstationAddress.automatic(),

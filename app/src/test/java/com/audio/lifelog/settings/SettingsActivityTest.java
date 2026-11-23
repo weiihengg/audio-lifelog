@@ -53,7 +53,7 @@ public class SettingsActivityTest {
         assertEquals("Face-down only", selectedSpinner(activity, R.id.desk_mode_spinner));
         assertFalse(box(activity, R.id.wifi_filter_toggle).isChecked());
         assertEquals("", text(activity, R.id.allowed_ssids_input));
-        assertTrue(box(activity, R.id.transit_inhibit_toggle).isChecked());
+        assertFalse(box(activity, R.id.transit_inhibit_toggle).isChecked());
         assertEquals(R.id.debounce_30_radio,
                 ((RadioGroup) activity.findViewById(R.id.debounce_group)).getCheckedRadioButtonId());
         assertTrue(box(activity, R.id.nightly_sync_toggle).isChecked());

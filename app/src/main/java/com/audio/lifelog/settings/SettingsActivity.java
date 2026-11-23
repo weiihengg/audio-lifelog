@@ -21,7 +21,8 @@ import java.util.List;
 /**
  * Dedicated settings screen. Every change is written immediately through the one repository
  * interface; the screen keeps no second copy of the values and requests no permission. The
- * listening domain reads the chosen debounce window from the same repository at the next arm.
+ * listening domain receives the whole stored record at the next arm, so every preference has
+ * the repository as its only persistent owner.
  */
 public final class SettingsActivity extends Activity {
     /** Orders match DebounceWindow's declaration and the radio layout; never re-sort one alone. */

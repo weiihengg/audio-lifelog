@@ -1,6 +1,7 @@
 package com.audio.lifelog.settings;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
@@ -21,7 +22,8 @@ public class SettingsTest {
         assertEquals(false, settings.wifiFilterEnabled());
         assertTrue("the optional filter starts with no allowed networks",
                 settings.allowedSsids().isEmpty());
-        assertEquals(true, settings.transitInhibitEnabled());
+        assertFalse("ticket criterion 4 wins: the transit guard starts off",
+                settings.transitInhibitEnabled());
         assertEquals(DebounceWindow.SECONDS_30, settings.debounceWindow());
         assertEquals(30L, settings.debounceWindow().seconds());
         assertEquals(30L, settings.debounceSeconds());
@@ -33,6 +35,13 @@ public class SettingsTest {
         assertEquals(48, settings.retentionPolicy().hours());
     }
 
+    /** Ticket criterion 4 ("transit guard disabled by default") wins over the spec table. */
+    @Test
+    public void transitGuard_isDisabledByDefault_perTicketCriterion4() {
+        assertFalse("the ticket's default must win the source conflict",
+                Settings.defaults().transitInhibitEnabled());
+    }
+
     @Test
     public void builderChangesOnlyTheNamedField() {
         Settings changed = Settings.defaults().toBuilder()
@@ -41,7 +50,7 @@ public class SettingsTest {
 
         assertEquals(DebounceWindow.SECONDS_15, changed.debounceWindow());
         assertEquals(DeskTriggerMode.FACE_DOWN_ONLY, changed.deskTriggerMode());
-        assertEquals(true, changed.transitInhibitEnabled());
+        assertFalse(changed.transitInhibitEnabled());
         assertEquals(RetentionPolicy.PURGE_AFTER_48_HOURS, changed.retentionPolicy());
     }
 

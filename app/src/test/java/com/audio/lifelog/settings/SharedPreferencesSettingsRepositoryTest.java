@@ -1,6 +1,7 @@
 package com.audio.lifelog.settings;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Application;
@@ -36,8 +37,10 @@ public class SharedPreferencesSettingsRepositoryTest {
     }
 
     @Test
-    public void freshInstall_returnsTheSpecDefaults() {
+    public void freshInstall_returnsTheTicketDefaults() {
         assertSettingsEquals(Settings.defaults(), repository.load());
+        assertFalse("a fresh install must not enable the transit guard (ticket criterion 4)",
+                repository.load().transitInhibitEnabled());
     }
 
     @Test

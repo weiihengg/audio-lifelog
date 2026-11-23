@@ -32,6 +32,7 @@ import com.audio.lifelog.haptics.VibratorOutput;
 import com.audio.lifelog.integration.LifelogRuntime;
 import com.audio.lifelog.integration.PostureSensorSampler;
 import com.audio.lifelog.permissions.PermissionChecks;
+import com.audio.lifelog.settings.Settings;
 import com.audio.lifelog.settings.SettingsRepository;
 import com.audio.lifelog.settings.SharedPreferencesSettingsRepository;
 
@@ -83,18 +84,19 @@ public final class LifelogForegroundService extends Service {
     }
 
     /**
-     * Builds one session's domain from the single stored window. Called at creation and again
-     * whenever a disarmed service is armed, so a preference changed in Settings is picked up by
-     * the next session without a parallel copy of the value or a second threshold constant.
+     * Builds one session's domain from the single stored settings record. Called at creation and
+     * again whenever a disarmed service is armed, so every preference changed in Settings is
+     * available to the domain on the next session without a parallel copy of any value.
      */
     private LifelogRuntime newRuntime() {
-        long debounceSeconds = settings.load().debounceSeconds();
+        Settings current = settings.load();
         RecordingStore store = new RecordingStore(getFilesDir());
         AudioCaptureCoordinator audio = new AudioCaptureCoordinator(store,
                 new AndroidMediaRecorderBackend(),
                 RecorderConfigurationPolicy.configure(new AndroidEncoderCapability()),
                 new SystemRecordingClock());
-        return new LifelogRuntime(new DebounceStateMachine(debounceSeconds), sampler, audio,
+        return new LifelogRuntime(current,
+                new DebounceStateMachine(current.debounceSeconds()), sampler, audio,
                 new HapticCuePlayer(vibratorOutput()),
                 state -> {
                     sensors.setArmed(state != State.DISARMED);
@@ -126,9 +128,9 @@ public final class LifelogForegroundService extends Service {
             return START_NOT_STICKY;
         }
 
-        // A new session starts with the window currently stored in Settings, even if the
-        // service object survived the previous session (START_STICKY). The repository is the
-        // only owner of the value; the domain receives it once at construction.
+        // A new session starts with the whole record currently stored in Settings, even if the
+        // service object survived the previous session (START_STICKY). The repository is the only
+        // owner; the domain receives the immutable snapshot once per arm.
         if (runtime.state() == State.DISARMED) {
             runtime = newRuntime();
         }
@@ -165,6 +167,14 @@ public final class LifelogForegroundService extends Service {
     /** The domain's finalized-session record from the latest transition, if there was one. */
     public SessionMetadata lastFinalizedSession() {
         return runtime.lastFinalizedSession();
+    }
+
+    /**
+     * The domain-side snapshot of the single settings record, for observation only. The service
+     * holds no copy: every preference is read from the one immutable record the runtime received.
+     */
+    public Settings domainSettings() {
+        return runtime.settings();
     }
 
     private void onPostureEvent(SensorEvent event) {

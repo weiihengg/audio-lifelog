@@ -52,7 +52,7 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
             }
         }
         builder.allowedSsids(ssids);
-        builder.transitInhibitEnabled(prefs.getBoolean(KEY_TRANSIT, true));
+        builder.transitInhibitEnabled(prefs.getBoolean(KEY_TRANSIT, false));
         builder.debounceWindow(DebounceWindow.fromSeconds(
                 prefs.getLong(KEY_DEBOUNCE, DebounceWindow.SECONDS_30.seconds())));
         builder.nightlySyncEnabled(prefs.getBoolean(KEY_NIGHTLY_SYNC, true));

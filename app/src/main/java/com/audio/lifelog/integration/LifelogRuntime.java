@@ -12,6 +12,7 @@ import com.audio.lifelog.debounce.Transition;
 import com.audio.lifelog.haptics.HapticCuePlayer;
 import com.audio.lifelog.sensorfusion.SensorEventSource;
 import com.audio.lifelog.sensorfusion.SensorFusionAdapter;
+import com.audio.lifelog.settings.Settings;
 
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -37,6 +38,7 @@ import java.util.function.Consumer;
  * emission order before the next event is handled.
  */
 public final class LifelogRuntime {
+    private final Settings settings;
     private final DebounceStateMachine machine;
     private final SensorFusionAdapter fusion;
     private final AudioCaptureCoordinator audio;
@@ -46,16 +48,40 @@ public final class LifelogRuntime {
     private SessionMetadata lastFinalizedSession;
 
     /**
+     * Convenience for pure-domain callers that have no persisted preferences. The production
+     * path always supplies the loaded record through the constructor below.
+     *
      * @param stateSink the single state-change fan-out; receives the state after every command
      *                  and every drained sensor batch, with effects already applied
      */
     public LifelogRuntime(DebounceStateMachine machine, SensorEventSource source,
             AudioCaptureCoordinator audio, HapticCuePlayer haptics, Consumer<State> stateSink) {
+        this(Settings.defaults(), machine, source, audio, haptics, stateSink);
+    }
+
+    /**
+     * @param settings the one canonical immutable settings record; the domain receives all eight
+     *                 preferences through this snapshot, so no preference needs a second reader
+     *                 or a second set of defaults
+     * @param stateSink the single state-change fan-out; receives the state after every command
+     *                  and every drained sensor batch, with effects already applied
+     */
+    public LifelogRuntime(Settings settings, DebounceStateMachine machine, SensorEventSource source,
+            AudioCaptureCoordinator audio, HapticCuePlayer haptics, Consumer<State> stateSink) {
+        this.settings = Objects.requireNonNull(settings, "settings");
         this.machine = Objects.requireNonNull(machine, "machine");
         this.fusion = new SensorFusionAdapter(source, machine);
         this.audio = Objects.requireNonNull(audio, "audio");
         this.haptics = Objects.requireNonNull(haptics, "haptics");
         this.stateSink = Objects.requireNonNull(stateSink, "stateSink");
+    }
+
+    /**
+     * The domain-side view of the single settings record. All eight preferences are read here
+     * from the one immutable snapshot; no second class restates their defaults or behaviour.
+     */
+    public Settings settings() {
+        return settings;
     }
 
     /** The single input boundary for lifecycle commands and injected clock ticks. */
