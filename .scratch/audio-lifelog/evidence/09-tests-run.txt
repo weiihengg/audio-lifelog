@@ -1,0 +1,89 @@
+# AUD-001-09 test evidence (fix brief 1 final re-run)
+# host: Linux 6.8.0-1058-oracle aarch64
+
+# === full suite on the interpreter with faster-whisper installed ===
+# command: cd "/home/ubuntu/Personal Projects/Audio-Lifelog-wt09" && /usr/bin/python3 -m unittest discover -s tests -v
+test_json_flag_kept_and_unrequested_tuning_flags_removed (test_verify_audio.CliSurfaceTest) ... usage: python3 -m unittest [-h] [--model MODEL] [--json] audio
+python3 -m unittest: error: unrecognized arguments: --device value
+usage: python3 -m unittest [-h] [--model MODEL] [--json] audio
+python3 -m unittest: error: unrecognized arguments: --compute-type value
+ok
+test_probe_generated_opus_reports_input_rate_and_packets (test_verify_audio.ContainerProbeTest) ... ok
+test_probe_reads_codec_from_bytes_not_the_filename (test_verify_audio.ContainerProbeTest) ... ok
+test_gap_between_packets_is_reported_with_timestamps (test_verify_audio.DroppedFrameTest) ... ok
+test_no_gap_for_contiguous_packets (test_verify_audio.DroppedFrameTest) ... ok
+test_opus_head_input_rate_parsed_from_hexdump (test_verify_audio.DroppedFrameTest) ... ok
+test_packet_without_positive_duration_is_excluded (test_verify_audio.DroppedFrameTest) ... ok
+test_packets_are_considered_in_pts_order (test_verify_audio.DroppedFrameTest) ... ok
+test_small_jitter_within_tolerance_is_not_a_drop (test_verify_audio.DroppedFrameTest) ... ok
+test_unknown_opus_head_layout_raises_instead_of_returning_zero (test_verify_audio.DroppedFrameTest) ... ok
+test_unspecified_opus_head_rate_is_data_not_an_unknown_layout (test_verify_audio.DroppedFrameTest) ... ok
+test_backend_maps_model_output_into_domain_types (test_verify_audio.FasterWhisperBackendTest) ... ok
+test_model_loader_receives_model_device_and_compute_type (test_verify_audio.FasterWhisperBackendTest) ... ok
+test_reported_vad_filter_matches_value_passed_to_call (test_verify_audio.FasterWhisperBackendTest) ... ok
+test_segment_without_words_is_kept (test_verify_audio.FasterWhisperBackendTest) ... ok
+test_transcribe_enables_vad_and_word_timestamps (test_verify_audio.FasterWhisperBackendTest) ... ok
+test_cli_json_reports_timestamped_segments_and_confidence (test_verify_audio.FixtureEndToEndTest) ... ok
+test_cli_runs_generated_opus_fixture_without_api_key (test_verify_audio.FixtureEndToEndTest) ... ok
+test_real_faster_whisper_transcribes_the_spoken_fixture (test_verify_audio.FixtureEndToEndTest) ... ok
+test_missing_opus_head_extradata_fails_loudly_at_the_probe (test_verify_audio.ProbeSourceTest) ... ok
+test_probe_uses_injected_ffprobe_documents (test_verify_audio.ProbeSourceTest) ... ok
+test_unknown_opus_head_layout_fails_loudly_at_the_probe (test_verify_audio.ProbeSourceTest) ... ok
+test_average_confidence_is_none_without_words (test_verify_audio.ReportTest) ... ok
+test_average_confidence_weights_words_not_segments (test_verify_audio.ReportTest) ... ok
+test_build_report_carries_duration_drops_and_confidence (test_verify_audio.ReportTest) ... ok
+test_json_report_roundtrips (test_verify_audio.ReportTest) ... ok
+test_render_text_formats_the_canonical_dict (test_verify_audio.ReportTest) ... ok
+test_run_verification_wires_probe_and_backend (test_verify_audio.ReportTest) ... ok
+test_text_output_contains_all_four_required_sections (test_verify_audio.ReportTest) ... ok
+test_text_output_marks_missing_confidence_as_na (test_verify_audio.ReportTest) ... ok
+
+----------------------------------------------------------------------
+Ran 30 tests in 10.760s
+
+OK
+# exit_code=0
+# note: the "unrecognized arguments: --device/--compute-type" lines are the
+# CliSurfaceTest asserting those unrequested flags were removed; the test is ok.
+
+# === hermetic seams on the pip-less Python 3.14 venv (CLI class skips) ===
+# command: python3 -m unittest discover -s tests -v
+test_json_flag_kept_and_unrequested_tuning_flags_removed (test_verify_audio.CliSurfaceTest.test_json_flag_kept_and_unrequested_tuning_flags_removed) ... usage: python3 -m unittest [-h] [--model MODEL] [--json] audio
+python3 -m unittest: error: unrecognized arguments: --device value
+usage: python3 -m unittest [-h] [--model MODEL] [--json] audio
+python3 -m unittest: error: unrecognized arguments: --compute-type value
+ok
+test_probe_generated_opus_reports_input_rate_and_packets (test_verify_audio.ContainerProbeTest.test_probe_generated_opus_reports_input_rate_and_packets) ... ok
+test_probe_reads_codec_from_bytes_not_the_filename (test_verify_audio.ContainerProbeTest.test_probe_reads_codec_from_bytes_not_the_filename) ... ok
+test_gap_between_packets_is_reported_with_timestamps (test_verify_audio.DroppedFrameTest.test_gap_between_packets_is_reported_with_timestamps) ... ok
+test_no_gap_for_contiguous_packets (test_verify_audio.DroppedFrameTest.test_no_gap_for_contiguous_packets) ... ok
+test_opus_head_input_rate_parsed_from_hexdump (test_verify_audio.DroppedFrameTest.test_opus_head_input_rate_parsed_from_hexdump) ... ok
+test_unknown_opus_head_layout_raises_instead_of_returning_zero (test_verify_audio.DroppedFrameTest.test_unknown_opus_head_layout_raises_instead_of_returning_zero) ... ok
+test_unspecified_opus_head_rate_is_data_not_an_unknown_layout (test_verify_audio.DroppedFrameTest.test_unspecified_opus_head_rate_is_data_not_an_unknown_layout) ... ok
+test_packet_without_positive_duration_is_excluded (test_verify_audio.DroppedFrameTest.test_packet_without_positive_duration_is_excluded) ... ok
+test_packets_are_considered_in_pts_order (test_verify_audio.DroppedFrameTest.test_packets_are_considered_in_pts_order) ... ok
+test_small_jitter_within_tolerance_is_not_a_drop (test_verify_audio.DroppedFrameTest.test_small_jitter_within_tolerance_is_not_a_drop) ... ok
+test_backend_maps_model_output_into_domain_types (test_verify_audio.FasterWhisperBackendTest.test_backend_maps_model_output_into_domain_types) ... ok
+test_model_loader_receives_model_device_and_compute_type (test_verify_audio.FasterWhisperBackendTest.test_model_loader_receives_model_device_and_compute_type) ... ok
+test_reported_vad_filter_matches_value_passed_to_call (test_verify_audio.FasterWhisperBackendTest.test_reported_vad_filter_matches_value_passed_to_call) ... ok
+test_segment_without_words_is_kept (test_verify_audio.FasterWhisperBackendTest.test_segment_without_words_is_kept) ... ok
+test_transcribe_enables_vad_and_word_timestamps (test_verify_audio.FasterWhisperBackendTest.test_transcribe_enables_vad_and_word_timestamps) ... ok
+setUpClass (test_verify_audio.FixtureEndToEndTest) ... skipped 'faster-whisper not installed; install with: /usr/bin/python3 -m pip install --user faster-whisper'
+test_missing_opus_head_extradata_fails_loudly_at_the_probe (test_verify_audio.ProbeSourceTest.test_missing_opus_head_extradata_fails_loudly_at_the_probe) ... ok
+test_probe_uses_injected_ffprobe_documents (test_verify_audio.ProbeSourceTest.test_probe_uses_injected_ffprobe_documents) ... ok
+test_unknown_opus_head_layout_fails_loudly_at_the_probe (test_verify_audio.ProbeSourceTest.test_unknown_opus_head_layout_fails_loudly_at_the_probe) ... ok
+test_average_confidence_is_none_without_words (test_verify_audio.ReportTest.test_average_confidence_is_none_without_words) ... ok
+test_average_confidence_weights_words_not_segments (test_verify_audio.ReportTest.test_average_confidence_weights_words_not_segments) ... ok
+test_build_report_carries_duration_drops_and_confidence (test_verify_audio.ReportTest.test_build_report_carries_duration_drops_and_confidence) ... ok
+test_json_report_roundtrips (test_verify_audio.ReportTest.test_json_report_roundtrips) ... ok
+test_render_text_formats_the_canonical_dict (test_verify_audio.ReportTest.test_render_text_formats_the_canonical_dict) ... ok
+test_run_verification_wires_probe_and_backend (test_verify_audio.ReportTest.test_run_verification_wires_probe_and_backend) ... ok
+test_text_output_contains_all_four_required_sections (test_verify_audio.ReportTest.test_text_output_contains_all_four_required_sections) ... ok
+test_text_output_marks_missing_confidence_as_na (test_verify_audio.ReportTest.test_text_output_marks_missing_confidence_as_na) ... ok
+
+----------------------------------------------------------------------
+Ran 27 tests in 0.355s
+
+OK (skipped=1)
+# exit_code=0
+# python3 --version: Python 3.14.9

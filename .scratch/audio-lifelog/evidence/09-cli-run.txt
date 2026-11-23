@@ -1,0 +1,165 @@
+# AUD-001-09 workstation verifier - real CLI evidence (fix brief 1 re-run)
+# host: Linux 6.8.0-1058-oracle aarch64
+# python: Python 3.10.12 (/usr/bin/python3)
+# no API key: OPENAI_API_KEY / ANTHROPIC_API_KEY / HF_TOKEN unset below
+
+# === 1. generate fixture (scripts/make-verification-fixture.sh) ===
+# command: bash scripts/make-verification-fixture.sh <scratch>/LIFELOG_fixture_final.opus
+# exit_code=0
+# fixture: /home/ubuntu/.hermes/profiles/senior-coder/cache/scratch/LIFELOG_fixture_final.opus
+# phrase: the quick brown fox jumps over the lazy dog
+# ffmpeg: ffmpeg version 4.4.2-0ubuntu0.22.04.1 Copyright (c) 2000-2021 the FFmpeg developers
+# generate: ffmpeg -f lavfi -i "flite=text='the quick brown fox jumps over the lazy dog':voice=slt" \
+#   -ar 16000 -ac 1 -c:a libopus -b:a 32k -f ogg <scratch>/LIFELOG_fixture_final.opus
+# ffprobe:
+codec_name=opus
+sample_rate=48000
+channels=1
+format_name=ogg
+duration=2.971500
+# NOTES: ffprobe reports Opus at 48 kHz by RFC 7845; the 16 kHz input rate
+# lives in OpusHead bytes 12-15 and is parsed by verify_audio.py.
+
+# === 2. CLI surface: --help (device/compute-type flags removed) ===
+# command: /usr/bin/python3 verify_audio.py --help
+usage: verify_audio.py [-h] [--model MODEL] [--json] audio
+
+Verify a captured audio part with faster-whisper + Silero VAD. Codec and
+container are read from the file bytes, never the name.
+
+positional arguments:
+  audio          path to a 16 kHz mono Opus (or AAC fallback) part
+
+options:
+  -h, --help     show this help message and exit
+  --model MODEL  faster-whisper model size or local path (default: base)
+  --json         emit a machine-readable JSON report instead of text
+# exit_code=0
+
+# === 3. CLI text mode: default base model, API keys unset ===
+# command: env -u OPENAI_API_KEY -u ANTHROPIC_API_KEY -u HF_TOKEN \
+#   /usr/bin/python3 verify_audio.py <fixture>
+audio_file: /home/ubuntu/.hermes/profiles/senior-coder/cache/scratch/LIFELOG_fixture_final.opus
+codec: opus
+container: ogg
+sample_rate: 48000 hz (opus input rate: 16000 hz)
+channels: 1
+audio_duration_s: 2.9715
+dropped_frames: 0
+backend: faster-whisper
+model: base
+vad_filter: True
+language: en
+segments:
+  [0.000 -> 2.680] The quick brown fox jumps over the lazy dog.
+average_word_confidence: 0.8420
+# exit_code=0
+
+# === 4. CLI JSON mode: --json still works, API keys unset ===
+# command: env -u OPENAI_API_KEY -u ANTHROPIC_API_KEY -u HF_TOKEN \
+#   /usr/bin/python3 verify_audio.py <fixture> --json
+{
+  "audio_file": "/home/ubuntu/.hermes/profiles/senior-coder/cache/scratch/LIFELOG_fixture_final.opus",
+  "codec": "opus",
+  "container": "ogg",
+  "sample_rate_hz": 48000,
+  "opus_input_rate_hz": 16000,
+  "channels": 1,
+  "audio_duration_s": 2.9715,
+  "dropped_frame_count": 0,
+  "dropped_frames": [],
+  "backend": "faster-whisper",
+  "model": "base",
+  "vad_filter": true,
+  "language": "en",
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 2.68,
+      "text": " The quick brown fox jumps over the lazy dog.",
+      "words": [
+        {
+          "text": " The",
+          "start": 0.0,
+          "end": 0.28,
+          "probability": 0.5129213929176331
+        },
+        {
+          "text": " quick",
+          "start": 0.28,
+          "end": 0.48,
+          "probability": 0.9535953998565674
+        },
+        {
+          "text": " brown",
+          "start": 0.48,
+          "end": 0.78,
+          "probability": 0.6912197470664978
+        },
+        {
+          "text": " fox",
+          "start": 0.78,
+          "end": 1.1,
+          "probability": 0.9455625414848328
+        },
+        {
+          "text": " jumps",
+          "start": 1.1,
+          "end": 1.44,
+          "probability": 0.5517653226852417
+        },
+        {
+          "text": " over",
+          "start": 1.44,
+          "end": 1.9,
+          "probability": 0.9965851306915283
+        },
+        {
+          "text": " the",
+          "start": 1.9,
+          "end": 2.1,
+          "probability": 0.993424654006958
+        },
+        {
+          "text": " lazy",
+          "start": 2.1,
+          "end": 2.38,
+          "probability": 0.9681785702705383
+        },
+        {
+          "text": " dog.",
+          "start": 2.38,
+          "end": 2.68,
+          "probability": 0.9648302793502808
+        }
+      ]
+    }
+  ],
+  "average_word_confidence": 0.8420092264811198
+}
+# exit_code=0
+
+# === 5. CLI text mode: tiny model (fast iteration), API keys unset ===
+# command: env -u OPENAI_API_KEY -u ANTHROPIC_API_KEY -u HF_TOKEN \
+#   /usr/bin/python3 verify_audio.py <fixture> --model tiny
+audio_file: /home/ubuntu/.hermes/profiles/senior-coder/cache/scratch/LIFELOG_fixture_final.opus
+codec: opus
+container: ogg
+sample_rate: 48000 hz (opus input rate: 16000 hz)
+channels: 1
+audio_duration_s: 2.9715
+dropped_frames: 0
+backend: faster-whisper
+model: tiny
+vad_filter: True
+language: en
+segments:
+  [0.000 -> 2.820] The quick brown fox jumps over the lazy dog.
+average_word_confidence: 0.7510
+# exit_code=0
+
+# === 6. environment ===
+# dependency pins: requirements-verify.txt (faster-whisper 1.2.1, ctranslate2 4.9.1,
+#   av 17.1.0, onnxruntime 1.23.2). Silero VAD v6 ONNX is bundled with faster-whisper.
+# cached models used: .../models--Systran--faster-whisper-base and --faster-whisper-tiny
+# no model download and no API key were needed for the runs above.
