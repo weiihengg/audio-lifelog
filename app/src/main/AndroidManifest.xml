@@ -44,6 +44,11 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+
+        <activity
+            android:name=".dashboard.AuditDashboardActivity"
+            android:exported="false"
+            android:label="@string/audit_title" />
     </application>
 
 </manifest>
