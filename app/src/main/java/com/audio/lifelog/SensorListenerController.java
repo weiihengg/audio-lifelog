@@ -19,7 +19,8 @@ import java.util.function.Consumer;
  */
 public final class SensorListenerController {
     private static final int[] POSTURE_SENSORS = {
-            Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_GRAVITY, Sensor.TYPE_PROXIMITY
+            Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_GRAVITY, Sensor.TYPE_PROXIMITY,
+            Sensor.TYPE_LIGHT // face-up ambient-light guard; no permission required
     };
 
     private final SensorManager manager;

@@ -96,7 +96,8 @@ public final class LifelogForegroundService extends Service {
                 RecorderConfigurationPolicy.configure(new AndroidEncoderCapability()),
                 new SystemRecordingClock());
         return new LifelogRuntime(current,
-                new DebounceStateMachine(current.debounceSeconds()), sampler, audio,
+                new DebounceStateMachine(current.debounceSeconds(), current.deskTriggerMode()),
+                sampler, audio,
                 new HapticCuePlayer(vibratorOutput()),
                 state -> {
                     sensors.setArmed(state != State.DISARMED);
@@ -188,6 +189,9 @@ public final class LifelogForegroundService extends Service {
                 break;
             case Sensor.TYPE_PROXIMITY:
                 sampler.onProximity(event.values, timestampNanos);
+                break;
+            case Sensor.TYPE_LIGHT:
+                sampler.onLight(event.values);
                 break;
             default:
                 return;
