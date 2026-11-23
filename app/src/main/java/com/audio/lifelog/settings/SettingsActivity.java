@@ -3,12 +3,14 @@ package com.audio.lifelog.settings;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
 import android.widget.AdapterView;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.EditText;
@@ -16,7 +18,9 @@ import android.widget.RadioGroup;
 import android.widget.Spinner;
 
 import com.audio.lifelog.R;
+import com.audio.lifelog.LifelogForegroundService;
 import com.audio.lifelog.permissions.PermissionChecks;
+import com.audio.lifelog.wifi.WifiSsidReader;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -24,15 +28,19 @@ import java.util.List;
 
 /**
  * Dedicated settings screen. Every change is written immediately through the one repository
- * interface; the screen keeps no second copy of the values. All controls except the transit guard
- * are purely local; switching the guard on is the one place that explains and requests the
- * optional motion permission, and it persists the guard only after that permission is granted.
- * The listening domain receives the whole stored record at the next arm, so every preference has
- * the repository as its only persistent owner.
+ * interface; the screen keeps no second copy of the values. All controls are purely local except
+ * two opt-ins: switching on the Wi-Fi filter explains and requests optional location access, and
+ * switching on the transit guard does the same for optional motion access. Each stores its guard
+ * only after that grant, so denial leaves the rest of the app fully usable. A saved change is also
+ * signalled to a running service so the master Wi-Fi toggle takes effect immediately. The domain
+ * receives the whole stored record at the next arm, so every preference has the repository as its
+ * only persistent owner.
  */
 public final class SettingsActivity extends Activity {
     /** Distinct from MainActivity's onboarding request code; only the transit guard uses it. */
     private static final int REQUEST_TRANSIT_ACTIVITY = 7;
+    /** Distinct from the transit request; only the Wi-Fi filter uses it. */
+    private static final int REQUEST_WIFI_LOCATION = 8;
 
     /** Orders match DebounceWindow's declaration and the radio layout; never re-sort one alone. */
     private static final int[] DEBOUNCE_RADIO_IDS = {
@@ -43,6 +51,8 @@ public final class SettingsActivity extends Activity {
     private Spinner deskMode;
     private CheckBox wifiFilter;
     private EditText allowedSsids;
+    private Button addCurrentNetwork;
+    private WifiSsidReader ssidReader;
     private CheckBox transitInhibit;
     private RadioGroup debounceGroup;
     private CheckBox nightlySync;
@@ -60,6 +70,8 @@ public final class SettingsActivity extends Activity {
         deskMode = findViewById(R.id.desk_mode_spinner);
         wifiFilter = findViewById(R.id.wifi_filter_toggle);
         allowedSsids = findViewById(R.id.allowed_ssids_input);
+        addCurrentNetwork = findViewById(R.id.add_current_ssid_button);
+        ssidReader = new WifiSsidReader(this);
         transitInhibit = findViewById(R.id.transit_inhibit_toggle);
         debounceGroup = findViewById(R.id.debounce_group);
         nightlySync = findViewById(R.id.nightly_sync_toggle);
@@ -99,7 +111,16 @@ public final class SettingsActivity extends Activity {
             }
         });
         CompoundButton.OnCheckedChangeListener onToggle = (button, checked) -> saveFromViews();
-        wifiFilter.setOnCheckedChangeListener(onToggle);
+        wifiFilter.setOnCheckedChangeListener((button, checked) -> {
+            if (checked) {
+                onWifiFilterEnabled();
+            } else {
+                // The master toggle is purely local and immediate: no permission is ever asked
+                // and the saved whitelist is left untouched.
+                saveFromViews();
+            }
+        });
+        addCurrentNetwork.setOnClickListener(view -> onAddCurrentNetwork());
         transitInhibit.setOnCheckedChangeListener((button, checked) -> {
             if (checked) {
                 onTransitGuardEnabled();
@@ -149,14 +170,89 @@ public final class SettingsActivity extends Activity {
         Settings.Builder builder = current.toBuilder()
                 .deskTriggerMode(deskMode.getSelectedItemPosition() == 1
                         ? DeskTriggerMode.FACE_UP_DESK : DeskTriggerMode.FACE_DOWN_ONLY)
-                .wifiFilterEnabled(wifiFilter.isChecked())
+                .wifiFilterEnabled(wifiFilterEffective())
                 .allowedSsids(parseSsids(allowedSsids.getText().toString()))
                 .transitInhibitEnabled(transitGuardEffective())
                 .nightlySyncEnabled(nightlySync.isChecked())
                 .debounceWindow(debounceFromCheckedId(debounceGroup.getCheckedRadioButtonId()))
                 .retentionPolicy(retentionFrom(retention.getSelectedItemPosition()))
                 .workstation(readWorkstation(current.workstation()));
-        repository.save(builder.build());
+        Settings updated = builder.build();
+        repository.save(updated);
+        // Only Wi-Fi edits need to reach a live session. Initial render callbacks and unrelated
+        // controls still persist normally but do not start/signal the background service.
+        if (current.wifiFilterEnabled() != updated.wifiFilterEnabled()
+                || !current.allowedSsids().equals(updated.allowedSsids())) {
+            notifySettingsChanged();
+        }
+    }
+
+    /** A saved change reaches an already-armed session without an arm/disarm cycle. */
+    private void notifySettingsChanged() {
+        startService(new Intent(this, LifelogForegroundService.class)
+                .setAction(LifelogForegroundService.ACTION_SETTINGS_CHANGED));
+    }
+
+    /**
+     * The single permission check for the Wi-Fi half of this screen. Keeping it in one method
+     * prevents the render, persist and enable paths from disagreeing about whether the stored
+     * filter is genuinely active.
+     */
+    private boolean locationGranted() {
+        return PermissionChecks.hasFineLocation(this);
+    }
+
+    private boolean wifiFilterEffective() {
+        return wifiFilter.isChecked() && locationGranted();
+    }
+
+    private void onWifiFilterEnabled() {
+        if (locationGranted()) {
+            saveFromViews(); // already granted: an OS prompt would be pointless
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.wifi_permission_title)
+                .setMessage(R.string.wifi_permission_message)
+                .setPositiveButton(R.string.wifi_permission_continue,
+                        (dialog, which) -> requestWifiLocation())
+                .setNegativeButton(R.string.wifi_permission_cancel,
+                        (dialog, which) -> revertWifiToggle())
+                .setOnCancelListener(dialog -> revertWifiToggle())
+                .show();
+    }
+
+    private void requestWifiLocation() {
+        requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION},
+                REQUEST_WIFI_LOCATION);
+    }
+
+    private void revertWifiToggle() {
+        if (wifiFilter.isChecked()) {
+            // The listener persists the effective (off) value through the one repository.
+            wifiFilter.setChecked(false);
+        } else {
+            saveFromViews();
+        }
+    }
+
+    /** One-tap whitelisting: reads the current SSID once and appends it to the saved list. */
+    private void onAddCurrentNetwork() {
+        String ssid = ssidReader.currentSsid(locationGranted());
+        if (ssid == null) {
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.wifi_ssid_unavailable_title)
+                    .setMessage(R.string.wifi_ssid_unavailable_message)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+            return;
+        }
+        List<String> ssids = parseSsids(allowedSsids.getText().toString());
+        if (!ssids.contains(ssid)) {
+            ssids.add(ssid);
+            // The text watcher commits the whole snapshot in one transaction.
+            allowedSsids.setText(String.join(", ", ssids));
+        }
     }
 
     /**
@@ -211,6 +307,18 @@ public final class SettingsActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions,
             int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_WIFI_LOCATION) {
+            boolean granted = grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (granted) {
+                saveFromViews();
+            } else {
+                // Denial leaves the filter off but leaves the saved SSIDs and all local capture
+                // untouched: the app stays fully usable without this optional permission.
+                revertWifiToggle();
+            }
+            return;
+        }
         if (requestCode != REQUEST_TRANSIT_ACTIVITY) {
             return;
         }

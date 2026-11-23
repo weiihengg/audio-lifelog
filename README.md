@@ -259,18 +259,21 @@ baseline while they are still active:
    `ForegroundNotificationTest`, `AndroidMediaRecorderAdapterTest`, `AndroidVibratorOutputTest`,
    `AndroidMediaPlayerControlTest`, `AuditDashboardActivityTest`, `SettingsActivityTest`,
    `SharedPreferencesSettingsRepositoryTest`, `SettingsDebounceWiringTest`,
-   `SettingsDomainWiringTest`, `TransitGuardFrameworkTest` and `ActivityRecognitionProducerTest`.
+   `SettingsDomainWiringTest`, `TransitGuardFrameworkTest`, `ActivityRecognitionProducerTest`,
+   `WifiNetworkObserverTest` and `WifiWhitelistFrameworkTest`.
    This aarch64 host has no Conscrypt JNI build, so Robolectric falls back to BouncyCastle.
-   Remove all fifteen annotations when Robolectric runs on a host with a usable Conscrypt JNI
+   Remove all seventeen annotations when Robolectric runs on a host with a usable Conscrypt JNI
    (x86_64, or an aarch64 JNI build); re-run the full suite and compare results before trusting
    TLS/provider-dependent behaviour.
 3. **`QEMU_LD_PREFIX`** — exported in the Build section above. It supplies an amd64 sysroot so
    AGP's x86_64 AAPT2 can run under qemu-user; it affects the build toolchain only, not the app or
    the test doubles. Drop it on a native x86_64 host or when a native aarch64 AAPT2 is used.
-4. **`AndroidMediaPlayerControl.mediaPlayer()`** — a read-only framework handle so JVM tests can
-   inspect `ShadowMediaPlayer` (`getPendingSeek`, `getDataSource`). It is not used in production.
-   Remove the accessor when playback observations can be made against a real device or when the
-   test suite supplies its own local MediaPlayer double.
+4. **Read-only observation accessors** — `AndroidMediaPlayerControl.mediaPlayer()` exposes a
+   `ShadowMediaPlayer` handle (`getPendingSeek`, `getDataSource`), and
+   `LifelogForegroundService.isActivityProducerActive()` / `isWifiObserverActive()` expose whether
+   the optional on-device producers are registered. None is used in production to make a decision.
+   Remove these accessors when playback and producer observations can be made against a real device
+   or when the test suite supplies its own local doubles.
 
 **Device test path (do this before making any real-framework claim):** install the assembled APK
 on a device/emulator with a real `MediaRecorder`, real sensors, a real vibrator and a real
@@ -523,4 +526,42 @@ not a recorded-file measurement. The default OFF value implements ticket 01's cr
 spec's ENABLED value and this ticket's own "defaults to on" checkbox are quoted verbatim in
 `.scratch/audio-lifelog-v002/build-summaries/03-transit-default-decision.md` and left as an
 explicit human decision.
+
+## Optional Wi-Fi whitelist (AUD-002-04)
+
+The filter is off with an empty allowed list on a fresh install. `SettingsActivity` is the only
+requester of `ACCESS_FINE_LOCATION`: switching the filter on first shows a contextual explanation,
+and a cancel or denial leaves the filter off with the saved list and ordinary offline desk
+recording intact. With the filter off the app makes no runtime location request at all and no
+network callback is registered. `ACCESS_FINE_LOCATION` and the normal `ACCESS_WIFI_STATE` are
+declared; no `INTERNET` permission, cloud service, analytics or proprietary SDK is added.
+
+The production network source is `wifi/WifiNetworkObserver`: it registers a real
+`ConnectivityManager.NetworkCallback` for Wi-Fi networks while the stored filter is on and the
+service is armed, reads the SSID locally through `WifiSsidReader`, and dispatches a
+`NetworkFilterEvent` through `LifelogForegroundService.dispatch(DomainEvent)` — the same public
+seam tests use. An SSID that cannot be read (including a revoked location grant) is reported as a
+disconnect, never as an allowed network. The observer emits only on change; the domain keeps a
+still-whitelisted network latched across session finalization, because connectivity is a steady
+condition rather than a sporadic activity classification.
+
+In the pure domain the guard is checked before either posture rule set. With the filter on, a
+non-whitelisted network or a disconnect disarms an IDLE app immediately, and suspends an active
+session through the existing PAUSE → debounce → STOP/metadata path (15/30/60 s from settings).
+Arming after such a disarm is explicit; connecting to a whitelisted network alone does not re-arm
+the app. Turning the master toggle off saves the filter as off without clearing the SSID list and
+signals the running service (`ACTION_SETTINGS_CHANGED`), which applies only the Wi-Fi half of the
+stored record to the live session; the other arm-time policies do not change mid-session.
+
+Verified on this host (JVM/Robolectric framework observations — NOT device evidence):
+`debounce/WifiWhitelistGuardTest` (12 pure JVM tests) injects network value events at
+`DebounceStateMachine.onEvent` and observes state, commands, cues and the single metadata write;
+`wifi/WifiNetworkObserverTest` (9 Robolectric tests) registers the real observer against
+Robolectric's `ConnectivityManager` and `WifiManager` shadows and drives the real callback through
+the service seam, including finalize at the debounce boundary and the immediate master toggle;
+`permissions/WifiWhitelistFrameworkTest` (11 Robolectric tests) drives the real checkbox, rationale
+dialog, permission callback and one-tap Add-current-network button and reads persistence through a
+fresh repository. No router, location fix or OS dialog was present. The documentation conflicts on
+prompt placement, reconnect arming and story numbering are quoted verbatim in
+`.scratch/audio-lifelog-v002/build-summaries/04-*-decision.md` and left to a human ruling.
 

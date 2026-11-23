@@ -41,6 +41,13 @@
             android:hint="@string/settings_allowed_ssids"
             android:inputType="text" />
 
+        <Button
+            android:id="@+id/add_current_ssid_button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="@string/wifi_add_current_network" />
+
         <CheckBox
             android:id="@+id/transit_inhibit_toggle"
             android:layout_width="match_parent"
