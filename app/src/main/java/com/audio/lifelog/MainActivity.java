@@ -38,7 +38,9 @@ public final class MainActivity extends Activity {
 
         findViewById(R.id.arm_button).setOnClickListener(v -> onArmClicked());
         findViewById(R.id.stop_button).setOnClickListener(v -> {
-            stopService(new Intent(this, LifelogForegroundService.class));
+            // Disarm goes through the same command the tile uses; the domain owns the rule,
+            // including finalizing an active session. No second stop path lives here.
+            LifelogCommands.disarm(this);
             statusText.setText(R.string.status_disarmed);
         });
 
@@ -124,7 +126,7 @@ public final class MainActivity extends Activity {
                 statusText.setText(R.string.status_notifications_denied);
                 break;
             case START_FOREGROUND_SERVICE:
-                startForegroundService(new Intent(this, LifelogForegroundService.class));
+                LifelogCommands.arm(this);
                 statusText.setText(R.string.status_armed);
                 break;
             default:
