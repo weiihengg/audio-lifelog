@@ -4,8 +4,9 @@
 Public seams under test (no internals mocked):
   1. FasterWhisperBackend's injected model loader -- captures the kwargs that
      actually reach faster-whisper (vad_filter / word_timestamps).
-  2. The pure report builder and confidence math.
-  3. Container probing through ffprobe and the pure dropped-frame detector.
+  2. The canonical report serializer and the text renderer that formats it.
+  3. Container probing through an injected ffprobe data source (no binary
+     needed) and the pure dropped-frame detector / packet extraction.
   4. The CLI as a subprocess against a generated 16 kHz mono Opus fixture,
      optionally with the real faster-whisper backend.
 
@@ -24,6 +25,7 @@ import types
 import unittest
 from pathlib import Path
 from typing import cast
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -98,6 +100,14 @@ def sample_transcription(segments=None):
     )
 
 
+def opus_head_hexdump():
+    """A minimal, well-formed OpusHead hex dump with a 16 kHz input rate."""
+    return (
+        "\n00000000: 4f70 7573 4865 6164 0101 3801 803e 0000  OpusHead..8..>..\n"
+        "00000010: 0000 00                                  ...\n"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Seam 1: the exact call made to faster-whisper.
 # ---------------------------------------------------------------------------
@@ -110,6 +120,14 @@ class FasterWhisperBackendTest(unittest.TestCase):
         self.assertIs(model.kwargs.get("vad_filter"), True)
         self.assertIs(model.kwargs.get("word_timestamps"), True)
         self.assertEqual(model.path, "sample.opus")
+
+    def test_reported_vad_filter_matches_value_passed_to_call(self):
+        # The reported field must be derived from the one value handed to the
+        # backend, never a second independent literal.
+        model = FakeWordModel()
+        backend = va.FasterWhisperBackend(model_factory=lambda *a, **k: model)
+        result = backend.transcribe(Path("sample.opus"))
+        self.assertIs(result.vad_filter, model.kwargs["vad_filter"])
 
     def test_model_loader_receives_model_device_and_compute_type(self):
         loader = RecordingLoader(FakeWordModel())
@@ -142,7 +160,7 @@ class FasterWhisperBackendTest(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# Seam 2: report orchestration and confidence math.
+# Seam 2: canonical report serialization, orchestration and confidence math.
 # ---------------------------------------------------------------------------
 
 class ReportTest(unittest.TestCase):
@@ -207,9 +225,20 @@ class ReportTest(unittest.TestCase):
         self.assertIs(data["vad_filter"], True)
         self.assertAlmostEqual(cast(float, data["average_word_confidence"]), 0.6)
 
+    def test_render_text_formats_the_canonical_dict(self):
+        # Text is an adapter over the one canonical serializer: changing the
+        # contract once must change both renderers, with no second field list.
+        report = va.build_report(sample_media(), (), sample_transcription())
+        canonical = va.report_as_dict(report)
+        canonical["codec"] = "aac"
+        with mock.patch.object(va, "report_as_dict", return_value=canonical):
+            text = va.render_text(report)
+        self.assertIn("codec: aac", text)
+
 
 # ---------------------------------------------------------------------------
-# Seam 3: container inspection and dropped-frame detection.
+# Seam 3: container inspection through the ffprobe data source, and
+#         dropped-frame detection / packet extraction co-located with it.
 # ---------------------------------------------------------------------------
 
 class DroppedFrameTest(unittest.TestCase):
@@ -243,11 +272,87 @@ class DroppedFrameTest(unittest.TestCase):
         self.assertEqual(va.detect_dropped_frames(packets), ())
 
     def test_opus_head_input_rate_parsed_from_hexdump(self):
+        self.assertEqual(va.parse_opus_input_rate(opus_head_hexdump()), 16000)
+
+    def test_unknown_opus_head_layout_raises_instead_of_returning_zero(self):
+        with self.assertRaises(va.AudioProbeError):
+            va.parse_opus_input_rate("garbage: ff\n")
+
+    def test_unspecified_opus_head_rate_is_data_not_an_unknown_layout(self):
+        # RFC 7845 allows a valid OpusHead with rate 0 ("unspecified"). Only an
+        # unrecognisable layout raises; a known layout reporting 0 is data.
         hexdump = (
-            "\n00000000: 4f70 7573 4865 6164 0101 3801 803e 0000  OpusHead..8..>..\n"
-            "00000010: 0000 00                                  ...\n"
+            "\n00000000: 4f70 7573 4865 6164 0101 3801 0000 0000  OpusHead..8....\n"
         )
-        self.assertEqual(va.parse_opus_input_rate(hexdump), 16000)
+        self.assertEqual(va.parse_opus_input_rate(hexdump), 0)
+
+    def test_packet_without_positive_duration_is_excluded(self):
+        # A defaulted 0.0 duration would manufacture a gap at 0.02; the
+        # extraction next to the detector must uphold the positive invariant.
+        doc = {"packets": [
+            {"pts_time": "0.000000", "duration_time": "0.020000"},
+            {"pts_time": "0.100000"},  # no duration_time -> excluded
+            {"pts_time": "0.020000", "duration_time": "0.020000"},
+        ]}
+        packets = va.packets_from_ffprobe(doc)
+        self.assertEqual(len(packets), 2)
+        self.assertEqual(va.detect_dropped_frames(packets), ())
+
+
+class ProbeSourceTest(unittest.TestCase):
+    """The ffprobe seam sits at the data source, so no binary is needed."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "part.opus"
+        # The bytes are opaque: evidence comes only from the injected source.
+        self.path.write_bytes(b"not-ffprobe-input")
+
+    @staticmethod
+    def _source(stream_doc, packet_doc):
+        class Source:
+            def stream_document(self, path):
+                return stream_doc
+
+            def packet_document(self, path):
+                return packet_doc
+
+        return Source()
+
+    @staticmethod
+    def _opus_stream(extradata):
+        return {
+            "streams": [{
+                "codec_type": "audio", "codec_name": "opus",
+                "sample_rate": "48000", "channels": 1, "extradata": extradata,
+            }],
+            "format": {"format_name": "ogg", "duration": "2.971500"},
+        }
+
+    def test_probe_uses_injected_ffprobe_documents(self):
+        packets = {"packets": [
+            {"pts_time": "0.000000", "duration_time": "0.020000"},
+            {"pts_time": "0.140000", "duration_time": "0.020000"},
+        ]}
+        probe = va.probe_audio(
+            self.path, self._source(self._opus_stream(opus_head_hexdump()), packets)
+        )
+        self.assertEqual(probe.media.codec, "opus")
+        self.assertEqual(probe.media.input_rate_hz, 16000)
+        gaps = va.detect_dropped_frames(probe.packets)
+        self.assertEqual(len(gaps), 1)
+        self.assertAlmostEqual(gaps[0].missing_seconds, 0.12)
+
+    def test_unknown_opus_head_layout_fails_loudly_at_the_probe(self):
+        source = self._source(self._opus_stream("garbage: ff"), {"packets": []})
+        with self.assertRaises(va.AudioProbeError):
+            va.probe_audio(self.path, source)
+
+    def test_missing_opus_head_extradata_fails_loudly_at_the_probe(self):
+        source = self._source(self._opus_stream(None), {"packets": []})
+        with self.assertRaises(va.AudioProbeError):
+            va.probe_audio(self.path, source)
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),
@@ -292,9 +397,19 @@ class ContainerProbeTest(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# Seam 4: the CLI against a generated fixture, with genuine inference when
-# faster-whisper is available. No API key is read or required anywhere.
+# Seam 4: the CLI surface and the CLI as a subprocess against a generated
+# fixture, with genuine inference when faster-whisper is available. No API key
+# is read or required anywhere.
 # ---------------------------------------------------------------------------
+
+class CliSurfaceTest(unittest.TestCase):
+    def test_json_flag_kept_and_unrequested_tuning_flags_removed(self):
+        parser = va.build_arg_parser()
+        self.assertTrue(parser.parse_args(["part.opus", "--json"]).json)
+        for dropped in ("--device", "--compute-type"):
+            with self.assertRaises(SystemExit):
+                parser.parse_args(["part.opus", dropped, "value"])
+
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),
                      "ffmpeg/ffprobe not installed")

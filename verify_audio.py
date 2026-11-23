@@ -9,7 +9,9 @@
 # The faster-whisper dependency is imported lazily, so orchestration and
 # output-format tests run on a bare Python with only the standard library.
 # A model_factory seam lets tests observe the exact constructor and transcribe
-# arguments without mocking a private method.
+# arguments without mocking a private method. The ffprobe seam is at the data
+# source (an Adapter returning ffprobe JSON), so malformed evidence is
+# testable without a binary. See docs/adr/0001-transcription-verifier-seams.md.
 
 from __future__ import annotations
 
@@ -17,7 +19,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -31,7 +32,7 @@ EXIT_BACKEND = 4
 
 
 class AudioProbeError(Exception):
-    """ffprobe could not describe the audio file."""
+    """ffprobe could not describe the audio file, or described it implausibly."""
 
 
 class BackendError(Exception):
@@ -45,6 +46,7 @@ class BackendError(Exception):
 @dataclass(frozen=True)
 class PacketTiming:
     pts: float
+    # Positive for gap math to mean anything; see packets_from_ffprobe.
     duration: float
 
 
@@ -117,6 +119,11 @@ def detect_dropped_frames(
     Opus streams carry ~20 ms packets. A gap larger than the tolerance between
     the end of one packet and the start of the next is a missing frame range,
     reported with the absolute timestamp where the hole starts and ends.
+
+    Invariant: every PacketTiming.duration must be positive. A missing or
+    non-positive duration is not a zero-length packet -- it is unusable
+    evidence and packets_from_ffprobe (co-located below) excludes it. Feeding
+    a 0.0 duration here would manufacture bogus gaps.
     """
     ordered = sorted(packets, key=lambda p: p.pts)
     gaps: list[DroppedGap] = []
@@ -128,14 +135,42 @@ def detect_dropped_frames(
     return tuple(gaps)
 
 
-def parse_opus_input_rate(extradata: Optional[str]) -> Optional[int]:
+def packets_from_ffprobe(packet_doc: dict) -> tuple[PacketTiming, ...]:
+    """Extract packet timings from ffprobe's -show_packets JSON.
+
+    Co-located with detect_dropped_frames so the positive-duration invariant is
+    upheld at the point evidence enters the pipeline. Packets without a
+    numeric, positive duration_time are excluded rather than defaulted to 0.0,
+    which would fabricate gaps in an otherwise contiguous stream.
+    """
+    packets: list[PacketTiming] = []
+    for entry in packet_doc.get("packets", []):
+        if "pts_time" not in entry or "duration_time" not in entry:
+            continue
+        try:
+            pts = float(entry["pts_time"])
+            duration = float(entry["duration_time"])
+        except (TypeError, ValueError):
+            continue
+        if duration <= 0.0:
+            continue
+        packets.append(PacketTiming(pts, duration))
+    return tuple(packets)
+
+
+def parse_opus_input_rate(extradata: Optional[str]) -> int:
     """Read the 16 kHz input rate from an ffprobe OpusHead hex dump.
 
     RFC 7845 reports Opus streams at 48 kHz; the original capture rate lives at
     bytes 12-15 of OpusHead, little endian (0x3e80 == 16000).
+
+    This Module depends on ffprobe's two-space hex-dump layout. An absent or
+    unrecognisable OpusHead is an unknown layout, not a zero rate: it raises
+    AudioProbeError so the report fails loudly rather than looking clean but
+    wrong. See docs/adr/0001-transcription-verifier-seams.md.
     """
     if not extradata:
-        return None
+        raise AudioProbeError("OpusHead extradata missing from ffprobe output")
     raw: list[int] = []
     for line in extradata.splitlines():
         if ":" not in line:
@@ -145,7 +180,10 @@ def parse_opus_input_rate(extradata: Optional[str]) -> Optional[int]:
         hex_part = line.split(":", 1)[1].split("  ", 1)[0]
         raw.extend(int(token, 16) for token in re.findall(r"[0-9A-Fa-f]{2}", hex_part))
     if len(raw) < 16 or bytes(raw[:8]) != b"OpusHead":
-        return None
+        raise AudioProbeError("unrecognized OpusHead layout in ffprobe extradata")
+    # A well-formed OpusHead may legitimately carry rate 0 ("unspecified" in
+    # RFC 7845). That is known data, not an unknown layout, so it is returned
+    # as-is; only unrecognisable layouts raise above.
     return int.from_bytes(bytes(raw[12:16]), byteorder="little")
 
 
@@ -177,43 +215,11 @@ def build_report(
     )
 
 
-def render_text(report: VerificationReport) -> str:
-    media = report.media
-    confidence = report.average_word_confidence
-    input_rate = reported_input_rate_hz(media)
-    rate = f"hz (opus input rate: {input_rate} hz)" if input_rate is not None else "hz"
-    lines = [
-        f"audio_file: {media.path}",
-        f"codec: {media.codec}",
-        f"container: {media.container}",
-        f"sample_rate: {media.stream_rate_hz} {rate}",
-        f"channels: {media.channels}",
-        f"audio_duration_s: {media.duration_seconds:.4f}",
-        f"dropped_frames: {len(report.dropped_frames)}",
-    ]
-    for gap in report.dropped_frames:
-        lines.append(
-            f"  gap {gap.start:.3f}-{gap.end:.3f} "
-            f"(missing {gap.missing_seconds:.3f} s)"
-        )
-    lines += [
-        f"backend: {report.transcription.backend}",
-        f"model: {report.transcription.model}",
-        f"vad_filter: {report.transcription.vad_filter}",
-        f"language: {report.transcription.language or 'unknown'}",
-        "segments:",
-    ]
-    for segment in report.transcription.segments:
-        lines.append(
-            f"  [{segment.start:.3f} -> {segment.end:.3f}] {segment.text.strip()}"
-        )
-    lines.append(
-        "average_word_confidence: n/a"
-        if confidence is None
-        else f"average_word_confidence: {confidence:.4f}"
-    )
-    return "\n".join(lines)
-
+# ---------------------------------------------------------------------------
+# Report contract: report_as_dict is the ONE canonical serialization of a
+# VerificationReport. render_text is an Adapter that formats that dict. Add a
+# field once here and both text and JSON carry it; no second field list.
+# ---------------------------------------------------------------------------
 
 def report_as_dict(report: VerificationReport) -> dict:
     media = report.media
@@ -251,9 +257,50 @@ def report_as_dict(report: VerificationReport) -> dict:
     }
 
 
+def render_text(report: VerificationReport) -> str:
+    data = report_as_dict(report)
+    input_rate = data["opus_input_rate_hz"]
+    rate = f"hz (opus input rate: {input_rate} hz)" if input_rate is not None else "hz"
+    lines = [
+        f"audio_file: {data['audio_file']}",
+        f"codec: {data['codec']}",
+        f"container: {data['container']}",
+        f"sample_rate: {data['sample_rate_hz']} {rate}",
+        f"channels: {data['channels']}",
+        f"audio_duration_s: {data['audio_duration_s']:.4f}",
+        f"dropped_frames: {data['dropped_frame_count']}",
+    ]
+    for gap in data["dropped_frames"]:
+        lines.append(
+            f"  gap {gap['start']:.3f}-{gap['end']:.3f} "
+            f"(missing {gap['missing_seconds']:.3f} s)"
+        )
+    lines += [
+        f"backend: {data['backend']}",
+        f"model: {data['model']}",
+        f"vad_filter: {data['vad_filter']}",
+        f"language: {data['language'] or 'unknown'}",
+        "segments:",
+    ]
+    for segment in data["segments"]:
+        lines.append(
+            f"  [{segment['start']:.3f} -> {segment['end']:.3f}] "
+            f"{segment['text'].strip()}"
+        )
+    confidence = data["average_word_confidence"]
+    lines.append(
+        "average_word_confidence: n/a"
+        if confidence is None
+        else f"average_word_confidence: {confidence:.4f}"
+    )
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------------------
 # Container adapter. Codec/container come from ffprobe reading the bytes: an
 # AAC-LC fallback kept a .opus name by ticket 05 must still report aac/mp4.
+# The seam is at the data source: a FfprobeSource returns ffprobe's JSON, so
+# malformed or corrupted evidence is injectable without a real binary.
 # ---------------------------------------------------------------------------
 
 def _ffprobe_json(tool: str, arguments: Sequence[str]) -> dict:
@@ -272,15 +319,44 @@ def _ffprobe_json(tool: str, arguments: Sequence[str]) -> dict:
         raise AudioProbeError(f"{tool} returned invalid JSON: {exc}") from exc
 
 
-def probe_audio(path: Path, ffprobe: Optional[str] = None) -> AudioProbe:
+class FfprobeSource(Protocol):
+    """Data-source seam: the two ffprobe JSON documents for one audio file."""
+
+    def stream_document(self, path: Path) -> dict: ...
+
+    def packet_document(self, path: Path) -> dict: ...
+
+
+class SubprocessFfprobe:
+    """Real Adapter: run the ffprobe binary and return its JSON documents."""
+
+    def __init__(self, tool: Optional[str] = None) -> None:
+        self.tool = tool or os.environ.get("FFPROBE", "ffprobe")
+
+    def _run(self, arguments: Sequence[str], path: Path) -> dict:
+        return _ffprobe_json(self.tool, [*arguments, str(path)])
+
+    def stream_document(self, path: Path) -> dict:
+        return self._run(
+            ["-show_streams", "-show_format", "-show_data", "-of", "json"], path
+        )
+
+    def packet_document(self, path: Path) -> dict:
+        return self._run(
+            ["-select_streams", "a:0", "-show_packets",
+             "-show_entries", "packet=pts_time,duration_time",
+             "-of", "json"],
+            path,
+        )
+
+
+def probe_audio(path: Path, source: Optional[FfprobeSource] = None) -> AudioProbe:
     audio_file = Path(path)
     if not audio_file.is_file():
         raise AudioProbeError(f"audio file not found: {audio_file}")
-    tool = ffprobe or os.environ.get("FFPROBE", "ffprobe")
-    stream_doc = _ffprobe_json(
-        tool,
-        ["-show_streams", "-show_format", "-show_data", "-of", "json", str(audio_file)],
-    )
+    ffprobe = source if source is not None else SubprocessFfprobe()
+    stream_doc = ffprobe.stream_document(audio_file)
+    packet_doc = ffprobe.packet_document(audio_file)
     streams = stream_doc.get("streams", [])
     audio_streams = [s for s in streams if s.get("codec_type") == "audio"]
     if not audio_streams:
@@ -291,31 +367,22 @@ def probe_audio(path: Path, ffprobe: Optional[str] = None) -> AudioProbe:
     if duration <= 0.0:
         raise AudioProbeError(f"could not read duration of {audio_file}")
     codec = stream.get("codec_name", "unknown")
+    sample_rate = int(float(stream.get("sample_rate", 0) or 0))
+    input_rate = (
+        parse_opus_input_rate(stream.get("extradata"))
+        if codec == "opus"
+        else sample_rate
+    )
     media = MediaInfo(
         path=audio_file,
         codec=codec,
         container=fmt.get("format_name", "unknown"),
-        stream_rate_hz=int(float(stream.get("sample_rate", 0) or 0)),
-        input_rate_hz=(
-            parse_opus_input_rate(stream.get("extradata")) or 0
-            if codec == "opus"
-            else int(float(stream.get("sample_rate", 0) or 0))
-        ),
+        stream_rate_hz=sample_rate,
+        input_rate_hz=input_rate,
         channels=int(stream.get("channels", 0)),
         duration_seconds=duration,
     )
-    packet_doc = _ffprobe_json(
-        tool,
-        ["-select_streams", "a:0", "-show_packets",
-         "-show_entries", "packet=pts_time,duration_time",
-         "-of", "json", str(audio_file)],
-    )
-    packets = tuple(
-        PacketTiming(float(p["pts_time"]), float(p.get("duration_time", 0.0)))
-        for p in packet_doc.get("packets", [])
-        if "pts_time" in p
-    )
-    return AudioProbe(media=media, packets=packets)
+    return AudioProbe(media=media, packets=packets_from_ffprobe(packet_doc))
 
 
 # ---------------------------------------------------------------------------
@@ -371,10 +438,12 @@ class FasterWhisperBackend:
         model = self._model_factory(
             self.model, device=self.device, compute_type=self.compute_type
         )
+        # One binding feeds both the call and the report: they cannot diverge.
+        vad_filter = True
         try:
             raw_segments, info = model.transcribe(  # type: ignore[attr-defined]
                 str(audio_path),
-                vad_filter=True,
+                vad_filter=vad_filter,
                 word_timestamps=True,
             )
         except Exception as exc:
@@ -401,7 +470,7 @@ class FasterWhisperBackend:
             language=getattr(info, "language", None),
             backend="faster-whisper",
             model=self.model,
-            vad_filter=True,
+            vad_filter=vad_filter,
         )
 
 
@@ -434,9 +503,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("audio", help="path to a 16 kHz mono Opus (or AAC fallback) part")
     parser.add_argument("--model", default="base",
                         help="faster-whisper model size or local path (default: base)")
-    parser.add_argument("--device", default="cpu", help="inference device (default: cpu)")
-    parser.add_argument("--compute-type", default="int8",
-                        help="ctranslate2 compute type (default: int8)")
     parser.add_argument("--json", action="store_true",
                         help="emit a machine-readable JSON report instead of text")
     return parser
@@ -448,9 +514,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if not audio_file.is_file():
         print(f"verify_audio.py: no such audio file: {audio_file}", file=sys.stderr)
         return EXIT_INPUT
-    backend = FasterWhisperBackend(
-        model=args.model, device=args.device, compute_type=args.compute_type
-    )
+    backend = FasterWhisperBackend(model=args.model)
     try:
         report = run_verification(audio_file, backend)
     except AudioProbeError as exc:

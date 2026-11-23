@@ -355,20 +355,26 @@ named `.opus` is reported as `aac` / `mov,mp4,...` rather than mis-decoded as Op
 per-word probability) and `average_word_confidence` fields are the report contract, available as
 text or `--json`. No API key or account is used and the verifier makes no network service call;
 the one network dependency is the first model download (item 3 below). `--json` makes the report
-contract assertable by tests; `--device` / `--compute-type` exist because this host is aarch64 CPU
-while a GPU workstation needs different inference settings.
+contract assertable by tests. `--device` / `--compute-type` are deliberately not exposed: CPU
+`int8` defaults cover this host and no caller needs a tuning flag (see ADR 0001).
 
-**Seam decision:** `FasterWhisperBackend` takes a `model_factory` with `WhisperModel`'s
-constructor signature. Tests inject a recording factory to observe the exact construction
-arguments and assert `transcribe(..., vad_filter=True, word_timestamps=True)` without touching a
-private method. `probe_audio` and the pure `detect_dropped_frames` are separate seams, so
-orchestration, confidence math and gap detection are testable with no model installed. Silero VAD
-is the model bundled inside faster-whisper (`silero_vad_v6.onnx`); no separate `silero-vad`
-package is needed.
+**Seam decision:** `report_as_dict` is the one canonical source of report field values;
+`render_text` formats that dict, so text and JSON cannot disagree about a value (the human
+text layout keeps its own line list). `vad_filter` is bound once in
+`FasterWhisperBackend.transcribe` and feeds both the call and the report.
+`FasterWhisperBackend` takes a `model_factory` with `WhisperModel`'s constructor signature; tests
+inject a recording factory to observe the exact construction arguments and assert
+`transcribe(..., vad_filter=True, word_timestamps=True)` without touching a private method. The
+ffprobe seam is at the data source: `probe_audio(path, source=None)` accepts a `FfprobeSource`
+returning ffprobe JSON, while `SubprocessFfprobe` is the real adapter, so malformed evidence is
+testable without a binary. `packets_from_ffprobe` is co-located with `detect_dropped_frames` and
+upholds the positive-duration invariant. These decisions and the ffprobe dependency are recorded
+in `docs/adr/0001-transcription-verifier-seams.md`. Silero VAD is bundled inside faster-whisper
+(`silero_vad_v6.onnx`); no separate `silero-vad` package is needed.
 
 Verified on this host (real inference, not a fake backend):
 
-- `/usr/bin/python3 -m unittest discover -s tests -p 'test_verify_audio.py' -v` -- **21 tests, 0
+- `/usr/bin/python3 -m unittest discover -s tests -v` -- **30 tests, 0
   failures**. Run log: `.scratch/audio-lifelog/evidence/09-tests-run.txt`. Three CLI subprocess
   tests generate a speech-bearing 16 kHz mono Ogg-Opus fixture with
   `scripts/make-verification-fixture.sh` and run the real model.
@@ -386,8 +392,9 @@ Verified on this host (real inference, not a fake backend):
 - Container probe reads the 16 kHz capture rate from OpusHead bytes 12-15 (`0x3e80`) while
   ffprobe reports the Opus stream at 48 kHz by RFC 7845; a real AAC/MPEG-4 stream deliberately
   named `.opus` is still reported as `aac`. Both are JVM-free Python tests through `probe_audio`.
-- The hermetic seams also pass on the pip-less Python 3.14 venv (18 tests, 3 CLI tests skipped
-  with an explicit install command). Dependency pins are in `requirements-verify.txt`.
+- The hermetic seams also pass on the pip-less Python 3.14 venv (27 tests, 0 failures,
+  1 class skipped with an explicit install command). Dependency pins are in
+  `requirements-verify.txt`.
 
 Bounded claims and what is still missing:
 
@@ -405,11 +412,12 @@ Bounded claims and what is still missing:
    tested through the injected fake, but that host has no genuine transcription evidence until
    `python3 -m pip install -r requirements-verify.txt` succeeds and the model is cached.
 4. Dropped-frame detection reports holes in the container packet timeline, measured from ffprobe
-   PTS/duration. The detector is tested against a synthetic gap; no real Opus artifact with a
-   deliberately missing packet was produced, so the zero-drop result on the fixture is a clean
-   baseline, not a corruption-recovery test. OpusHead parsing also depends on ffprobe's hex-dump
-   layout; an ffprobe version that changes that layout would report `opus_input_rate_hz: 0`
-   instead of failing loudly.
+   PTS/duration. The detector is tested against a synthetic gap and injected ffprobe packet
+   documents; no real Opus artifact with a deliberately missing packet was produced, so the
+   zero-drop result on the fixture is a clean baseline, not a corruption-recovery test.
+   OpusHead parsing still depends on ffprobe's hex-dump layout, but an unknown layout now fails
+   loudly with `AudioProbeError` (CLI exit 3) instead of silently reporting
+   `opus_input_rate_hz: 0`; the dependency and its reason are in ADR 0001.
 5. The default `int8` CPU compute type was verified on this aarch64 host only; GPU/CUDA paths and
    other architectures were not exercised.
 6. Ticket 09 remains marked `approved-provisionally`. The human explicitly invoked this task in
