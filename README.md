@@ -226,8 +226,9 @@ Verified on this host (JVM/Robolectric only — NOT device or emulator evidence)
   file whose name supplies the session id; an absence past 30 s emits one STOP and one metadata
   JSON whose file identity is unchanged by further idle ticks; DISARMED readings start nothing.
   The sampler emits one coherent reading per complete sensor triple, so no fresh value is paired
-  with stale posture values. The runtime exposes only `state()` and `lastFinalizedSession()` as
-  read-model accessors; unused state accessors were removed after the tests moved to artifacts.
+  with stale posture values. The runtime exposes `state()`, `lastFinalizedSession()` and
+  `settings()` (the one immutable preferences snapshot) as read-model accessors; unused state
+  accessors were removed after the tests moved to artifacts.
 - `./gradlew clean testDebugUnitTest assembleDebug --console=plain` — BUILD SUCCESSFUL, 17 suites,
   85 tests, 0 failures, 0 errors. The recorded run log is
   `.scratch/audio-lifelog/evidence/07-integration-run.txt`.
@@ -257,8 +258,9 @@ baseline while they are still active:
    `QuickSettingsLifecycleTest`, `RecordAudioPermissionTest`, `OnboardingDialogTest`,
    `ForegroundNotificationTest`, `AndroidMediaRecorderAdapterTest`, `AndroidVibratorOutputTest`,
    `AndroidMediaPlayerControlTest`, `AuditDashboardActivityTest`, `SettingsActivityTest`,
-   `SharedPreferencesSettingsRepositoryTest` and `SettingsDebounceWiringTest`. This aarch64 host
-   has no Conscrypt JNI build, so Robolectric falls back to BouncyCastle. Remove all twelve
+   `SharedPreferencesSettingsRepositoryTest`, `SettingsDebounceWiringTest` and
+   `SettingsDomainWiringTest`. This aarch64 host
+   has no Conscrypt JNI build, so Robolectric falls back to BouncyCastle. Remove all thirteen
    annotations when Robolectric runs on a host with a usable Conscrypt JNI (x86_64, or an aarch64
    JNI build); re-run the full suite and compare results before trusting TLS/provider-dependent
    behaviour.

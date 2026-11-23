@@ -48,8 +48,9 @@ public final class LifelogRuntime {
     private SessionMetadata lastFinalizedSession;
 
     /**
-     * Convenience for pure-domain callers that have no persisted preferences. The production
-     * path always supplies the loaded record through the constructor below.
+     * Convenience for pure-domain callers that have no persisted preferences; pair it with a
+     * default-window machine so the snapshot and the machine agree. The production path always
+     * supplies the loaded record through the constructor below.
      *
      * @param stateSink the single state-change fan-out; receives the state after every command
      *                  and every drained sensor batch, with effects already applied
@@ -80,7 +81,7 @@ public final class LifelogRuntime {
      * The domain-side view of the single settings record. All eight preferences are read here
      * from the one immutable snapshot; no second class restates their defaults or behaviour.
      */
-    public Settings settings() {
+    public synchronized Settings settings() {
         return settings;
     }
 
