@@ -1,0 +1,200 @@
+package com.audio.lifelog.settings;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Intent;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.RadioGroup;
+import android.widget.Spinner;
+
+import com.audio.lifelog.MainActivity;
+import com.audio.lifelog.R;
+
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.ConscryptMode;
+import org.robolectric.shadows.ShadowActivity;
+
+import java.util.Arrays;
+
+/**
+ * ROBOLECTRIC FRAMEWORK OBSERVATION — JVM only, NOT device evidence. Views are driven through
+ * public widget APIs and persistence is read through a fresh repository instance. Robolectric
+ * does not rasterize the screen and does not render OS permission dialogs.
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
+@ConscryptMode(ConscryptMode.Mode.OFF) // this aarch64 host has no Conscrypt JNI build
+public class SettingsActivityTest {
+    private SettingsRepository repository;
+
+    @Before
+    public void setUp() {
+        repository = new SharedPreferencesSettingsRepository(RuntimeEnvironment.getApplication());
+    }
+
+    @Test
+    public void freshLaunch_showsEveryZeroBloatDefault() {
+        Activity activity = Robolectric.buildActivity(SettingsActivity.class).create().get();
+
+        assertEquals("Face-down only", selectedSpinner(activity, R.id.desk_mode_spinner));
+        assertFalse(box(activity, R.id.wifi_filter_toggle).isChecked());
+        assertEquals("", text(activity, R.id.allowed_ssids_input));
+        assertTrue(box(activity, R.id.transit_inhibit_toggle).isChecked());
+        assertEquals(R.id.debounce_30_radio,
+                ((RadioGroup) activity.findViewById(R.id.debounce_group)).getCheckedRadioButtonId());
+        assertTrue(box(activity, R.id.nightly_sync_toggle).isChecked());
+        assertTrue(box(activity, R.id.workstation_auto_toggle).isChecked());
+        assertEquals("", text(activity, R.id.workstation_host_input));
+        assertEquals("", text(activity, R.id.workstation_port_input));
+        assertEquals("48 hours", selectedSpinner(activity, R.id.retention_spinner));
+
+        assertSettingsEquals(Settings.defaults(), repository.load());
+    }
+
+    @Test
+    public void changingEveryControl_isShownAgainAfterRestart() {
+        Activity first = Robolectric.buildActivity(SettingsActivity.class)
+                .create().start().resume().pause().stop().destroy().get();
+        ((Spinner) first.findViewById(R.id.desk_mode_spinner)).setSelection(1);
+        box(first, R.id.wifi_filter_toggle).setChecked(true);
+        ((EditText) first.findViewById(R.id.allowed_ssids_input)).setText("Campus, Office");
+        box(first, R.id.transit_inhibit_toggle).setChecked(false);
+        ((RadioGroup) first.findViewById(R.id.debounce_group)).check(R.id.debounce_60_radio);
+        box(first, R.id.nightly_sync_toggle).setChecked(false);
+        box(first, R.id.workstation_auto_toggle).setChecked(false);
+        ((EditText) first.findViewById(R.id.workstation_host_input)).setText("192.168.1.20");
+        ((EditText) first.findViewById(R.id.workstation_port_input)).setText("8787");
+        ((Spinner) first.findViewById(R.id.retention_spinner)).setSelection(2);
+
+        Settings saved = repository.load();
+        assertEquals(DeskTriggerMode.FACE_UP_DESK, saved.deskTriggerMode());
+        assertTrue(saved.wifiFilterEnabled());
+        assertEquals(Arrays.asList("Campus", "Office"), saved.allowedSsids());
+        assertFalse(saved.transitInhibitEnabled());
+        assertEquals(DebounceWindow.SECONDS_60, saved.debounceWindow());
+        assertFalse(saved.nightlySyncEnabled());
+        assertFalse(saved.workstation().autoMdns());
+        assertEquals("192.168.1.20", saved.workstation().host());
+        assertEquals(8787, saved.workstation().port());
+        assertEquals(RetentionPolicy.MANUAL_ONLY, saved.retentionPolicy());
+
+        Activity afterRestart = Robolectric.buildActivity(SettingsActivity.class).create().get();
+        assertEquals("Face-up desk mode", selectedSpinner(afterRestart, R.id.desk_mode_spinner));
+        assertTrue(box(afterRestart, R.id.wifi_filter_toggle).isChecked());
+        assertEquals("Campus, Office", text(afterRestart, R.id.allowed_ssids_input));
+        assertFalse(box(afterRestart, R.id.transit_inhibit_toggle).isChecked());
+        assertEquals(R.id.debounce_60_radio, ((RadioGroup) afterRestart
+                .findViewById(R.id.debounce_group)).getCheckedRadioButtonId());
+        assertFalse(box(afterRestart, R.id.nightly_sync_toggle).isChecked());
+        assertFalse(box(afterRestart, R.id.workstation_auto_toggle).isChecked());
+        assertEquals("192.168.1.20", text(afterRestart, R.id.workstation_host_input));
+        assertEquals("8787", text(afterRestart, R.id.workstation_port_input));
+        assertEquals("Manual only", selectedSpinner(afterRestart, R.id.retention_spinner));
+    }
+
+    @Test
+    public void selectingEachDebounceOption_persistsThatExactWindow() {
+        Activity activity = Robolectric.buildActivity(SettingsActivity.class).create().get();
+        RadioGroup group = (RadioGroup) activity.findViewById(R.id.debounce_group);
+
+        group.check(R.id.debounce_15_radio);
+        assertEquals(DebounceWindow.SECONDS_15, repository.load().debounceWindow());
+        group.check(R.id.debounce_30_radio);
+        assertEquals(DebounceWindow.SECONDS_30, repository.load().debounceWindow());
+        group.check(R.id.debounce_60_radio);
+        assertEquals(DebounceWindow.SECONDS_60, repository.load().debounceWindow());
+    }
+
+    @Test
+    public void settingsScreen_neverRequestsLocationOrActivityPermission() {
+        Activity activity = Robolectric.buildActivity(SettingsActivity.class).create().get();
+        assertNull("opening Settings must not request a permission",
+                shadowOf(activity).getLastRequestedPermission());
+
+        box(activity, R.id.wifi_filter_toggle).setChecked(true);
+        box(activity, R.id.transit_inhibit_toggle).setChecked(false);
+        box(activity, R.id.transit_inhibit_toggle).setChecked(true);
+        box(activity, R.id.wifi_filter_toggle).setChecked(false);
+
+        assertNull("no optional filter may trigger a permission request in this build",
+                shadowOf(activity).getLastRequestedPermission());
+    }
+
+    @Test
+    public void uncheckingAutoMdns_persistsManualModeBeforeAnyHostIsEntered() {
+        Activity activity = Robolectric.buildActivity(SettingsActivity.class).create().get();
+
+        box(activity, R.id.workstation_auto_toggle).setChecked(false);
+
+        assertFalse("manual mode is a choice even before a host is typed",
+                repository.load().workstation().autoMdns());
+        Activity afterRestart = Robolectric.buildActivity(SettingsActivity.class).create().get();
+        assertFalse(box(afterRestart, R.id.workstation_auto_toggle).isChecked());
+    }
+
+    @Test
+    public void invalidManualPort_keepsTheLastValidWorkstationAddress() {
+        Activity activity = Robolectric.buildActivity(SettingsActivity.class).create().get();
+        box(activity, R.id.workstation_auto_toggle).setChecked(false);
+        ((EditText) activity.findViewById(R.id.workstation_host_input)).setText("10.0.0.4");
+        ((EditText) activity.findViewById(R.id.workstation_port_input)).setText("9000");
+
+        ((EditText) activity.findViewById(R.id.workstation_port_input)).setText("not-a-port");
+
+        assertEquals("10.0.0.4", repository.load().workstation().host());
+        assertEquals(9000, repository.load().workstation().port());
+    }
+
+    @Test
+    public void mainScreenSettingsButton_opensTheSettingsScreen() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
+                Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS);
+        Activity main = Robolectric.buildActivity(MainActivity.class).create().get();
+
+        main.findViewById(R.id.settings_button).performClick();
+
+        ShadowActivity shadow = shadowOf(main);
+        Intent started = shadow.getNextStartedActivity();
+        assertNotNull(started);
+        assertEquals(SettingsActivity.class.getName(), started.getComponent().getClassName());
+    }
+
+    private static void assertSettingsEquals(Settings expected, Settings actual) {
+        assertEquals(expected.deskTriggerMode(), actual.deskTriggerMode());
+        assertEquals(expected.wifiFilterEnabled(), actual.wifiFilterEnabled());
+        assertEquals(expected.allowedSsids(), actual.allowedSsids());
+        assertEquals(expected.transitInhibitEnabled(), actual.transitInhibitEnabled());
+        assertEquals(expected.debounceWindow(), actual.debounceWindow());
+        assertEquals(expected.nightlySyncEnabled(), actual.nightlySyncEnabled());
+        assertEquals(expected.workstation().autoMdns(), actual.workstation().autoMdns());
+        assertEquals(expected.workstation().host(), actual.workstation().host());
+        assertEquals(expected.workstation().port(), actual.workstation().port());
+        assertEquals(expected.retentionPolicy(), actual.retentionPolicy());
+    }
+
+    private static CheckBox box(Activity activity, int id) {
+        return (CheckBox) activity.findViewById(id);
+    }
+
+    private static String text(Activity activity, int id) {
+        return ((EditText) activity.findViewById(id)).getText().toString();
+    }
+
+    private static CharSequence selectedSpinner(Activity activity, int id) {
+        return (CharSequence) ((Spinner) activity.findViewById(id)).getSelectedItem();
+    }
+}

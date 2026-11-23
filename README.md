@@ -255,12 +255,13 @@ baseline while they are still active:
    as a codec or audio-content claim.
 2. **`@ConscryptMode(OFF)`** — on `ServiceLifecycleIntegrationTest`,
    `QuickSettingsLifecycleTest`, `RecordAudioPermissionTest`, `OnboardingDialogTest`,
-   `ForegroundNotificationTest`, `AndroidMediaRecorderAdapterTest`, `AndroidVibratorOutputTest`
-   and the two new dashboard suites `AndroidMediaPlayerControlTest` and
-   `AuditDashboardActivityTest`. This aarch64 host has no Conscrypt JNI build, so Robolectric falls
-   back to BouncyCastle. Remove all nine annotations when Robolectric runs on a host with a
-   usable Conscrypt JNI (x86_64, or an aarch64 JNI build); re-run the full suite and compare
-   results before trusting TLS/provider-dependent behaviour.
+   `ForegroundNotificationTest`, `AndroidMediaRecorderAdapterTest`, `AndroidVibratorOutputTest`,
+   `AndroidMediaPlayerControlTest`, `AuditDashboardActivityTest`, `SettingsActivityTest`,
+   `SharedPreferencesSettingsRepositoryTest` and `SettingsDebounceWiringTest`. This aarch64 host
+   has no Conscrypt JNI build, so Robolectric falls back to BouncyCastle. Remove all twelve
+   annotations when Robolectric runs on a host with a usable Conscrypt JNI (x86_64, or an aarch64
+   JNI build); re-run the full suite and compare results before trusting TLS/provider-dependent
+   behaviour.
 3. **`QEMU_LD_PREFIX`** — exported in the Build section above. It supplies an amd64 sysroot so
    AGP's x86_64 AAPT2 can run under qemu-user; it affects the build toolchain only, not the app or
    the test doubles. Drop it on a native x86_64 host or when a native aarch64 AAPT2 is used.

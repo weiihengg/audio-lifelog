@@ -32,6 +32,8 @@ import com.audio.lifelog.haptics.VibratorOutput;
 import com.audio.lifelog.integration.LifelogRuntime;
 import com.audio.lifelog.integration.PostureSensorSampler;
 import com.audio.lifelog.permissions.PermissionChecks;
+import com.audio.lifelog.settings.SettingsRepository;
+import com.audio.lifelog.settings.SharedPreferencesSettingsRepository;
 
 /**
  * Android adapter for the arm/disarm lifecycle and the single live construction point for the
@@ -60,6 +62,7 @@ public final class LifelogForegroundService extends Service {
     private static final String CHANNEL_ID = "lifelog_armed";
     private static final int NOTIFICATION_ID = 1;
 
+    private SettingsRepository settings;
     private LifelogRuntime runtime;
     private SensorListenerController sensors;
     private PostureSensorSampler sampler;
@@ -73,14 +76,25 @@ public final class LifelogForegroundService extends Service {
         sampler = new PostureSensorSampler(originNanos, SystemClock::elapsedRealtimeNanos);
         sensors = new SensorListenerController(this, this::onPostureEvent);
 
+        settings = new SharedPreferencesSettingsRepository(this);
+        // The one state-change fan-out: the runtime calls this after every command and every
+        // sensor batch, so listener gating and notification state can never drift apart.
+        runtime = newRuntime();
+    }
+
+    /**
+     * Builds one session's domain from the single stored window. Called at creation and again
+     * whenever a disarmed service is armed, so a preference changed in Settings is picked up by
+     * the next session without a parallel copy of the value or a second threshold constant.
+     */
+    private LifelogRuntime newRuntime() {
+        long debounceSeconds = settings.load().debounceSeconds();
         RecordingStore store = new RecordingStore(getFilesDir());
         AudioCaptureCoordinator audio = new AudioCaptureCoordinator(store,
                 new AndroidMediaRecorderBackend(),
                 RecorderConfigurationPolicy.configure(new AndroidEncoderCapability()),
                 new SystemRecordingClock());
-        // The one state-change fan-out: the runtime calls this after every command and every
-        // sensor batch, so listener gating and notification state can never drift apart.
-        runtime = new LifelogRuntime(new DebounceStateMachine(), sampler, audio,
+        return new LifelogRuntime(new DebounceStateMachine(debounceSeconds), sampler, audio,
                 new HapticCuePlayer(vibratorOutput()),
                 state -> {
                     sensors.setArmed(state != State.DISARMED);
@@ -112,6 +126,12 @@ public final class LifelogForegroundService extends Service {
             return START_NOT_STICKY;
         }
 
+        // A new session starts with the window currently stored in Settings, even if the
+        // service object survived the previous session (START_STICKY). The repository is the
+        // only owner of the value; the domain receives it once at construction.
+        if (runtime.state() == State.DISARMED) {
+            runtime = newRuntime();
+        }
         runtime.dispatch(ArmEvent.ARM);
         if (!foregrounded) {
             try {
