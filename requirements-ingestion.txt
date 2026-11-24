@@ -1,0 +1,16 @@
+# AUD-002-05 workstation ingestion receiver dependencies.
+# Versions verified present on this host with /usr/bin/python3 (3.10.12, aarch64):
+#   fastapi 0.141.1, uvicorn 0.51.0, httpx 0.28.1, python-multipart 0.0.32
+# Install: /usr/bin/python3 -m pip install --user -r requirements-ingestion.txt
+#
+# zeroconf is OPTIONAL AT RUNTIME. It must be declared here so a normal install
+# enables discovery, but ingestion_server.py imports it lazily: if the import
+# fails the daemon still accepts uploads, prints one warning and skips the
+# mDNS advertisement. The tests use a fake module, never a live LAN.
+fastapi==0.141.1
+uvicorn==0.51.0
+python-multipart==0.0.32
+zeroconf==0.152.1
+
+# Test-only: Starlette's TestClient is backed by httpx.
+httpx==0.28.1
