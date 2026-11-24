@@ -258,12 +258,12 @@ baseline while they are still active:
    `QuickSettingsLifecycleTest`, `RecordAudioPermissionTest`, `OnboardingDialogTest`,
    `ForegroundNotificationTest`, `AndroidMediaRecorderAdapterTest`, `AndroidVibratorOutputTest`,
    `AndroidMediaPlayerControlTest`, `AuditDashboardActivityTest`, `SettingsActivityTest`,
-   `SharedPreferencesSettingsRepositoryTest`, `SettingsDebounceWiringTest` and
-   `SettingsDomainWiringTest`. This aarch64 host
-   has no Conscrypt JNI build, so Robolectric falls back to BouncyCastle. Remove all thirteen
-   annotations when Robolectric runs on a host with a usable Conscrypt JNI (x86_64, or an aarch64
-   JNI build); re-run the full suite and compare results before trusting TLS/provider-dependent
-   behaviour.
+   `SharedPreferencesSettingsRepositoryTest`, `SettingsDebounceWiringTest`,
+   `SettingsDomainWiringTest`, `TransitGuardFrameworkTest` and `ActivityRecognitionProducerTest`.
+   This aarch64 host has no Conscrypt JNI build, so Robolectric falls back to BouncyCastle.
+   Remove all fifteen annotations when Robolectric runs on a host with a usable Conscrypt JNI
+   (x86_64, or an aarch64 JNI build); re-run the full suite and compare results before trusting
+   TLS/provider-dependent behaviour.
 3. **`QEMU_LD_PREFIX`** — exported in the Build section above. It supplies an amd64 sysroot so
    AGP's x86_64 AAPT2 can run under qemu-user; it affects the build toolchain only, not the app or
    the test doubles. Drop it on a native x86_64 host or when a native aarch64 AAPT2 is used.
@@ -445,4 +445,82 @@ independently observable at the pure `DebounceStateMachine.onEvent` seam. `FaceU
 `FaceUpFusionTest` and `FaceUpSettingsWiringTest` are JVM-only observations — no device or
 emulator, no real sensor, no real light value was measured. The face-down stillness-wait conflict
 (3.0 s in the spec vs 5 s in INTENT.md) remains a human decision; no face-down constant changed.
+
+## Transit motion guard (AUD-002-03)
+
+The guard is a fourth settings-derived policy injected once into the same pure domain engine.
+`ActivityEvent` is a value event with six kinds; `WALKING`, `RUNNING`, `ON_BICYCLE` and
+`IN_VEHICLE` are transit, `STILL` and `UNKNOWN` are not. With the guard on, transit is checked
+before either posture rule set: it blocks IDLE → RECORDING even when the phone is flat, covered
+and still, and it suspends an active RECORDING immediately even when no posture lift event was
+delivered. The suspend reuses the single existing PAUSE/finalize path, so the debounce window
+governs transit the same way it governs a lift, and the pre-transit segment is the only one banked
+into `SessionMetadata`. With the guard off the entire `ActivityEvent` branch is inert.
+
+The production source is `activityrecognition/ActivityRecognitionProducer`: it registers on
+`SensorManager` for linear acceleration (with an accelerometer fallback) and, when motion access
+is granted, the step detector. `ActivityHeuristic` turns a two-second window of those numbers into
+STILL / WALKING / RUNNING / ON_BICYCLE / IN_VEHICLE with documented thresholds and dispatches each
+classification as an `ActivityEvent` when it changes, re-asserting a continuing one at most once
+per second through the service's existing public `dispatch(DomainEvent)` seam. That re-assertion
+re-latches the guard after finalization when the trip is still in progress. The service creates
+the producer only while the stored guard is on and activates it only while armed; it is absent and
+inert when off, requests no permission itself, and emits nothing on a device with no usable motion
+sensor. No Play Services, cloud service or proprietary SDK is involved.
+
+`ACTIVITY_RECOGNITION` is declared in the manifest but is requested at runtime only from
+`SettingsActivity`, only when the user switches the guard on and only after a contextual
+explanation dialog is confirmed. That screen is the single writer of the preference and stores
+the guard as `checkbox && permission granted`, so denial leaves the guard off and needs no gate in
+any other module. Cancelling or backing out of the explanation requests nothing. Desk capture
+needs no motion access and is unaffected by a denial.
+
+Verified on this host (JVM/Robolectric framework observations — NOT device evidence):
+
+- `debounce/TransitMotionGuardTest` (13 pure JVM tests) injects all four transit kinds plus
+  STILL/UNKNOWN and observes state, commands, cues and the single metadata write on the
+  `onEvent` → `Transition` seam: no new recording while flat and walking, immediate PAUSE while
+  still flat, STOP/LONG_BUZZ plus one metadata write at the 30 s boundary with only the
+  pre-transit seconds banked, no restart of the window on a repeated event, resume only after a
+  fresh still placement inside the window, face-up mode guarded identically, zero effect while
+  the guard is off, and — after finalization — a valid desk placement that starts a new session
+  with no new activity report while a stale report inside an open suspension still blocks.
+- `activityrecognition/ActivityHeuristicTest` (8 pure JVM tests) feeds worked numeric windows and
+  checks every documented classification boundary, window pruning and the no-evidence case.
+- `activityrecognition/ActivityRecognitionProducerTest` (7 Robolectric tests) registers a real
+  producer against Robolectric's `SensorManager`, delivers real `SensorEvent` step/acceleration
+  objects, and observes the emitted `ActivityEvent` both at the sink and through the service's
+  public seam: all four transit kinds suspend a flat, covered recording, the capture boundary
+  finalizes with `pauseCount == 1` and only the pre-transit seconds, a quiet source permits a fresh
+  desk session after finalization while a continuing trip re-asserts and stays blocked, and an
+  inactive/absent producer registers nothing and never requests a permission.
+- `permissions/TransitGuardFrameworkTest` (10 Robolectric tests) observes the real checkbox,
+  rationale dialog and permission callback: no request on open or while off, a titled/messaged
+  explanation before any request, a request containing only `ACTIVITY_RECOGNITION`, cancel and
+  denial both leaving the guard off and other settings/service arming still usable, grant
+  persisting the guard, no request when disabling, and the stored flag reaching the service's
+  domain so an injected WALKING event suspends only when the guard is on.
+
+Finalization clears the last transit classification with the session: after a transit finalization
+a valid desk placement starts a fresh recording without a new STILL report, while inside an open
+suspension the last report still blocks a new recording. A producer still in transit re-asserts
+within one second, so a continuing trip re-latches the guard after any finalization; a quiet
+source leaves the latch clear. Spec line 215 says the prompt "must be
+integrated into the existing permission onboarding flow only if the user enables the Activity
+Transit Guard"; this build follows that flow's existing pattern (`PermissionChecks`, a rationale
+`AlertDialog`, `requestPermissions`, `onRequestPermissionsResult`) but triggers it from Settings
+at the moment of enable, as ticket 03's first checkbox requires. The two phrasings differ on
+trigger point and are recorded here rather than silently reconciled; the human action is also
+filed in `.scratch/audio-lifelog-v002/build-summaries/03-permission-prompt-placement-decision.md`.
+
+Not verifiable on this host: no device, emulator or Google Play Services binary was present. The
+Robolectric test delivers real `SensorEvent` objects to the producer through a `SensorManager`
+shadow — that is framework evidence, not physical motion; real sensor cadence, OS permission-dialog
+rendering and on-device latency remain unverified. No audio content was inspected — the
+"walking noise excluded" claim is a capture-boundary/metadata result (PAUSE at the producer-driven
+transit event, STOP at debounce expiry, metadata duration covering only the pre-transit segment),
+not a recorded-file measurement. The default OFF value implements ticket 01's criterion 4; the
+spec's ENABLED value and this ticket's own "defaults to on" checkbox are quoted verbatim in
+`.scratch/audio-lifelog-v002/build-summaries/03-transit-default-decision.md` and left as an
+explicit human decision.
 

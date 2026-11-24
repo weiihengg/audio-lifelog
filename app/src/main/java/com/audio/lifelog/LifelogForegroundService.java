@@ -15,6 +15,7 @@ import android.os.IBinder;
 import android.os.SystemClock;
 import android.os.Vibrator;
 
+import com.audio.lifelog.activityrecognition.ActivityRecognitionProducer;
 import com.audio.lifelog.audiocapture.AndroidEncoderCapability;
 import com.audio.lifelog.audiocapture.AndroidMediaRecorderBackend;
 import com.audio.lifelog.audiocapture.AudioCaptureCoordinator;
@@ -67,6 +68,7 @@ public final class LifelogForegroundService extends Service {
     private LifelogRuntime runtime;
     private SensorListenerController sensors;
     private PostureSensorSampler sampler;
+    private ActivityRecognitionProducer activityProducer;
     private boolean foregrounded;
 
     @Override
@@ -90,17 +92,31 @@ public final class LifelogForegroundService extends Service {
      */
     private LifelogRuntime newRuntime() {
         Settings current = settings.load();
+        // The activity source is optional and exists only while the guard is stored on. It feeds
+        // the same public dispatch seam a test uses; no permission request happens here.
+        if (current.transitInhibitEnabled()) {
+            if (activityProducer == null) {
+                activityProducer = new ActivityRecognitionProducer(this, this::dispatch);
+            }
+        } else if (activityProducer != null) {
+            activityProducer.setActive(false);
+            activityProducer = null;
+        }
         RecordingStore store = new RecordingStore(getFilesDir());
         AudioCaptureCoordinator audio = new AudioCaptureCoordinator(store,
                 new AndroidMediaRecorderBackend(),
                 RecorderConfigurationPolicy.configure(new AndroidEncoderCapability()),
                 new SystemRecordingClock());
         return new LifelogRuntime(current,
-                new DebounceStateMachine(current.debounceSeconds(), current.deskTriggerMode()),
+                new DebounceStateMachine(current.debounceSeconds(), current.deskTriggerMode(),
+                        current.transitInhibitEnabled()),
                 sampler, audio,
                 new HapticCuePlayer(vibratorOutput()),
                 state -> {
                     sensors.setArmed(state != State.DISARMED);
+                    if (activityProducer != null) {
+                        activityProducer.setActive(state != State.DISARMED);
+                    }
                     refreshNotification();
                 });
     }
@@ -165,6 +181,14 @@ public final class LifelogForegroundService extends Service {
         return sensors.isRegistered();
     }
 
+    /**
+     * Whether the optional on-device activity source exists and is registered. False whenever the
+     * guard is off or the service is disarmed; observable for status/framework tests only.
+     */
+    public boolean isActivityProducerActive() {
+        return activityProducer != null && activityProducer.isActive();
+    }
+
     /** The domain's finalized-session record from the latest transition, if there was one. */
     public SessionMetadata lastFinalizedSession() {
         return runtime.lastFinalizedSession();
@@ -226,6 +250,9 @@ public final class LifelogForegroundService extends Service {
             // Teardown safety net only; the state-change fan-out itself lives in the runtime's
             // sink. This guarantees no listener survives even if a dispatch throws.
             sensors.setArmed(false);
+            if (activityProducer != null) {
+                activityProducer.setActive(false);
+            }
             if (foregrounded) {
                 stopForeground(Service.STOP_FOREGROUND_REMOVE);
                 foregrounded = false;

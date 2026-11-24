@@ -81,19 +81,29 @@ public class SharedPreferencesSettingsRepositoryTest {
         repository.save(null);
     }
 
+    /**
+     * Ticket 03 replaces the rule stated verbatim in ticket 01 criterion 4:
+     * "With the Wi-Fi filter and transit guard disabled by default, desk recording works with no network and no location or activity permission request."
+     * The permission is now declared so it CAN be requested, but requested only after the user
+     * enables the guard and confirms the explanation. {@link com.audio.lifelog.permissions.TransitGuardFrameworkTest}
+     * observes that no runtime request happens while the guard is off. Declaration is not a
+     * request, and no network/location permission was added.
+     */
     @Test
-    public void manifestRequestsNoNetworkLocationOrActivityPermission() throws PackageManager.NameNotFoundException {
+    public void manifestDeclaresActivityRecognitionButNoNetworkOrLocationPermission() throws PackageManager.NameNotFoundException {
         String[] requested = ((Application) app).getPackageManager()
                 .getPackageInfo(app.getPackageName(), 0).requestedPermissions;
         for (String permission : requested) {
             assertTrue("unexpected sensitive permission: " + permission,
                     !permission.endsWith("INTERNET")
                             && !permission.endsWith("ACCESS_FINE_LOCATION")
-                            && !permission.endsWith("ACCESS_COARSE_LOCATION")
-                            && !permission.endsWith("ACTIVITY_RECOGNITION"));
+                            && !permission.endsWith("ACCESS_COARSE_LOCATION"));
         }
-        // Guard the positive side too: the app still declares the microphone permission it needs.
+        // Guard the positive side too: the app still declares the microphone permission it needs,
+        // and now declares the optional motion permission it may request only when opted in.
         assertTrue(Arrays.asList(requested).contains("android.permission.RECORD_AUDIO"));
+        assertTrue("the optional guard needs a declared permission to request on enable",
+                Arrays.asList(requested).contains("android.permission.ACTIVITY_RECOGNITION"));
     }
 
     private static void assertSettingsEquals(Settings expected, Settings actual) {
