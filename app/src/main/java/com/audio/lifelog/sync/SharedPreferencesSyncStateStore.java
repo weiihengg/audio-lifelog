@@ -3,6 +3,9 @@ package com.audio.lifelog.sync;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -46,6 +49,31 @@ public final class SharedPreferencesSyncStateStore implements SyncStateStore {
         }
         return new SyncRecord(sessionId, partNumber, status,
                 detail == null ? "" : detail, digest == null ? "" : digest, updatedAt);
+    }
+
+    @Override
+    public List<SyncRecord> all() {
+        List<String> bases = new ArrayList<>();
+        for (String key : prefs.getAll().keySet()) {
+            if (key != null && key.endsWith(STATUS)) {
+                bases.add(key.substring(0, key.length() - STATUS.length()));
+            }
+        }
+        Collections.sort(bases);
+        List<SyncRecord> records = new ArrayList<>(bases.size());
+        for (String base : bases) {
+            int partSeparator = base.lastIndexOf('#');
+            if (partSeparator < 1) {
+                continue;
+            }
+            try {
+                records.add(get(base.substring(0, partSeparator),
+                        Integer.parseInt(base.substring(partSeparator + 1))));
+            } catch (IllegalArgumentException ignored) {
+                // A foreign/corrupt key is not one of our parts; never fabricate a record.
+            }
+        }
+        return records;
     }
 
     @Override

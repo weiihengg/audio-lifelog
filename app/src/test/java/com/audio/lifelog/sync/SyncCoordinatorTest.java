@@ -337,6 +337,10 @@ public class SyncCoordinatorTest {
             return record == null ? SyncRecord.pending(sessionId, partNumber) : record;
         }
         @Override
+        public List<SyncRecord> all() {
+            return new ArrayList<>(records.values());
+        }
+        @Override
         public void put(SyncRecord record) {
             records.put(key(record.sessionId(), record.partNumber()), record);
         }

@@ -2,6 +2,7 @@ package com.audio.lifelog.sync;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 
@@ -84,5 +85,26 @@ public class SharedPreferencesSyncStateStoreTest {
         assertEquals(SyncStatus.SYNCED, store.get("session-1", 1).status());
         assertEquals(SyncStatus.FAILED, store.get("session-1", 2).status());
         assertEquals(SyncStatus.PENDING, store.get("session-2", 1).status());
+    }
+
+    @Test
+    public void all_onFreshInstallIsEmpty() {
+        assertTrue(store.all().isEmpty());
+    }
+
+    @Test
+    public void all_listsEveryStoredPartSoTheWorkerCanSkipSyncedOnes() {
+        store.put(SyncRecord.synced("session-1", 1, "digest", 10L));
+        store.put(SyncRecord.failed("session-2", 2, "TIMEOUT", 20L));
+
+        java.util.List<SyncRecord> records = store.all();
+
+        assertEquals("only stored parts appear; PENDING parts have no record", 2, records.size());
+        java.util.Set<String> keys = new java.util.HashSet<>();
+        for (SyncRecord record : records) {
+            keys.add(record.sessionId() + "#" + record.partNumber());
+        }
+        assertTrue(keys.contains("session-1#1"));
+        assertTrue(keys.contains("session-2#2"));
     }
 }
