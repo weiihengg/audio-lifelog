@@ -38,7 +38,7 @@ import java.util.function.Consumer;
  * emission order before the next event is handled.
  */
 public final class LifelogRuntime {
-    private final Settings settings;
+    private Settings settings;
     private final DebounceStateMachine machine;
     private final SensorFusionAdapter fusion;
     private final AudioCaptureCoordinator audio;
@@ -83,6 +83,22 @@ public final class LifelogRuntime {
      */
     public synchronized Settings settings() {
         return settings;
+    }
+
+    /**
+     * Applies a newly saved settings record's Wi-Fi policy to this live session. The repository
+     * remains the only owner of the values; only the restriction and its saved list are copied in,
+     * while the arm-time snapshot of every other preference is kept intact so no in-flight window
+     * or posture rule changes mid-session. The domain snapshot stays exactly what is enforced.
+     */
+    public synchronized void applyWifiFilter(Settings stored) {
+        Objects.requireNonNull(stored, "stored");
+        Settings applied = settings.toBuilder()
+                .wifiFilterEnabled(stored.wifiFilterEnabled())
+                .allowedSsids(stored.allowedSsids())
+                .build();
+        this.settings = applied;
+        machine.applyWifiFilter(applied);
     }
 
     /** The single input boundary for lifecycle commands and injected clock ticks. */

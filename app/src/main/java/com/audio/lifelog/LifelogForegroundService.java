@@ -36,6 +36,7 @@ import com.audio.lifelog.permissions.PermissionChecks;
 import com.audio.lifelog.settings.Settings;
 import com.audio.lifelog.settings.SettingsRepository;
 import com.audio.lifelog.settings.SharedPreferencesSettingsRepository;
+import com.audio.lifelog.wifi.WifiNetworkObserver;
 
 /**
  * Android adapter for the arm/disarm lifecycle and the single live construction point for the
@@ -60,6 +61,9 @@ public final class LifelogForegroundService extends Service {
     public static final String ACTION_ARM = "com.audio.lifelog.action.ARM";
     public static final String ACTION_DISARM = "com.audio.lifelog.action.DISARM";
     public static final String ACTION_TOGGLE = "com.audio.lifelog.action.TOGGLE";
+    /** Settings sends this after saving so an armed session sees the new Wi-Fi policy at once. */
+    public static final String ACTION_SETTINGS_CHANGED =
+            "com.audio.lifelog.action.SETTINGS_CHANGED";
 
     private static final String CHANNEL_ID = "lifelog_armed";
     private static final int NOTIFICATION_ID = 1;
@@ -69,6 +73,7 @@ public final class LifelogForegroundService extends Service {
     private SensorListenerController sensors;
     private PostureSensorSampler sampler;
     private ActivityRecognitionProducer activityProducer;
+    private WifiNetworkObserver wifiObserver;
     private boolean foregrounded;
 
     @Override
@@ -102,14 +107,22 @@ public final class LifelogForegroundService extends Service {
             activityProducer.setActive(false);
             activityProducer = null;
         }
+        // The on-device network source exists only while the stored filter is on. Like the
+        // activity source it feeds the same public dispatch seam; it never requests location.
+        if (current.wifiFilterEnabled()) {
+            if (wifiObserver == null) {
+                wifiObserver = new WifiNetworkObserver(this, this::dispatch);
+            }
+        } else if (wifiObserver != null) {
+            wifiObserver.setActive(false);
+            wifiObserver = null;
+        }
         RecordingStore store = new RecordingStore(getFilesDir());
         AudioCaptureCoordinator audio = new AudioCaptureCoordinator(store,
                 new AndroidMediaRecorderBackend(),
                 RecorderConfigurationPolicy.configure(new AndroidEncoderCapability()),
                 new SystemRecordingClock());
-        return new LifelogRuntime(current,
-                new DebounceStateMachine(current.debounceSeconds(), current.deskTriggerMode(),
-                        current.transitInhibitEnabled()),
+        return new LifelogRuntime(current, new DebounceStateMachine(current),
                 sampler, audio,
                 new HapticCuePlayer(vibratorOutput()),
                 state -> {
@@ -117,12 +130,44 @@ public final class LifelogForegroundService extends Service {
                     if (activityProducer != null) {
                         activityProducer.setActive(state != State.DISARMED);
                     }
+                    syncWifiObserver(state != State.DISARMED);
                     refreshNotification();
                 });
     }
 
+    /**
+     * Ensures the network callback exists only while the applied filter is on and the app is armed.
+     * Called from the single state fan-out and after a saved-settings change, so gating cannot be
+     * duplicated in the disarm, teardown or arm paths.
+     */
+    private void syncWifiObserver(boolean armed) {
+        boolean shouldObserve = runtime != null && runtime.settings().wifiFilterEnabled() && armed;
+        if (shouldObserve) {
+            if (wifiObserver == null) {
+                wifiObserver = new WifiNetworkObserver(this, this::dispatch);
+            }
+            wifiObserver.setActive(true);
+        } else if (wifiObserver != null) {
+            wifiObserver.setActive(false);
+        }
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent == null ? ACTION_ARM : intent.getAction();
+        if (ACTION_SETTINGS_CHANGED.equals(action)) {
+            // A saved change reaches an already-running session without an arm/disarm cycle. The
+            // repository remains the owner; the runtime copies only its Wi-Fi policy (keeping the
+            // saved list when the master toggle goes off).
+            if (runtime != null) {
+                runtime.applyWifiFilter(settings.load());
+                syncWifiObserver(runtime.state() != State.DISARMED);
+                if (wifiObserver != null) {
+                    wifiObserver.publishCurrent();
+                }
+            }
+            return START_NOT_STICKY;
+        }
         // API 34 throws SecurityException when a microphone FGS starts without RECORD_AUDIO.
         if (!PermissionChecks.hasRecordAudio(this)) {
             stopSelf();
@@ -134,7 +179,6 @@ public final class LifelogForegroundService extends Service {
             return START_NOT_STICKY;
         }
 
-        String action = intent == null ? ACTION_ARM : intent.getAction();
         boolean disarm = ACTION_DISARM.equals(action)
                 || (ACTION_TOGGLE.equals(action) && runtime.state() != State.DISARMED);
         if (disarm) {
@@ -187,6 +231,14 @@ public final class LifelogForegroundService extends Service {
      */
     public boolean isActivityProducerActive() {
         return activityProducer != null && activityProducer.isActive();
+    }
+
+    /**
+     * Whether the optional on-device network source exists and is registered. False whenever the
+     * filter is off or the service is disarmed; observable for status/framework tests only.
+     */
+    public boolean isWifiObserverActive() {
+        return wifiObserver != null && wifiObserver.isActive();
     }
 
     /** The domain's finalized-session record from the latest transition, if there was one. */
@@ -252,6 +304,9 @@ public final class LifelogForegroundService extends Service {
             sensors.setArmed(false);
             if (activityProducer != null) {
                 activityProducer.setActive(false);
+            }
+            if (wifiObserver != null) {
+                wifiObserver.setActive(false);
             }
             if (foregrounded) {
                 stopForeground(Service.STOP_FOREGROUND_REMOVE);

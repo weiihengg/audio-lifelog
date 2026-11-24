@@ -2,8 +2,10 @@ package com.audio.lifelog.debounce;
 
 import com.audio.lifelog.calibration.CalibrationThresholds;
 import com.audio.lifelog.settings.DeskTriggerMode;
+import com.audio.lifelog.settings.Settings;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -49,7 +51,30 @@ public final class DebounceStateMachine {
      * on change and goes quiet after a trip cannot latch the guard on forever.
      */
     private boolean inTransit;
+    /**
+     * The optional Wi-Fi guard is inert at its default. The whitelist and its on/off choice come
+     * from the one settings record; this machine never restates or persists either one.
+     */
+    private boolean wifiFilterEnabled;
+    private List<String> allowedSsids = Collections.emptyList();
+    /**
+     * Latched from the last observed network. Unlike an activity classification this is a steady
+     * condition, so finalization deliberately does not clear it: a still-whitelisted network must
+     * not silently stop allowing desk capture after a session boundary. A new network event
+     * replaces the latch, and enabling/changing the filter requires a fresh confirmation.
+     */
+    private boolean networkAllowed;
     private int sessionCounter;
+
+    /**
+     * The production constructor: the whole canonical settings record supplies every policy this
+     * machine enforces, so no preference is read from a second defaults-bearing class.
+     */
+    public DebounceStateMachine(Settings settings) {
+        this(settings.debounceSeconds(), settings.deskTriggerMode(),
+                settings.transitInhibitEnabled(), settings.wifiFilterEnabled(),
+                settings.allowedSsids());
+    }
 
     /** The v0.0.1 behaviour: face-down only, 30 s window, transit guard off. */
     public DebounceStateMachine() {
@@ -83,12 +108,20 @@ public final class DebounceStateMachine {
      */
     public DebounceStateMachine(long debounceSeconds, DeskTriggerMode mode,
             boolean transitInhibitEnabled) {
+        this(debounceSeconds, mode, transitInhibitEnabled, false, Collections.emptyList());
+    }
+
+    private DebounceStateMachine(long debounceSeconds, DeskTriggerMode mode,
+            boolean transitInhibitEnabled, boolean wifiFilterEnabled,
+            List<String> allowedSsids) {
         if (debounceSeconds <= 0) {
             throw new IllegalArgumentException("debounce window must be positive: " + debounceSeconds);
         }
         this.debounceSeconds = debounceSeconds;
         this.mode = Objects.requireNonNull(mode, "mode");
         this.transitInhibitEnabled = transitInhibitEnabled;
+        this.wifiFilterEnabled = wifiFilterEnabled;
+        this.allowedSsids = List.copyOf(Objects.requireNonNull(allowedSsids, "allowedSsids"));
     }
 
     public State state() {
@@ -98,6 +131,24 @@ public final class DebounceStateMachine {
     /** Null unless a capture session is currently open (recording or suspended). */
     public String currentSessionId() {
         return currentSessionId;
+    }
+
+    /** The whitelist this machine is enforcing, from the one settings record. */
+    public List<String> allowedSsids() {
+        return allowedSsids;
+    }
+
+    /**
+     * Applies the Wi-Fi half of a changed settings record to a live session. Only the restriction
+     * and its list are swapped: the arm-time snapshot still owns the debounce, posture and transit
+     * policies, whose in-flight values must not change mid-session. Re-enabling requires a fresh
+     * network report before capture is allowed again.
+     */
+    public void applyWifiFilter(Settings settings) {
+        Objects.requireNonNull(settings, "settings");
+        this.wifiFilterEnabled = settings.wifiFilterEnabled();
+        this.allowedSsids = List.copyOf(settings.allowedSsids());
+        this.networkAllowed = false;
     }
 
     /** The single public input boundary. */
@@ -168,6 +219,29 @@ public final class DebounceStateMachine {
                 inTransit = nowInTransit;
             }
             // With the guard off the whole branch is inert: no state change, no effect emitted.
+        } else if (event instanceof NetworkFilterEvent) {
+            if (wifiFilterEnabled) {
+                NetworkFilterEvent network = (NetworkFilterEvent) event;
+                boolean allowed = network.isConnected()
+                        && allowedSsids.contains(network.ssid());
+                networkAllowed = allowed;
+                if (!allowed) {
+                    // Losing an allowed network is a safety event, not a posture signal: an idle
+                    // app disarms, an active session follows the same PAUSE/finalize window as a
+                    // lift. A session already suspended stays suspended until the window expires.
+                    if (state == State.RECORDING) {
+                        suspendRecording(recording);
+                    } else if (state == State.IDLE) {
+                        recording.enter(State.DISARMED);
+                        clearSession();
+                    }
+                } else {
+                    // A phone already resting flat on the desk may start as soon as the
+                    // whitelisted network is confirmed; no new posture event is required.
+                    evaluateTrigger(recording);
+                }
+            }
+            // With the guard off every network event is inert, including a disconnect.
         }
 
         return recording.finish(state);
@@ -197,6 +271,11 @@ public final class DebounceStateMachine {
 
     /** Face-down and face-up are alternative rule sets, selected by the one settings mode. */
     private boolean placementConfirmed() {
+        // Network is checked before either posture rule set: without a confirmed whitelisted
+        // network no posture can open a session while the optional guard is on.
+        if (wifiFilterEnabled && !networkAllowed) {
+            return false;
+        }
         // Transit is checked before either posture rule set: a moving phone resting flat in a
         // bag or cupholder must never satisfy a placement guard while the user enabled the guard.
         if (transitInhibitEnabled && inTransit) {

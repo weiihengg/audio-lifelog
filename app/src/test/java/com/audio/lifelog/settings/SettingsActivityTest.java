@@ -67,6 +67,10 @@ public class SettingsActivityTest {
 
     @Test
     public void changingEveryControl_isShownAgainAfterRestart() {
+        // The Wi-Fi filter now stores "on" only after location has been granted. Grant it here
+        // so this test still exercises the full on-snapshot rather than the safe denial path.
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
+                Manifest.permission.ACCESS_FINE_LOCATION);
         Activity first = Robolectric.buildActivity(SettingsActivity.class)
                 .create().start().resume().pause().stop().destroy().get();
         ((Spinner) first.findViewById(R.id.desk_mode_spinner)).setSelection(1);

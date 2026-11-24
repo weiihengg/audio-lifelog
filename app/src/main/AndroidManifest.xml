@@ -13,6 +13,12 @@
          the transit guard and confirms the explanation. Never requested while the guard is off. -->
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
 
+    <!-- Optional: declared so it can be requested, but requested only after the user enables
+         the Wi-Fi whitelist and confirms the explanation. Never requested while the filter is off. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Normal permission for a local SSID lookup. No INTERNET permission is needed. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+
     <application
         android:allowBackup="false"
         android:label="@string/app_name"

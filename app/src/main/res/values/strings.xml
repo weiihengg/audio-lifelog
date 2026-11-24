@@ -38,6 +38,13 @@
     <string name="settings_desk_mode_face_up">Face-up desk mode</string>
     <string name="settings_wifi_filter">Wi-Fi whitelist filter (optional)</string>
     <string name="settings_allowed_ssids">Allowed SSIDs, comma separated</string>
+    <string name="wifi_add_current_network">Add current network</string>
+    <string name="wifi_permission_title">Allow location access?</string>
+    <string name="wifi_permission_message">To record only on trusted Wi-Fi, Audio Lifelog needs location access to read the current network name. The SSID stays on this device; nothing is uploaded.</string>
+    <string name="wifi_permission_continue">Continue</string>
+    <string name="wifi_permission_cancel">Not now</string>
+    <string name="wifi_ssid_unavailable_title">Network unavailable</string>
+    <string name="wifi_ssid_unavailable_message">No Wi-Fi network name is available. Connect to a Wi-Fi network and allow location access, then try again.</string>
     <string name="settings_transit_inhibit">Transit motion guard</string>
     <string name="transit_permission_title">Allow motion detection?</string>
     <string name="transit_permission_message">To stop recording while you walk, run, cycle or ride in a vehicle, Audio Lifelog needs activity recognition. Motion data stays on this device; nothing is uploaded.</string>

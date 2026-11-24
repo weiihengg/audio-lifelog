@@ -84,26 +84,33 @@ public class SharedPreferencesSettingsRepositoryTest {
     /**
      * Ticket 03 replaces the rule stated verbatim in ticket 01 criterion 4:
      * "With the Wi-Fi filter and transit guard disabled by default, desk recording works with no network and no location or activity permission request."
-     * The permission is now declared so it CAN be requested, but requested only after the user
-     * enables the guard and confirms the explanation. {@link com.audio.lifelog.permissions.TransitGuardFrameworkTest}
-     * observes that no runtime request happens while the guard is off. Declaration is not a
-     * request, and no network/location permission was added.
+     * The motion permission is now declared so it CAN be requested, but requested only after the
+     * user enables the guard and confirms the explanation. Declaration is not a request.
+     *
+     * Ticket 04 adds the same pattern for the Wi-Fi filter. The hard gate in EVALUATION.md says,
+     * verbatim: "Location permission is never requested while the Wi-Fi filter is off; activity permission is never requested while the transit guard is off." A declaration is required so the
+     * optional request can be made after the user enables the filter; the runtime request itself
+     * is observed by WifiWhitelistFrameworkTest and TransitGuardFrameworkTest, which prove that
+     * neither permission is requested while its guard is off. No INTERNET permission is added:
+     * the SSID check is a local lookup, not a network call.
      */
     @Test
-    public void manifestDeclaresActivityRecognitionButNoNetworkOrLocationPermission() throws PackageManager.NameNotFoundException {
+    public void manifestDeclaresOptionalPermissionsButNoInternetPermission() throws PackageManager.NameNotFoundException {
         String[] requested = ((Application) app).getPackageManager()
                 .getPackageInfo(app.getPackageName(), 0).requestedPermissions;
         for (String permission : requested) {
             assertTrue("unexpected sensitive permission: " + permission,
                     !permission.endsWith("INTERNET")
-                            && !permission.endsWith("ACCESS_FINE_LOCATION")
                             && !permission.endsWith("ACCESS_COARSE_LOCATION"));
         }
         // Guard the positive side too: the app still declares the microphone permission it needs,
-        // and now declares the optional motion permission it may request only when opted in.
+        // the optional motion permission, and the optional fine-location permission that must be
+        // requestable when the Wi-Fi filter is enabled.
         assertTrue(Arrays.asList(requested).contains("android.permission.RECORD_AUDIO"));
         assertTrue("the optional guard needs a declared permission to request on enable",
                 Arrays.asList(requested).contains("android.permission.ACTIVITY_RECOGNITION"));
+        assertTrue("the optional Wi-Fi filter needs a declared permission to request on enable",
+                Arrays.asList(requested).contains("android.permission.ACCESS_FINE_LOCATION"));
     }
 
     private static void assertSettingsEquals(Settings expected, Settings actual) {
