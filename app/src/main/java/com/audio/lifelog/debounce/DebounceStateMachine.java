@@ -1,5 +1,7 @@
 package com.audio.lifelog.debounce;
 
+import com.audio.lifelog.calibration.CalibrationThresholds;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -15,8 +17,6 @@ public final class DebounceStateMachine {
 
     /** A replacement must arrive strictly before this many seconds of suspension. */
     static final long DEBOUNCE_SECONDS = 30;
-    static final double STILLNESS_VARIANCE_LIMIT = 0.05;
-    static final long STILLNESS_WINDOW_SECONDS = 3;
 
     private State state = State.DISARMED;
     private long nowSeconds;
@@ -76,8 +76,10 @@ public final class DebounceStateMachine {
             onPostureSignal(covered, true, recording);
         } else if (event instanceof MotionVariance) {
             MotionVariance sample = (MotionVariance) event;
-            still = sample.variance() < STILLNESS_VARIANCE_LIMIT
-                    && sample.windowSeconds() >= STILLNESS_WINDOW_SECONDS;
+            // Thresholds come from the single owner; see CalibrationThresholds.
+            still = sample.variance() < CalibrationThresholds.STILLNESS_VARIANCE_LIMIT
+                    && sample.windowSeconds()
+                            >= CalibrationThresholds.STILLNESS_WINDOW_SECONDS;
             onPostureSignal(still, false, recording);
         }
 
