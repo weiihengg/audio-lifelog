@@ -31,8 +31,9 @@ a durable state store, and a transport whose verified response is the only route
    with an injected sleeper, requires a `200` `verified` response with the echo of the audio digest,
    and writes SYNCED or FAILED. A failed part yields `Result.retry()` after backoff.
 6. **Settings stay in one record.** The worker passes the whole `Settings` object to the run and
-   coordinator, so token, workstation address and retention have a single source. Pruning itself is
-   a later ticket; this worker never deletes audio.
+   coordinator, so token, workstation address and retention have a single source. At ticket-07 time
+   this worker never deleted audio; ticket 09 adds pruning to the same `NightlyOffloadRun` (ADR
+   0006), so the worker now deletes eligible synced audio while retaining companion JSON.
 
 ## Consequences
 

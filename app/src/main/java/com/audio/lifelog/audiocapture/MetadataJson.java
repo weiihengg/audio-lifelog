@@ -38,6 +38,40 @@ public final class MetadataJson {
         return requireField(patternFor(key).matcher(json), key);
     }
 
+    /** Reads a numeric field; used by consumers that need identity and age, never codec inference. */
+    public static long longField(String json, String key) {
+        Matcher matcher = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*(-?\\d+)")
+                .matcher(json);
+        if (!matcher.find()) {
+            throw new IllegalArgumentException("missing numeric field " + key);
+        }
+        return Long.parseLong(matcher.group(1));
+    }
+
+    /** True only when the companion record explicitly says its local audio has been pruned. */
+    public static boolean audioPruned(String json) {
+        return Pattern.compile("\"audio_pruned\"\\s*:\\s*true").matcher(json).find();
+    }
+
+    /**
+     * Adds the explicit pruned flag without dropping any recorded fact. An already-flagged record
+     * is returned byte-for-byte so a second pruning pass never rewrites the audit JSON.
+     */
+    public static String markAudioPruned(String json) {
+        if (audioPruned(json)) {
+            return json;
+        }
+        if (Pattern.compile("\"audio_pruned\"\\s*:\\s*false").matcher(json).find()) {
+            return json.replaceFirst("(\"audio_pruned\"\\s*:\\s*)false", "$1true");
+        }
+        String trimmed = json.stripTrailing();
+        int closing = trimmed.lastIndexOf('}');
+        if (closing < 0) {
+            throw new IllegalArgumentException("not a metadata record");
+        }
+        return trimmed.substring(0, closing) + ",\n  \"audio_pruned\": true\n}\n";
+    }
+
     /**
      * Reads an optional quoted string field. Returns {@code null} when the record predates the
      * field or omits it, so callers can say "not captured" instead of inventing a value.

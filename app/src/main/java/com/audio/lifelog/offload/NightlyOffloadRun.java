@@ -1,6 +1,7 @@
 package com.audio.lifelog.offload;
 
 import com.audio.lifelog.dashboard.FinalizedSession;
+import com.audio.lifelog.retention.RetentionPruner;
 import com.audio.lifelog.settings.Settings;
 import com.audio.lifelog.sync.SyncCoordinator;
 import com.audio.lifelog.sync.SyncJob;
@@ -17,15 +18,18 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Pure JVM orchestration of one nightly pass: skip finalized parts already SYNCED, resolve a
- * destination only when something is pending, then delegate each upload to the task-6 coordinator.
- * The coordinator alone owns the verified-response gate and the SYNCED transition.
+ * Pure JVM orchestration of one nightly pass: prune audio whose verified timestamp has aged past
+ * the retention window, skip finalized parts already SYNCED, resolve a destination only when
+ * something is pending, then delegate each upload to the task-6 coordinator. The coordinator alone
+ * owns the verified-response gate and the SYNCED transition.
  */
 public final class NightlyOffloadRun {
     private final Clock clock;
+    private final RetentionPruner pruner;
 
-    public NightlyOffloadRun(Clock clock) {
+    public NightlyOffloadRun(Clock clock, RetentionPruner pruner) {
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.pruner = Objects.requireNonNull(pruner, "pruner");
     }
 
     public OffloadOutcome run(Settings settings, List<FinalizedSession> finalized,
@@ -45,6 +49,9 @@ public final class NightlyOffloadRun {
         Objects.requireNonNull(store, "store");
         Objects.requireNonNull(resolver, "resolver");
         Objects.requireNonNull(coordinator, "coordinator");
+        // Retention is independent of the nightly toggle and runs before the upload pass: even an
+        // already-fully-synced device must reclaim space on the next worker run.
+        pruner.prune(settings, store);
         long now = clock.millis();
 
         if (!manual && !settings.nightlySyncEnabled()) {
@@ -59,6 +66,9 @@ public final class NightlyOffloadRun {
         }
         List<FinalizedSession> unsynced = new ArrayList<>();
         for (FinalizedSession session : finalized) {
+            if (session.audioPruned()) {
+                continue; // a historical record has no local audio to upload
+            }
             if (!alreadySynced.contains(key(session.sessionId(), session.partNumber()))) {
                 unsynced.add(session);
             }

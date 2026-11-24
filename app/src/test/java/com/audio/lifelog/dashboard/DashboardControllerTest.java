@@ -3,6 +3,7 @@ package com.audio.lifelog.dashboard;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.audio.lifelog.audiocapture.RecordingCodec;
@@ -58,6 +59,39 @@ public class DashboardControllerTest {
         assertEquals(RecordingCodec.OPUS_OGG, shown.codec());
         assertEquals(session.partFile(), shown.partFile());
         assertFalse(ui.emptyShown);
+    }
+
+    @Test
+    public void prunedPart_showsAnHonestBadgeAndRefusesToPlayMissingAudio() throws Exception {
+        FinalizedSession pruned = DashboardFixtures.pruned(store, "ses-pruned", 1);
+        controller.refresh();
+
+        assertEquals("Audio pruned", controller.badgeFor(pruned).text());
+        assertEquals("Sync status: Synced; local audio pruned, metadata retained",
+                controller.badgeFor(pruned).contentDescription());
+        controller.select(pruned);
+        controller.playSelected();
+
+        assertEquals("no playback of removed audio", 0, control.starts);
+        assertNull("no data source is opened for a pruned part", control.dataSource);
+        assertTrue(ui.status, ui.status.contains("pruned"));
+        assertTrue("the historical JSON is still offered for deletion",
+                pruned.metadataFile().isFile());
+    }
+
+    @Test
+    public void confirmingDeleteOfAPrunedPart_removesOnlyTheRemainingMetadata() throws Exception {
+        FinalizedSession pruned = DashboardFixtures.pruned(store, "ses-pruned", 2);
+        controller.refresh();
+        controller.select(pruned);
+
+        controller.requestDelete();
+        ui.confirmationRunnable.run();
+
+        assertFalse(pruned.metadataFile().exists());
+        assertFalse(pruned.partFile().exists());
+        assertTrue(ui.status, ui.status.contains("Deleted"));
+        assertTrue(ui.emptyShown);
     }
 
     @Test

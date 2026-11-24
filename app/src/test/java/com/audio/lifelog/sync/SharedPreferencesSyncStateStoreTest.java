@@ -78,6 +78,26 @@ public class SharedPreferencesSyncStateStoreTest {
     }
 
     @Test
+    public void corruptSyncedRow_readsAsPendingSoItCannotAuthorisePruning() {
+        app.getSharedPreferences("lifelog_sync_state", android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putString("session-1#1.status", "SYNCED")
+                .putString("session-1#1.detail", "VERIFIED")
+                .putString("session-1#1.sha256", "")
+                .putLong("session-1#1.updated_at", 0L)
+                .commit();
+
+        SyncRecord reloaded = new SharedPreferencesSyncStateStore(app).get("session-1", 1);
+
+        assertEquals("a SYNCED row without digest or timestamp is not a verified fact",
+                SyncStatus.PENDING, reloaded.status());
+        assertTrue("the corrupt row is not offered to the pruner as SYNCED",
+                new SharedPreferencesSyncStateStore(app).all().stream()
+                        .noneMatch(r -> r.sessionId().equals("session-1")
+                                && r.partNumber() == 1 && r.status() == SyncStatus.SYNCED));
+    }
+
+    @Test
     public void recordsForDifferentParts_areIndependent() {
         store.put(SyncRecord.synced("session-1", 1, "digest-a", 10L));
         store.put(SyncRecord.failed("session-1", 2, "TIMEOUT", 20L));

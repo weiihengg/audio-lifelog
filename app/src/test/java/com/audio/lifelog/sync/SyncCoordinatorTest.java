@@ -261,16 +261,39 @@ public class SyncCoordinatorTest {
         assertEquals("TRANSPORT_ERROR", store.get("session-1", 1).detail());
     }
 
+    /**
+     * Ticket 09 supersedes the earlier last-write-wins rule: SYNCED is terminal because pruning
+     * deletes audio on the strength of that fact. The rationale is recorded verbatim in
+     * 09-synced-transition-decision.md.
+     */
     @Test
-    public void failuresNeverOverwriteAnEarlierSyncedRecordWithSuccess() {
+    public void retryFailureOnAnAlreadySyncedPart_keepsTheVerifiedStateAndDoesNotReupload() {
         store.put(SyncRecord.synced("session-1", 1, AUDIO_SHA, 1L));
         transport.script(verified("0000000000000000000000000000000000000000000000000000000000000000"));
 
-        coordinator.sync(new SyncJob("session-1", 1, audio, metadata, null), configuredSettings());
+        SyncStatus status = coordinator.sync(new SyncJob("session-1", 1, audio, metadata, null),
+                configuredSettings());
 
-        assertEquals(SyncStatus.FAILED, store.get("session-1", 1).status());
-        assertFalse("a failed retry must never leave a Synced badge",
-                store.get("session-1", 1).status() == SyncStatus.SYNCED);
+        assertEquals(SyncStatus.SYNCED, status);
+        assertEquals("no second transfer of already verified bytes", 0, transport.attempts());
+        assertEquals(SyncStatus.SYNCED, store.get("session-1", 1).status());
+        assertEquals(AUDIO_SHA, store.get("session-1", 1).audioSha256());
+        assertEquals(1L, store.get("session-1", 1).updatedAtMillis());
+    }
+
+    @Test
+    public void failureAfterAConcurrentVerification_cannotDemoteThePartToFailed() {
+        transport.script(UploadResponse.httpError(401));
+        FlipOnSecondGetStore racing = new FlipOnSecondGetStore();
+
+        SyncStatus status = new SyncCoordinator(transport, racing, RetryPolicy.bounded(3, 25),
+                sleeper, Clock.fixed(Instant.parse("2026-11-24T12:00:00Z"), ZoneOffset.UTC))
+                .sync(new SyncJob("session-1", 1, audio, metadata, null), configuredSettings());
+
+        assertEquals(SyncStatus.SYNCED, status);
+        assertEquals(SyncStatus.SYNCED, racing.get("session-1", 1).status());
+        assertEquals("the verified digest survives the racing failure", AUDIO_SHA,
+                racing.get("session-1", 1).audioSha256());
     }
 
     private Settings configuredSettings() {
@@ -326,7 +349,7 @@ public class SyncCoordinatorTest {
         }
     }
 
-    private static final class FakeStateStore implements SyncStateStore {
+    private static class FakeStateStore implements SyncStateStore {
         private final Map<String, SyncRecord> records = new LinkedHashMap<>();
         private static String key(String id, int part) {
             return id + "#" + part;
@@ -343,6 +366,20 @@ public class SyncCoordinatorTest {
         @Override
         public void put(SyncRecord record) {
             records.put(key(record.sessionId(), record.partNumber()), record);
+        }
+    }
+
+    /** Simulates a verification landing between the first read and the failure write. */
+    private static final class FlipOnSecondGetStore extends FakeStateStore {
+        private int gets;
+
+        @Override
+        public SyncRecord get(String sessionId, int partNumber) {
+            gets++;
+            if (gets == 2) {
+                super.put(SyncRecord.synced(sessionId, partNumber, AUDIO_SHA, 99L));
+            }
+            return super.get(sessionId, partNumber);
         }
     }
 

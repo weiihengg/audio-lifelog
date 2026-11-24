@@ -2,6 +2,7 @@ package com.audio.lifelog.dashboard;
 
 import com.audio.lifelog.audiocapture.MetadataJson;
 import com.audio.lifelog.audiocapture.RecordingCodec;
+import com.audio.lifelog.audiocapture.RecordingFileNaming;
 import com.audio.lifelog.audiocapture.RecordingStore;
 import com.audio.lifelog.audiocapture.SessionContext;
 
@@ -13,8 +14,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Reads the one authoritative store and returns only parts that have been finalized — a part
@@ -27,33 +26,41 @@ public final class FinalizedSessionScanner {
         this.store = Objects.requireNonNull(store, "store");
     }
 
+    /**
+     * Reads the one authoritative store. Companions are the source of truth: metadata with no part
+     * file is shown only when it explicitly says its audio was pruned; an open part has no companion
+     * yet and stays hidden.
+     */
     public List<FinalizedSession> scan() {
-        File[] parts = store.directory().listFiles(
-                (dir, name) -> name.endsWith(".opus") && new File(dir, name).isFile());
-        if (parts == null) {
+        File[] companions = store.directory().listFiles(
+                (dir, name) -> name.endsWith(".json") && new File(dir, name).isFile());
+        if (companions == null) {
             return List.of();
         }
         List<FinalizedSession> result = new ArrayList<>();
-        for (File part : parts) {
-            File metadata = store.metadataFileFor(part);
-            if (!metadata.isFile()) {
-                continue; // not finalized yet
-            }
+        for (File metadata : companions) {
             try {
                 String json = new String(Files.readAllBytes(metadata.toPath()),
                         StandardCharsets.UTF_8);
+                File part = new File(store.directory(),
+                        RecordingFileNaming.partFileFor(metadata.getName()));
+                boolean pruned = MetadataJson.audioPruned(json);
+                if (!part.isFile() && !pruned) {
+                    continue; // not finalized, or audio removed without a pruned record
+                }
                 RecordingCodec codec = store.codecOf(metadata);
                 result.add(new FinalizedSession(part, metadata,
                         MetadataJson.stringField(json, "sessionId"),
-                        (int) numericField(json, "part"),
+                        (int) MetadataJson.longField(json, "part"),
                         MetadataJson.stringField(json, "start"),
-                        numericField(json, "duration"),
-                        store.fileSizeBytes(part),
+                        MetadataJson.longField(json, "duration"),
+                        part.isFile() ? store.fileSizeBytes(part) : 0L,
                         codec,
                         SessionContext.of(
                                 MetadataJson.optionalStringField(json, "networkName"),
                                 MetadataJson.optionalStringField(json, "orientationMode"),
-                                MetadataJson.optionalStringField(json, "batteryImpact"))));
+                                MetadataJson.optionalStringField(json, "batteryImpact")),
+                        pruned));
             } catch (IOException | IllegalArgumentException e) {
                 // An unreadable/incomplete companion is not a finalized artifact; skip it.
             }
@@ -62,14 +69,5 @@ public final class FinalizedSessionScanner {
                 .thenComparing(FinalizedSession::sessionId)
                 .thenComparingInt(FinalizedSession::partNumber));
         return result;
-    }
-
-    private static long numericField(String json, String key) {
-        Matcher matcher = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*(-?\\d+)")
-                .matcher(json);
-        if (!matcher.find()) {
-            throw new IllegalArgumentException("missing numeric field " + key);
-        }
-        return Long.parseLong(matcher.group(1));
     }
 }

@@ -53,6 +53,16 @@ public final class DashboardController {
     }
 
     /**
+     * The badge shown for one row. A pruned historical record is never labelled simply "Synced",
+     * because that would imply its audio is still on this device.
+     */
+    public synchronized SyncBadge badgeFor(FinalizedSession session) {
+        Objects.requireNonNull(session, "session");
+        return session.audioPruned() ? SyncBadge.audioPruned()
+                : SyncBadge.from(syncStatusOf(session));
+    }
+
+    /**
      * Starts one immediate offload of every unsynced part. The command reports when its result is
      * observable; this same controller then re-reads the store, so badges change without a
      * screen recreation or an app restart. A second tap while in flight is ignored.
@@ -80,6 +90,10 @@ public final class DashboardController {
     public synchronized void playSelected() {
         if (selected == null) {
             ui.showStatus(SELECT_FIRST);
+            return;
+        }
+        if (selected.audioPruned()) {
+            ui.showStatus("Audio pruned — the metadata is retained but no local audio remains");
             return;
         }
         try {
