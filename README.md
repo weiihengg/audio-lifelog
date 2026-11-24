@@ -565,3 +565,49 @@ fresh repository. No router, location fix or OS dialog was present. The document
 prompt placement, reconnect arming and story numbering are quoted verbatim in
 `.scratch/audio-lifelog-v002/build-summaries/04-*-decision.md` and left to a human ruling.
 
+## Workstation ingestion receiver (AUD-002-05)
+
+`ingestion_server.py` is a standalone local FastAPI/Uvicorn daemon. It is the same
+process-independent receiver for every later phone-sync ticket: no phone, router,
+cloud service or API key is needed to run or test it.
+
+Start it with a local pre-shared token (the daemon refuses to start without one):
+
+```
+export LIFELOG_TOKEN='a-local-secret-shared-with-the-phone'
+/usr/bin/python3 ingestion_server.py --host 0.0.0.0 --port 8765
+```
+
+`--port` and `LIFELOG_PORT` override the default 8765; `--host` / `LIFELOG_HOST`
+default to `0.0.0.0` so a phone on the LAN can reach it. `--staging-dir` /
+`LIFELOG_STAGING_DIR` default to `~/Lifelog/Ingestion/Staging`, and
+`--transcripts-dir` / `LIFELOG_TRANSCRIPTS_DIR` to `~/Lifelog/Transcripts`.
+`--model` / `LIFELOG_MODEL` selects the `verify_audio.py` model (`base` default).
+The token is deliberately not a CLI flag, so it never appears in a process listing.
+
+Upload contract: multipart `POST /api/v1/sessions/upload` with parts `audio`
+(`.opus` or `.m4a`) and `metadata` (`.json`), plus headers
+`X-Lifelog-Token`, `X-Lifelog-SHA256` (hex digest of the audio bytes) and
+`X-Lifelog-Session-ID`. A wrong token returns 401; a digest mismatch returns 400.
+Only after the digest matches are the bytes renamed into
+`<staging>/<session_id>/` and the audio handed to `verify_audio.py --json`; a
+timestamped transcript document is written under
+`<transcripts>/<session_id>-<UTC-timestamp>.json`. The success body
+is exactly `{"status": "verified", "sha256": "..."}`. A transcription backend
+failure is logged to stderr but does not turn a verified upload into a retryable
+5xx. Dispatch completes before the response; the spec's "asynchronous" wording
+and the ticket's observable-outcome wording are quoted verbatim in
+`.scratch/audio-lifelog-v002/build-summaries/05-dispatch-timing-decision.md`.
+See `docs/adr/0002-ingestion-receiver-seams.md` for the seams and decisions.
+
+mDNS advertisement uses `_lifelog._tcp.local.` and is enabled by default;
+`--no-advertise` or `LIFELOG_ADVERTISE=0` disables it. `zeroconf` is declared in
+`requirements-ingestion.txt` but is **optional at runtime**: on this host it is
+absent, so the daemon starts, serves uploads, prints one warning and skips
+advertisement. No mDNS registration or discovery on a live LAN is claimed here —
+the tests prove the production registration call through a fake zeroconf module.
+The service-type spelling difference between the spec's decision and User Story
+20 is recorded in `.scratch/audio-lifelog-v002/build-summaries/05-service-type-notation-decision.md`;
+the single-digest-versus-per-file-checksum ambiguity is recorded in
+`05-digest-scope-decision.md`.
+
