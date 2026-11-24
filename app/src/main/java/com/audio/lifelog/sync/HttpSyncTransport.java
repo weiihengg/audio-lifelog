@@ -45,13 +45,17 @@ public final class HttpSyncTransport implements SyncTransport {
     @Override
     public UploadResponse upload(UploadRequest request) throws SyncTransportException {
         Objects.requireNonNull(request, "request");
+        if (!LocalHostPolicy.isLocalDestination(request.host())) {
+            throw new SyncTransportException(
+                    "non-local destination rejected by cleartext policy: " + request.host());
+        }
         byte[] body;
         try {
             body = multipartBody(request);
         } catch (IOException e) {
             throw new SyncTransportException("cannot read upload files", e);
         }
-        String url = "http://" + request.host() + ":" + request.port() + UPLOAD_PATH;
+        String url = "http://" + authority(request.host()) + ":" + request.port() + UPLOAD_PATH;
         HttpConnection connection = null;
         try {
             connection = opener.open(url);
@@ -84,6 +88,16 @@ public final class HttpSyncTransport implements SyncTransport {
                 connection.disconnect();
             }
         }
+    }
+
+    /** RFC 2732: an IPv6 literal needs brackets before the port separator. */
+    private static String authority(String host) {
+        if (host.indexOf(':') < 0) {
+            return host;
+        }
+        String literal = host.startsWith("[") && host.endsWith("]")
+                ? host.substring(1, host.length() - 1) : host;
+        return "[" + literal + "]";
     }
 
     private static byte[] multipartBody(UploadRequest request) throws IOException {

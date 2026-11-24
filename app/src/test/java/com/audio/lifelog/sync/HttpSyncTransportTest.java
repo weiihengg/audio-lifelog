@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -111,6 +112,64 @@ public class HttpSyncTransportTest {
         opener.connection.throwTimeout = true;
 
         new HttpSyncTransport(opener, 5000, 150).upload(request);
+    }
+
+    @Test
+    public void publicIpIsRejectedBeforeAnyConnectionIsOpened() throws Exception {
+        assertRejectedBeforeOpen("8.8.8.8");
+    }
+
+    @Test
+    public void publicHostnameIsRejectedBeforeAnyConnectionIsOpened() throws Exception {
+        assertRejectedBeforeOpen("upload.example.com");
+    }
+
+    @Test
+    public void mdnsLocalNameKeepsTheSameUrlAndHeaderContract() throws Exception {
+        opener.connection.response = ("{\"status\":\"verified\",\"sha256\":\""
+                + request.audioSha256() + "\"}").getBytes(StandardCharsets.UTF_8);
+
+        UploadResponse response = new HttpSyncTransport(opener, 5000, 5000)
+                .upload(requestWithHost("workstation.local"));
+
+        assertEquals("http://workstation.local:8765/api/v1/sessions/upload", opener.url);
+        assertEquals("local-secret", header("X-Lifelog-Token"));
+        assertEquals(request.audioSha256(), header("X-Lifelog-SHA256"));
+        assertEquals(request.metadataSha256(), header("X-Lifelog-Metadata-SHA256"));
+        assertTrue(response.verified());
+    }
+
+    @Test
+    public void ipv6LocalHostIsBracketedInTheUrl() throws Exception {
+        opener.connection.response = ("{\"status\":\"verified\",\"sha256\":\""
+                + request.audioSha256() + "\"}").getBytes(StandardCharsets.UTF_8);
+
+        UploadResponse response = new HttpSyncTransport(opener, 5000, 5000)
+                .upload(requestWithHost("fd00::1"));
+
+        assertEquals("http://[fd00::1]:8765/api/v1/sessions/upload", opener.url);
+        assertEquals("local-secret", header("X-Lifelog-Token"));
+        assertTrue(response.verified());
+    }
+
+    private void assertRejectedBeforeOpen(String host) throws Exception {
+        try {
+            new HttpSyncTransport(opener, 5000, 5000).upload(requestWithHost(host));
+            fail("a non-local destination must be rejected before a request is attempted");
+        } catch (SyncTransportException expected) {
+            assertTrue(expected.getMessage().contains("non-local destination"));
+        }
+        assertNull("no URL may be opened for a non-local host", opener.url);
+        assertTrue("no headers may be written for a non-local host",
+                opener.connection.headers.isEmpty());
+        assertFalse("no body may be written for a non-local host",
+                opener.connection.out.size() > 0);
+    }
+
+    private UploadRequest requestWithHost(String host) {
+        return new UploadRequest(host, request.port(), request.token(), request.sessionId(),
+                request.partNumber(), request.audioFile(), request.metadataFile(),
+                request.audioSha256(), request.metadataSha256());
     }
 
     private String header(String name) {
