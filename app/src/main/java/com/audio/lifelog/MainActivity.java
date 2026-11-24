@@ -46,6 +46,9 @@ public final class MainActivity extends Activity {
         findViewById(R.id.dashboard_button).setOnClickListener(
                 v -> startActivity(new Intent(this,
                         com.audio.lifelog.dashboard.AuditDashboardActivity.class)));
+        findViewById(R.id.settings_button).setOnClickListener(
+                v -> startActivity(new Intent(this,
+                        com.audio.lifelog.settings.SettingsActivity.class)));
 
         if (!requestRequiredPermissionsIfNeeded()) {
             maybePromptBatteryOptimization();

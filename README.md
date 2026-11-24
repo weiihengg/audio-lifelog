@@ -226,8 +226,9 @@ Verified on this host (JVM/Robolectric only — NOT device or emulator evidence)
   file whose name supplies the session id; an absence past 30 s emits one STOP and one metadata
   JSON whose file identity is unchanged by further idle ticks; DISARMED readings start nothing.
   The sampler emits one coherent reading per complete sensor triple, so no fresh value is paired
-  with stale posture values. The runtime exposes only `state()` and `lastFinalizedSession()` as
-  read-model accessors; unused state accessors were removed after the tests moved to artifacts.
+  with stale posture values. The runtime exposes `state()`, `lastFinalizedSession()` and
+  `settings()` (the one immutable preferences snapshot) as read-model accessors; unused state
+  accessors were removed after the tests moved to artifacts.
 - `./gradlew clean testDebugUnitTest assembleDebug --console=plain` — BUILD SUCCESSFUL, 17 suites,
   85 tests, 0 failures, 0 errors. The recorded run log is
   `.scratch/audio-lifelog/evidence/07-integration-run.txt`.
@@ -255,12 +256,14 @@ baseline while they are still active:
    as a codec or audio-content claim.
 2. **`@ConscryptMode(OFF)`** — on `ServiceLifecycleIntegrationTest`,
    `QuickSettingsLifecycleTest`, `RecordAudioPermissionTest`, `OnboardingDialogTest`,
-   `ForegroundNotificationTest`, `AndroidMediaRecorderAdapterTest`, `AndroidVibratorOutputTest`
-   and the two new dashboard suites `AndroidMediaPlayerControlTest` and
-   `AuditDashboardActivityTest`. This aarch64 host has no Conscrypt JNI build, so Robolectric falls
-   back to BouncyCastle. Remove all nine annotations when Robolectric runs on a host with a
-   usable Conscrypt JNI (x86_64, or an aarch64 JNI build); re-run the full suite and compare
-   results before trusting TLS/provider-dependent behaviour.
+   `ForegroundNotificationTest`, `AndroidMediaRecorderAdapterTest`, `AndroidVibratorOutputTest`,
+   `AndroidMediaPlayerControlTest`, `AuditDashboardActivityTest`, `SettingsActivityTest`,
+   `SharedPreferencesSettingsRepositoryTest`, `SettingsDebounceWiringTest` and
+   `SettingsDomainWiringTest`. This aarch64 host
+   has no Conscrypt JNI build, so Robolectric falls back to BouncyCastle. Remove all thirteen
+   annotations when Robolectric runs on a host with a usable Conscrypt JNI (x86_64, or an aarch64
+   JNI build); re-run the full suite and compare results before trusting TLS/provider-dependent
+   behaviour.
 3. **`QEMU_LD_PREFIX`** — exported in the Build section above. It supplies an amd64 sysroot so
    AGP's x86_64 AAPT2 can run under qemu-user; it affects the build toolchain only, not the app or
    the test doubles. Drop it on a native x86_64 host or when a native aarch64 AAPT2 is used.

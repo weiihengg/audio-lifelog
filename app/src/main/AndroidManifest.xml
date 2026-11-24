@@ -49,6 +49,11 @@
             android:name=".dashboard.AuditDashboardActivity"
             android:exported="false"
             android:label="@string/audit_title" />
+
+        <activity
+            android:name=".settings.SettingsActivity"
+            android:exported="false"
+            android:label="@string/settings_title" />
     </application>
 
 </manifest>

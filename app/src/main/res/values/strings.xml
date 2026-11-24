@@ -9,7 +9,7 @@
     <string name="status_notifications_denied">Notifications denied — enable them in Settings to arm (a persistent notification is required)</string>
     <string name="notification_armed">Armed — waiting for face-down placement</string>
     <string name="notification_recording">Recording — audio session in progress</string>
-    <string name="notification_suspended">Recording paused — replace the phone within 30 s</string>
+    <string name="notification_suspended">Recording paused — replace the phone before the chosen pause window expires</string>
     <string name="notification_disarmed">Disarmed — sensors off</string>
     <string name="tile_label">Audio Lifelog</string>
     <string name="arm_service">Arm service</string>
@@ -29,4 +29,36 @@
     <string name="delete_title">Delete this session?</string>
     <string name="delete_message">The audio part and its metadata JSON will be permanently removed from app-private storage.</string>
     <string name="codec_label">Codec: </string>
+
+    <!-- v0.0.2 settings: every control has a zero-bloat default. -->
+    <string name="settings_title">Settings</string>
+    <string name="open_settings">Settings</string>
+    <string name="settings_desk_mode_label">Desk trigger mode</string>
+    <string name="settings_desk_mode_face_down">Face-down only</string>
+    <string name="settings_desk_mode_face_up">Face-up desk mode</string>
+    <string name="settings_wifi_filter">Wi-Fi whitelist filter (optional)</string>
+    <string name="settings_allowed_ssids">Allowed SSIDs, comma separated</string>
+    <string name="settings_transit_inhibit">Transit motion guard</string>
+    <string name="settings_debounce_label">Pause / resume window</string>
+    <string name="settings_debounce_15">15 s</string>
+    <string name="settings_debounce_30">30 s</string>
+    <string name="settings_debounce_60">60 s</string>
+    <string name="settings_nightly_sync">Nightly workstation sync (charging, unmetered Wi-Fi)</string>
+    <string name="settings_workstation_auto">Auto-discover workstation (mDNS)</string>
+    <string name="settings_workstation_host">Manual host</string>
+    <string name="settings_workstation_port">Manual port</string>
+    <string name="settings_retention_label">Local audio retention</string>
+    <string name="settings_retention_24">24 hours</string>
+    <string name="settings_retention_48">48 hours</string>
+    <string name="settings_retention_manual">Manual only</string>
+
+    <string-array name="desk_modes">
+        <item>@string/settings_desk_mode_face_down</item>
+        <item>@string/settings_desk_mode_face_up</item>
+    </string-array>
+    <string-array name="retention_options">
+        <item>@string/settings_retention_24</item>
+        <item>@string/settings_retention_48</item>
+        <item>@string/settings_retention_manual</item>
+    </string-array>
 </resources>

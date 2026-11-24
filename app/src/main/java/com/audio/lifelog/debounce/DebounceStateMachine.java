@@ -7,7 +7,8 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Pure domain engine for the 30-second desk-trigger debounce. It has no Android dependencies,
+ * Pure domain engine for the desk-trigger debounce. The pause/finalize window is injected at
+ * construction (30 s by default); it has no Android dependencies,
  * no clock of its own and no file I/O: time arrives in {@link TimerTick} events and every
  * recorder/haptic/metadata decision leaves as an observable {@link Transition}. Arming
  * ({@link ArmEvent}) and disarming ({@link DisarmEvent}) are domain decisions too: callers inject
@@ -18,6 +19,7 @@ public final class DebounceStateMachine {
     /** A replacement must arrive strictly before this many seconds of suspension. */
     static final long DEBOUNCE_SECONDS = 30;
 
+    private final long debounceSeconds;
     private State state = State.DISARMED;
     private long nowSeconds;
     private String currentSessionId;
@@ -30,6 +32,22 @@ public final class DebounceStateMachine {
     private boolean covered;
     private boolean still;
     private int sessionCounter;
+
+    /** The v0.0.1 behaviour: a 30-second window unless the user has chosen another. */
+    public DebounceStateMachine() {
+        this(DEBOUNCE_SECONDS);
+    }
+
+    /**
+     * @param debounceSeconds the user-selected pause/finalize window (15, 30 or 60 s); the
+     *                        settings repository is the only persistent owner of this value
+     */
+    public DebounceStateMachine(long debounceSeconds) {
+        if (debounceSeconds <= 0) {
+            throw new IllegalArgumentException("debounce window must be positive: " + debounceSeconds);
+        }
+        this.debounceSeconds = debounceSeconds;
+    }
 
     public State state() {
         return state;
@@ -62,7 +80,7 @@ public final class DebounceStateMachine {
             }
         } else if (event instanceof TimerTick) {
             nowSeconds = Math.max(nowSeconds, ((TimerTick) event).seconds());
-            if (state == State.SUSPENDED && nowSeconds - suspendedAtSecond >= DEBOUNCE_SECONDS) {
+            if (state == State.SUSPENDED && nowSeconds - suspendedAtSecond >= debounceSeconds) {
                 finalizeSession(recording, State.IDLE);
             }
         } else if (event instanceof OrientationEvent) {
