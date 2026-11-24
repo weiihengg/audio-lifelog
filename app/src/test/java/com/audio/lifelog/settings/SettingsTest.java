@@ -33,6 +33,8 @@ public class SettingsTest {
         assertEquals(0, settings.workstation().port());
         assertEquals(RetentionPolicy.PURGE_AFTER_48_HOURS, settings.retentionPolicy());
         assertEquals(48, settings.retentionPolicy().hours());
+        assertEquals("no secret is shipped in the default snapshot", "",
+                settings.preSharedToken());
     }
 
     /** Ticket criterion 4 ("transit guard disabled by default") wins over the spec table. */
@@ -52,6 +54,9 @@ public class SettingsTest {
         assertEquals(DeskTriggerMode.FACE_DOWN_ONLY, changed.deskTriggerMode());
         assertFalse(changed.transitInhibitEnabled());
         assertEquals(RetentionPolicy.PURGE_AFTER_48_HOURS, changed.retentionPolicy());
+        assertEquals("local-shared-secret", changed.toBuilder()
+                .preSharedToken("local-shared-secret").build().preSharedToken());
+        assertEquals("", changed.preSharedToken());
     }
 
     @Test(expected = UnsupportedOperationException.class)
