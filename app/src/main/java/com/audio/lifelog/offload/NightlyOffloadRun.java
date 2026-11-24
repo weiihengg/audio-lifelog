@@ -30,6 +30,16 @@ public final class NightlyOffloadRun {
 
     public OffloadOutcome run(Settings settings, List<FinalizedSession> finalized,
             SyncStateStore store, ServiceResolver resolver, SyncCoordinator coordinator) {
+        return run(settings, finalized, store, resolver, coordinator, false);
+    }
+
+    /**
+     * One orchestration for both entry points. {@code manual} bypasses only the nightly-enabled
+     * policy gate; skip-synced, resolution, checksum verification and all retries are identical.
+     */
+    public OffloadOutcome run(Settings settings, List<FinalizedSession> finalized,
+            SyncStateStore store, ServiceResolver resolver, SyncCoordinator coordinator,
+            boolean manual) {
         Objects.requireNonNull(settings, "settings");
         Objects.requireNonNull(finalized, "finalized");
         Objects.requireNonNull(store, "store");
@@ -37,7 +47,7 @@ public final class NightlyOffloadRun {
         Objects.requireNonNull(coordinator, "coordinator");
         long now = clock.millis();
 
-        if (!settings.nightlySyncEnabled()) {
+        if (!manual && !settings.nightlySyncEnabled()) {
             return OffloadOutcome.disabled(now);
         }
 

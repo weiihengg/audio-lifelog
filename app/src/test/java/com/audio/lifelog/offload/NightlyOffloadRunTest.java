@@ -94,6 +94,37 @@ public class NightlyOffloadRunTest {
     }
 
     @Test
+    public void manualRun_overridesOnlyTheNightlyGateAndStillNeedsVerifiedTransfer() {
+        transport.script(verified());
+        List<FinalizedSession> sessions = List.of(finalized("session-1", 1));
+
+        OffloadOutcome outcome = run.run(settings(false, false), sessions,
+                stateStore, resolver, coordinator, true);
+
+        assertTrue("a user-initiated offload is not blocked by the nightly toggle",
+                outcome.enabled());
+        assertEquals(1, outcome.attempted());
+        assertEquals(1, transport.attempts());
+        assertEquals(SyncStatus.SYNCED, stateStore.get("session-1", 1).status());
+    }
+
+    @Test
+    public void manualRun_skipsAlreadySyncedPartsLikeTheNightlyRun() {
+        transport.script(verified());
+        stateStore.put(SyncRecord.synced("session-1", 1, AUDIO_SHA, 10L));
+        List<FinalizedSession> sessions = List.of(finalized("session-1", 1));
+
+        OffloadOutcome outcome = run.run(settings(false, false), sessions,
+                stateStore, resolver, coordinator, true);
+
+        assertEquals(0, outcome.attempted());
+        assertEquals(0, transport.attempts());
+        assertFalse(resolver.called);
+        assertEquals(SyncStatus.SYNCED, stateStore.get("session-1", 1).status());
+        assertNotNull(outcome);
+    }
+
+    @Test
     public void noUnsyncedParts_uploadsNothingAndNeverDiscovers() {
         transport.script(verified());
         stateStore.put(SyncRecord.synced("session-1", 1, AUDIO_SHA, 10L));

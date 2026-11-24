@@ -1,6 +1,7 @@
 package com.audio.lifelog.dashboard;
 
 import com.audio.lifelog.audiocapture.RecordingCodec;
+import com.audio.lifelog.audiocapture.SessionContext;
 
 import java.io.File;
 import java.time.Instant;
@@ -24,9 +25,17 @@ public final class FinalizedSession {
     private final long durationSeconds;
     private final long sizeBytes;
     private final RecordingCodec codec;
+    private final SessionContext context;
 
     FinalizedSession(File partFile, File metadataFile, String sessionId, int partNumber,
             String startIso, long durationSeconds, long sizeBytes, RecordingCodec codec) {
+        this(partFile, metadataFile, sessionId, partNumber, startIso, durationSeconds, sizeBytes,
+                codec, SessionContext.missing());
+    }
+
+    FinalizedSession(File partFile, File metadataFile, String sessionId, int partNumber,
+            String startIso, long durationSeconds, long sizeBytes, RecordingCodec codec,
+            SessionContext context) {
         this.partFile = Objects.requireNonNull(partFile, "partFile");
         this.metadataFile = Objects.requireNonNull(metadataFile, "metadataFile");
         this.sessionId = Objects.requireNonNull(sessionId, "sessionId");
@@ -36,6 +45,7 @@ public final class FinalizedSession {
         this.durationSeconds = durationSeconds;
         this.sizeBytes = sizeBytes;
         this.codec = Objects.requireNonNull(codec, "codec");
+        this.context = Objects.requireNonNull(context, "context");
     }
 
     public File partFile() {
@@ -75,6 +85,23 @@ public final class FinalizedSession {
     /** Authoritative codec/container from {@code RecordingStore.codecOf}, never the suffix. */
     public RecordingCodec codec() {
         return codec;
+    }
+
+    /** Optional context captured with the part; empty fields mean "not captured". */
+    public SessionContext context() {
+        return context;
+    }
+
+    public String networkName() {
+        return context.networkName();
+    }
+
+    public String orientationMode() {
+        return context.orientationMode();
+    }
+
+    public String batteryImpact() {
+        return context.batteryImpact();
     }
 
     public String timestampLabel() {

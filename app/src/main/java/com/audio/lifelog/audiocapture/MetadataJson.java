@@ -25,14 +25,33 @@ public final class MetadataJson {
         field(json, "sampleRateHz", Integer.toString(config.sampleRateHz()), false);
         field(json, "channels", Integer.toString(config.channelCount()), false);
         field(json, "bitrateBps", Integer.toString(config.bitrateBps()), false);
+        SessionContext context = metadata.context();
+        field(json, "networkName", quote(context.networkName()), false);
+        field(json, "orientationMode", quote(context.orientationMode()), false);
+        field(json, "batteryImpact", quote(context.batteryImpact()), false);
         json.append("\n}\n");
         return json.toString();
     }
 
     /** Reads a quoted string field from a serialized record for the storage codec seam. */
     public static String stringField(String json, String key) {
-        Matcher matcher = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"([^\"]*)\"")
-                .matcher(json);
+        return requireField(patternFor(key).matcher(json), key);
+    }
+
+    /**
+     * Reads an optional quoted string field. Returns {@code null} when the record predates the
+     * field or omits it, so callers can say "not captured" instead of inventing a value.
+     */
+    public static String optionalStringField(String json, String key) {
+        Matcher matcher = patternFor(key).matcher(json);
+        return matcher.find() ? matcher.group(1) : null;
+    }
+
+    private static Pattern patternFor(String key) {
+        return Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"([^\"]*)\"");
+    }
+
+    private static String requireField(Matcher matcher, String key) {
         if (!matcher.find()) {
             throw new IllegalArgumentException("missing string field " + key);
         }

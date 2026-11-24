@@ -3,6 +3,7 @@ package com.audio.lifelog.audiocapture;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.Objects;
 
 /**
  * Facts about one finalized part. The file size is read from the filesystem after the backend
@@ -20,10 +21,18 @@ public final class PartMetadata {
     private final int pauseCount;
     private final long fileSizeBytes;
     private final RecorderConfiguration configuration;
+    private final SessionContext context;
 
     public PartMetadata(String sessionId, int partNumber, long startEpochMillis,
             long endEpochMillis, ZoneId zone, long durationSeconds, int pauseCount,
             long fileSizeBytes, RecorderConfiguration configuration) {
+        this(sessionId, partNumber, startEpochMillis, endEpochMillis, zone, durationSeconds,
+                pauseCount, fileSizeBytes, configuration, SessionContext.missing());
+    }
+
+    public PartMetadata(String sessionId, int partNumber, long startEpochMillis,
+            long endEpochMillis, ZoneId zone, long durationSeconds, int pauseCount,
+            long fileSizeBytes, RecorderConfiguration configuration, SessionContext context) {
         this.sessionId = sessionId;
         this.partNumber = partNumber;
         this.startEpochMillis = startEpochMillis;
@@ -33,6 +42,7 @@ public final class PartMetadata {
         this.pauseCount = pauseCount;
         this.fileSizeBytes = fileSizeBytes;
         this.configuration = configuration;
+        this.context = Objects.requireNonNull(context, "context");
     }
 
     public String sessionId() {
@@ -57,6 +67,10 @@ public final class PartMetadata {
 
     public RecorderConfiguration configuration() {
         return configuration;
+    }
+
+    public SessionContext context() {
+        return context;
     }
 
     public String startIso() {
