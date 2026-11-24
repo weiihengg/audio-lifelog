@@ -71,7 +71,7 @@ public final class LifelogRuntime {
             AudioCaptureCoordinator audio, HapticCuePlayer haptics, Consumer<State> stateSink) {
         this.settings = Objects.requireNonNull(settings, "settings");
         this.machine = Objects.requireNonNull(machine, "machine");
-        this.fusion = new SensorFusionAdapter(source, machine);
+        this.fusion = new SensorFusionAdapter(source, machine, settings.deskTriggerMode());
         this.audio = Objects.requireNonNull(audio, "audio");
         this.haptics = Objects.requireNonNull(haptics, "haptics");
         this.stateSink = Objects.requireNonNull(stateSink, "stateSink");

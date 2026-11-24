@@ -1,6 +1,7 @@
 package com.audio.lifelog.debounce;
 
 import com.audio.lifelog.calibration.CalibrationThresholds;
+import com.audio.lifelog.settings.DeskTriggerMode;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,8 +19,15 @@ public final class DebounceStateMachine {
 
     /** A replacement must arrive strictly before this many seconds of suspension. */
     static final long DEBOUNCE_SECONDS = 30;
+    // Face-up desk rules (Build_v0.0.2 §3). Face-down limits stay with their single owner,
+    // CalibrationThresholds; these are the new face-up-only values.
+    static final double FACE_UP_LATERAL_LIMIT = 3.5;
+    static final double FACE_UP_LIGHT_MIN_LUX = 10.0;
+    static final double FACE_UP_VARIANCE_LIMIT = 0.03;
+    static final long FACE_UP_STILLNESS_WINDOW_SECONDS = 4;
 
     private final long debounceSeconds;
+    private final DeskTriggerMode mode;
     private State state = State.DISARMED;
     private long nowSeconds;
     private String currentSessionId;
@@ -29,13 +37,16 @@ public final class DebounceStateMachine {
     private int pauseCount;
     private long suspendedAtSecond;
     private boolean faceDown;
+    private boolean faceUp;
     private boolean covered;
     private boolean still;
+    private boolean lightAdequate;
+    private boolean lateralWithinLimit;
     private int sessionCounter;
 
-    /** The v0.0.1 behaviour: a 30-second window unless the user has chosen another. */
+    /** The v0.0.1 behaviour: face-down only, 30 s window. */
     public DebounceStateMachine() {
-        this(DEBOUNCE_SECONDS);
+        this(DEBOUNCE_SECONDS, DeskTriggerMode.FACE_DOWN_ONLY);
     }
 
     /**
@@ -43,10 +54,21 @@ public final class DebounceStateMachine {
      *                        settings repository is the only persistent owner of this value
      */
     public DebounceStateMachine(long debounceSeconds) {
+        this(debounceSeconds, DeskTriggerMode.FACE_DOWN_ONLY);
+    }
+
+    /**
+     * @param debounceSeconds the window from the one settings record; it governs face-up sessions
+     *                        exactly as it governs face-down sessions
+     * @param mode the desk-trigger mode from that same settings record; the single owner of the
+     *             face-up on/off choice, never duplicated in a second settings copy
+     */
+    public DebounceStateMachine(long debounceSeconds, DeskTriggerMode mode) {
         if (debounceSeconds <= 0) {
             throw new IllegalArgumentException("debounce window must be positive: " + debounceSeconds);
         }
         this.debounceSeconds = debounceSeconds;
+        this.mode = Objects.requireNonNull(mode, "mode");
     }
 
     public State state() {
@@ -86,19 +108,33 @@ public final class DebounceStateMachine {
         } else if (event instanceof OrientationEvent) {
             OrientationEvent orientation = (OrientationEvent) event;
             faceDown = orientation == OrientationEvent.FACE_DOWN;
-            // Losing face-down (or proximity) is the lift signal; losing stillness alone is not.
-            onPostureSignal(faceDown, true, recording);
+            faceUp = orientation == OrientationEvent.FACE_UP;
+            // Losing the mode's armed orientation (or its proximity state) is the lift signal;
+            // losing stillness, light or lateral calm alone is not: a brief shadow or tap is not a
+            // lift. Flipping to the other flat orientation is still a lift, in either mode.
+            boolean armedOrientation = mode == DeskTriggerMode.FACE_UP_DESK ? faceUp : faceDown;
+            onPostureSignal(armedOrientation, true, recording);
         } else if (event instanceof ProximityEvent) {
             ProximityEvent proximity = (ProximityEvent) event;
             covered = proximity == ProximityEvent.COVERED;
-            onPostureSignal(covered, true, recording);
+            // Face-down rests against a surface; face-up needs an unblocked sensor.
+            onPostureSignal(mode == DeskTriggerMode.FACE_UP_DESK ? !covered : covered,
+                    true, recording);
         } else if (event instanceof MotionVariance) {
             MotionVariance sample = (MotionVariance) event;
-            // Thresholds come from the single owner; see CalibrationThresholds.
-            still = sample.variance() < CalibrationThresholds.STILLNESS_VARIANCE_LIMIT
-                    && sample.windowSeconds()
-                            >= CalibrationThresholds.STILLNESS_WINDOW_SECONDS;
+            double varianceLimit = mode == DeskTriggerMode.FACE_UP_DESK
+                    ? FACE_UP_VARIANCE_LIMIT : CalibrationThresholds.STILLNESS_VARIANCE_LIMIT;
+            double windowSeconds = mode == DeskTriggerMode.FACE_UP_DESK
+                    ? FACE_UP_STILLNESS_WINDOW_SECONDS
+                    : CalibrationThresholds.STILLNESS_WINDOW_SECONDS;
+            still = sample.variance() < varianceLimit && sample.windowSeconds() >= windowSeconds;
             onPostureSignal(still, false, recording);
+        } else if (event instanceof AmbientLight) {
+            lightAdequate = ((AmbientLight) event).lux() >= FACE_UP_LIGHT_MIN_LUX;
+            onPostureSignal(lightAdequate, false, recording);
+        } else if (event instanceof LateralAcceleration) {
+            lateralWithinLimit = ((LateralAcceleration) event).magnitude() <= FACE_UP_LATERAL_LIMIT;
+            onPostureSignal(lateralWithinLimit, false, recording);
         }
 
         return recording.finish(state);
@@ -113,10 +149,10 @@ public final class DebounceStateMachine {
         }
     }
 
-    /** A fresh placement (IDLE) and a replacement (SUSPENDED) share the three-way trigger. */
+    /** A fresh placement (IDLE) and a replacement (SUSPENDED) share the mode's trigger guards. */
     private void evaluateTrigger(Recording recording) {
         if ((state != State.IDLE && state != State.SUSPENDED)
-                || !faceDown || !covered || !still) {
+                || !placementConfirmed()) {
             return;
         }
         if (state == State.SUSPENDED) {
@@ -124,6 +160,14 @@ public final class DebounceStateMachine {
         } else {
             startRecording(recording);
         }
+    }
+
+    /** Face-down and face-up are alternative rule sets, selected by the one settings mode. */
+    private boolean placementConfirmed() {
+        if (mode == DeskTriggerMode.FACE_UP_DESK) {
+            return faceUp && lateralWithinLimit && !covered && lightAdequate && still;
+        }
+        return faceDown && covered && still;
     }
 
     private void suspendRecording(Recording recording) {
@@ -174,8 +218,11 @@ public final class DebounceStateMachine {
 
     private void clearTrigger() {
         faceDown = false;
+        faceUp = false;
         covered = false;
         still = false;
+        lightAdequate = false;
+        lateralWithinLimit = false;
     }
 
     private void clearSession() {

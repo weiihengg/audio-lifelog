@@ -11,10 +11,12 @@ import java.util.Objects;
 import java.util.function.LongSupplier;
 
 /**
- * Fuses the three platform sensor streams into the {@link SensorReading} shape the fusion module
- * already consumes. One reading is emitted per platform sample once all three kinds have been
- * seen; each reading carries the latest values and the sample's timestamp, so a 2 Hz test script
- * and a real Android sensor callback cross exactly the same seam.
+ * Fuses the platform sensor streams into the {@link SensorReading} shape the fusion module
+ * already consumes. One reading is emitted per platform sample once all three posture kinds have
+ * been seen; each reading carries the latest values and the sample's timestamp, so a 2 Hz test
+ * script and a real Android sensor callback cross exactly the same seam. Lateral acceleration is
+ * derived from the same accelerometer vector; ambient light is an optional fourth stream whose
+ * latest value is carried, defaulting to 0 lux when the device has no light sensor.
  *
  * <p>Timestamps are relative to {@code originNanos} (elapsed-realtime nanoseconds captured when
  * the service starts). Android's sensor timestamp base is device-specific in principle; a device
@@ -28,6 +30,8 @@ public final class PostureSensorSampler implements SensorEventSource {
     private Double gravityZ;
     private Double proximityCm;
     private Double accelerationMagnitude;
+    private double lateralAcceleration;
+    private double ambientLux;
     private boolean accelerometerSeen;
     private boolean gravitySeen;
     private boolean proximitySeen;
@@ -44,6 +48,7 @@ public final class PostureSensorSampler implements SensorEventSource {
         }
         accelerationMagnitude = Math.sqrt(values[0] * values[0]
                 + values[1] * values[1] + values[2] * values[2]);
+        lateralAcceleration = Math.sqrt(values[0] * values[0] + values[1] * values[1]);
         accelerometerSeen = true;
         emit(timestampNanos);
     }
@@ -67,6 +72,14 @@ public final class PostureSensorSampler implements SensorEventSource {
         emit(timestampNanos);
     }
 
+    /** Ambient light in lux; the latest value is carried into every posture reading. */
+    public synchronized void onLight(float[] values) {
+        if (values == null || values.length < 1) {
+            return;
+        }
+        ambientLux = values[0];
+    }
+
     /** Current domain time in whole seconds, used to tick the debounce on cancellation. */
     public synchronized long nowSeconds() {
         long elapsed = Math.max(0L, nowNanos.getAsLong() - originNanos);
@@ -88,7 +101,8 @@ public final class PostureSensorSampler implements SensorEventSource {
             return;
         }
         double seconds = Math.max(0.0, (timestampNanos - originNanos) / 1_000_000_000.0);
-        pending.addLast(SensorReading.at(seconds, gravityZ, proximityCm, accelerationMagnitude));
+        pending.addLast(SensorReading.at(seconds, gravityZ, proximityCm, accelerationMagnitude,
+                lateralAcceleration, ambientLux));
         accelerometerSeen = false;
         gravitySeen = false;
         proximitySeen = false;

@@ -427,3 +427,22 @@ Bounded claims and what is still missing:
    tonight's flow, so the build proceeded without re-opening the canonical state-model decision;
    no ticket 01-08 or 10 file was modified.
 
+## Face-up desk mode (AUD-002-02)
+
+The desk-trigger mode in the one settings record is the only owner of the face-up choice.
+`FACE_DOWN_ONLY` (default) keeps the v0.0.1 rules unchanged: gravity Z <= -8.5 m/s^2, proximity
+NEAR/0.0 cm and variance < 0.05 m/s^2 over at least 3.0 s. `FACE_UP_DESK` substitutes a complete
+rule set: gravity Z >= +8.5 m/s^2, lateral acceleration <= 3.5 m/s^2, proximity FAR/unblocked,
+light >= 10 lux and variance < 0.03 m/s^2 continuously for at least 4.0 s. Light and lateral values
+flow from `TYPE_LIGHT` and the accelerometer through `PostureSensorSampler` into `SensorReading`;
+a device with no light sensor reports 0 lux and therefore cannot satisfy the face-up guard.
+Pause/resume/finalize uses the same settings-selected debounce window (15/30/60 s) in both modes,
+and the recorder/haptic effects are identical.
+
+The face-up guard values are injected as domain events (`OrientationEvent.FACE_UP`,
+`LateralAcceleration`, `AmbientLight`, `ProximityEvent.EXPOSED`, `MotionVariance`), so each is
+independently observable at the pure `DebounceStateMachine.onEvent` seam. `FaceUpDeskModeTest`,
+`FaceUpFusionTest` and `FaceUpSettingsWiringTest` are JVM-only observations — no device or
+emulator, no real sensor, no real light value was measured. The face-down stillness-wait conflict
+(3.0 s in the spec vs 5 s in INTENT.md) remains a human decision; no face-down constant changed.
+
