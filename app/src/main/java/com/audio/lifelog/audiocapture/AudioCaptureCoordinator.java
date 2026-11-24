@@ -1,6 +1,7 @@
 package com.audio.lifelog.audiocapture;
 
 import com.audio.lifelog.debounce.RecorderCommand;
+import com.audio.lifelog.settings.DeskTriggerMode;
 
 import java.io.File;
 import java.io.IOException;
@@ -22,6 +23,13 @@ public final class AudioCaptureCoordinator {
     private final RecorderBackend backend;
     private final RecorderConfiguration configuration;
     private final RecordingClock clock;
+    /**
+     * The mode from the one settings record that also builds the trigger; this coordinator holds
+     * only the value handed to it, never a second reader of preferences and never a literal.
+     */
+    private final DeskTriggerMode triggerMode;
+    /** Platform facts sampled at finalization; never a domain decision. */
+    private final ContextTagSource contextTags;
 
     private String sessionId;
     private int partNumber;
@@ -35,11 +43,14 @@ public final class AudioCaptureCoordinator {
     private PartMetadata lastFinalized;
 
     public AudioCaptureCoordinator(RecordingStore store, RecorderBackend backend,
-            RecorderConfiguration configuration, RecordingClock clock) {
+            RecorderConfiguration configuration, RecordingClock clock, DeskTriggerMode triggerMode,
+            ContextTagSource contextTags) {
         this.store = Objects.requireNonNull(store, "store");
         this.backend = Objects.requireNonNull(backend, "backend");
         this.configuration = Objects.requireNonNull(configuration, "configuration");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.triggerMode = Objects.requireNonNull(triggerMode, "triggerMode");
+        this.contextTags = Objects.requireNonNull(contextTags, "contextTags");
     }
 
     /** The domain's recorder commands, including the session id they were emitted for. */
@@ -132,9 +143,13 @@ public final class AudioCaptureCoordinator {
         } catch (IOException e) {
             throw new UncheckedIOException("cannot size " + currentPart, e);
         }
+        // The only production PartMetadata construction: compose the three context tags here, at
+        // the file-commit boundary, so a real recording can never persist the missing defaults.
+        SessionContext context = SessionContext.of(
+                contextTags.networkName(), triggerMode.name(), contextTags.batteryImpact());
         lastFinalized = new PartMetadata(sessionId, partNumber, partStartMillis, now, clock.zone(),
                 TimeUnit.MILLISECONDS.toSeconds(partActiveMillis), pauseCount, fileSize,
-                configuration);
+                configuration, context);
         try {
             store.writeMetadataAtomic(currentPart, MetadataJson.serialize(lastFinalized));
         } catch (IOException e) {

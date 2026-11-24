@@ -35,3 +35,25 @@ and task-7 seams already in the tree, fix the seams below before any test is wri
    factory overridden by a local test subclass. No emulator, touch screen or rendered pixels.
 
 No new Robolectric suite is added, so the README's host-shim inventory stays unchanged.
+
+## Addendum — context-tag producer fix (same ticket, QA criterion 3)
+
+The fixing brief fixes the two seams below before any new test is written; they are the only
+boundaries the new tests touch.
+
+A. `AudioCaptureCoordinator` + new `ContextTagSource` + existing `RecordingStore`/`MetadataJson`
+   (JVM). A test double supplies the platform strings; the production coordinator remains the
+   **only** production `PartMetadata` construction, composes `SessionContext` from them, serialises
+   through the real `MetadataJson` and writes the companion JSON through the real `RecordingStore`.
+   Catches: real recordings no longer persist blank tags. Misses: the Android permission/battery
+   source (covered by B).
+B. `AndroidContextTagSource` over the existing `WifiSsidReader`/`PermissionChecks` path and
+   `BatteryManager.isCharging()` (Robolectric). Driven through the real
+   `LifelogForegroundService` composition, so a companion JSON read off the service's own
+   `filesDir` proves the end-to-end production path. Catches: SSID when location is granted and
+   Wi-Fi reports a real name, the explicit sentinel otherwise, the defined charging label, and
+   that no location permission is requested while the filter is off. Misses: real device Wi-Fi and
+   battery hardware — no device evidence is claimed.
+
+Orientation is read from the same immutable `Settings` record that builds the trigger's
+`DebounceStateMachine`/`SensorFusionAdapter` in `newRuntime()`; no literal and no second owner.
