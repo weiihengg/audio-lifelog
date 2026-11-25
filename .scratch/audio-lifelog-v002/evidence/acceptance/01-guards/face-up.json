@@ -1,0 +1,1 @@
+{"stage":"01-guards","scenario":"face-up","guardedState":"FACE_UP_DESK","commands":["START","PAUSE","STOP"],"finalState":"IDLE","eventCount":10,"metadataWrites":1}
