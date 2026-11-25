@@ -75,6 +75,15 @@
     <string name="settings_auto_update">Check for updates on launch</string>
     <string name="settings_auto_update_hint">Checks are silent when offline.</string>
 
+    <!-- v0.0.3 event log viewer and export: plain language, no placeholder content. -->
+    <string name="open_event_log">Event log</string>
+    <string name="event_log_retention">Newest first</string>
+    <string name="empty_events">No events recorded yet</string>
+    <string name="export_events">Export log</string>
+    <string name="export_title">Exported event log</string>
+    <string name="export_status_idle">Nothing exported yet.</string>
+    <string name="export_status_done">Exported %1$d events to %2$s.</string>
+
     <string-array name="desk_modes">
         <item>@string/settings_desk_mode_face_down</item>
         <item>@string/settings_desk_mode_face_up</item>
