@@ -60,6 +60,7 @@ public final class SettingsActivity extends Activity {
     private EditText workstationHost;
     private EditText workstationPort;
     private Spinner retention;
+    private EditText preSharedToken;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -79,6 +80,7 @@ public final class SettingsActivity extends Activity {
         workstationHost = findViewById(R.id.workstation_host_input);
         workstationPort = findViewById(R.id.workstation_port_input);
         retention = findViewById(R.id.retention_spinner);
+        preSharedToken = findViewById(R.id.pre_shared_token_input);
 
         render(repository.load());
         attachListeners();
@@ -96,6 +98,7 @@ public final class SettingsActivity extends Activity {
         workstationHost.setText(workstation.host());
         workstationPort.setText(workstation.port() == 0 ? "" : Integer.toString(workstation.port()));
         retention.setSelection(settings.retentionPolicy().ordinal());
+        preSharedToken.setText(settings.preSharedToken());
     }
 
     private void attachListeners() {
@@ -162,6 +165,7 @@ public final class SettingsActivity extends Activity {
         allowedSsids.addTextChangedListener(onText);
         workstationHost.addTextChangedListener(onText);
         workstationPort.addTextChangedListener(onText);
+        preSharedToken.addTextChangedListener(onText);
     }
 
     /** Commits the whole snapshot in one transaction; the repository is the only owner. */
@@ -176,7 +180,8 @@ public final class SettingsActivity extends Activity {
                 .nightlySyncEnabled(nightlySync.isChecked())
                 .debounceWindow(debounceFromCheckedId(debounceGroup.getCheckedRadioButtonId()))
                 .retentionPolicy(retentionFrom(retention.getSelectedItemPosition()))
-                .workstation(readWorkstation(current.workstation()));
+                .workstation(readWorkstation(current.workstation()))
+                .preSharedToken(preSharedToken.getText().toString());
         Settings updated = builder.build();
         repository.save(updated);
         // Only Wi-Fi edits need to reach a live session. Initial render callbacks and unrelated

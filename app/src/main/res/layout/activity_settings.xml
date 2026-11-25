@@ -124,5 +124,18 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:entries="@array/retention_options" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/settings_token_label" />
+
+        <EditText
+            android:id="@+id/pre_shared_token_input"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/settings_pre_shared_token"
+            android:inputType="textPassword" />
     </LinearLayout>
 </ScrollView>

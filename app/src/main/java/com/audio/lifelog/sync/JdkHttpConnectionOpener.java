@@ -1,0 +1,79 @@
+package com.audio.lifelog.sync;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Objects;
+
+/** The one real HTTP adapter: JDK/Android HttpURLConnection, no third-party SDK. */
+public final class JdkHttpConnectionOpener implements HttpConnectionOpener {
+    @Override
+    public HttpConnection open(String url) throws IOException {
+        return new JdkHttpConnection((HttpURLConnection) new URL(url).openConnection());
+    }
+
+    private static final class JdkHttpConnection implements HttpConnection {
+        private final HttpURLConnection delegate;
+
+        private JdkHttpConnection(HttpURLConnection delegate) {
+            this.delegate = Objects.requireNonNull(delegate, "delegate");
+        }
+
+        @Override
+        public void setRequestMethod(String method) throws IOException {
+            delegate.setRequestMethod(method);
+        }
+
+        @Override
+        public void setRequestProperty(String name, String value) {
+            delegate.setRequestProperty(name, value);
+        }
+
+        @Override
+        public void setFixedLengthStreamingMode(int length) {
+            delegate.setFixedLengthStreamingMode(length);
+        }
+
+        @Override
+        public void setDoOutput(boolean value) {
+            delegate.setDoOutput(value);
+        }
+
+        @Override
+        public void setConnectTimeout(int millis) {
+            delegate.setConnectTimeout(millis);
+        }
+
+        @Override
+        public void setReadTimeout(int millis) {
+            delegate.setReadTimeout(millis);
+        }
+
+        @Override
+        public OutputStream getOutputStream() throws IOException {
+            return delegate.getOutputStream();
+        }
+
+        @Override
+        public int getResponseCode() throws IOException {
+            return delegate.getResponseCode();
+        }
+
+        @Override
+        public InputStream getInputStream() throws IOException {
+            return delegate.getInputStream();
+        }
+
+        @Override
+        public InputStream getErrorStream() {
+            return delegate.getErrorStream();
+        }
+
+        @Override
+        public void disconnect() {
+            delegate.disconnect();
+        }
+    }
+}

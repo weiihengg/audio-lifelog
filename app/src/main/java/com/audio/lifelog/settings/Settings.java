@@ -17,7 +17,8 @@ public final class Settings {
             DebounceWindow.SECONDS_30,
             true,
             WorkstationAddress.automatic(),
-            RetentionPolicy.PURGE_AFTER_48_HOURS);
+            RetentionPolicy.PURGE_AFTER_48_HOURS,
+            "");
 
     private final DeskTriggerMode deskTriggerMode;
     private final boolean wifiFilterEnabled;
@@ -27,11 +28,13 @@ public final class Settings {
     private final boolean nightlySyncEnabled;
     private final WorkstationAddress workstation;
     private final RetentionPolicy retentionPolicy;
+    private final String preSharedToken;
 
     private Settings(DeskTriggerMode deskTriggerMode, boolean wifiFilterEnabled,
             List<String> allowedSsids, boolean transitInhibitEnabled,
             DebounceWindow debounceWindow, boolean nightlySyncEnabled,
-            WorkstationAddress workstation, RetentionPolicy retentionPolicy) {
+            WorkstationAddress workstation, RetentionPolicy retentionPolicy,
+            String preSharedToken) {
         this.deskTriggerMode = deskTriggerMode;
         this.wifiFilterEnabled = wifiFilterEnabled;
         this.allowedSsids = allowedSsids;
@@ -40,6 +43,7 @@ public final class Settings {
         this.nightlySyncEnabled = nightlySyncEnabled;
         this.workstation = workstation;
         this.retentionPolicy = retentionPolicy;
+        this.preSharedToken = preSharedToken;
     }
 
     public static Settings defaults() {
@@ -83,6 +87,11 @@ public final class Settings {
         return retentionPolicy;
     }
 
+    /** Local pre-shared token; empty means sync is not configured and must fail closed. */
+    public String preSharedToken() {
+        return preSharedToken;
+    }
+
     public Builder toBuilder() {
         return new Builder(this);
     }
@@ -97,6 +106,7 @@ public final class Settings {
         private boolean nightlySyncEnabled;
         private WorkstationAddress workstation;
         private RetentionPolicy retentionPolicy;
+        private String preSharedToken;
 
         private Builder(Settings source) {
             this.deskTriggerMode = source.deskTriggerMode;
@@ -107,6 +117,7 @@ public final class Settings {
             this.nightlySyncEnabled = source.nightlySyncEnabled;
             this.workstation = source.workstation;
             this.retentionPolicy = source.retentionPolicy;
+            this.preSharedToken = source.preSharedToken;
         }
 
         public Builder deskTriggerMode(DeskTriggerMode value) {
@@ -149,10 +160,15 @@ public final class Settings {
             return this;
         }
 
+        public Builder preSharedToken(String value) {
+            this.preSharedToken = Objects.requireNonNull(value, "preSharedToken");
+            return this;
+        }
+
         public Settings build() {
             return new Settings(deskTriggerMode, wifiFilterEnabled, allowedSsids,
                     transitInhibitEnabled, debounceWindow, nightlySyncEnabled, workstation,
-                    retentionPolicy);
+                    retentionPolicy, preSharedToken);
         }
     }
 }

@@ -260,9 +260,10 @@ baseline while they are still active:
    `AndroidMediaPlayerControlTest`, `AuditDashboardActivityTest`, `SettingsActivityTest`,
    `SharedPreferencesSettingsRepositoryTest`, `SettingsDebounceWiringTest`,
    `SettingsDomainWiringTest`, `TransitGuardFrameworkTest`, `ActivityRecognitionProducerTest`,
-   `WifiNetworkObserverTest` and `WifiWhitelistFrameworkTest`.
+   `WifiNetworkObserverTest`, `WifiWhitelistFrameworkTest` and
+   `SharedPreferencesSyncStateStoreTest`.
    This aarch64 host has no Conscrypt JNI build, so Robolectric falls back to BouncyCastle.
-   Remove all seventeen annotations when Robolectric runs on a host with a usable Conscrypt JNI
+   Remove all eighteen annotations when Robolectric runs on a host with a usable Conscrypt JNI
    (x86_64, or an aarch64 JNI build); re-run the full suite and compare results before trusting
    TLS/provider-dependent behaviour.
 3. **`QEMU_LD_PREFIX`** — exported in the Build section above. It supplies an amd64 sysroot so
@@ -610,4 +611,35 @@ The service-type spelling difference between the spec's decision and User Story
 20 is recorded in `.scratch/audio-lifelog-v002/build-summaries/05-service-type-notation-decision.md`;
 the single-digest-versus-per-file-checksum ambiguity is recorded in
 `05-digest-scope-decision.md`.
+
+## Sync transport seam (AUD-002-06)
+
+`com.audio.lifelog.sync` is the phone-side delivery path; every Android entry point lives in
+`app/src/main`, not only in tests. `SyncTransport.upload(UploadRequest)` is the abstract client
+seam. `HttpSyncTransport` is the one production adapter: a multipart POST to
+`/api/v1/sessions/upload` with `X-Lifelog-Token`, `X-Lifelog-SHA256` (audio),
+`X-Lifelog-Metadata-SHA256` (companion JSON) and `X-Lifelog-Session-ID`. Only a 200 response with
+`{"status":"verified","sha256":"<computed audio digest>"}` can move a part to `SYNCED`; a
+mismatched digest, any other response, a timeout or a 5xx after the bounded retry budget marks it
+`FAILED`. The state is persisted per finalized part by `SharedPreferencesSyncStateStore` so the
+badge and pruning tickets can read it after a process restart.
+
+`SyncCoordinator` owns target resolution, per-file SHA-256, bounded retry (three attempts, linear
+backoff, timeout and 5xx only) and state mutation. It takes the whole `Settings` record: the
+default workstation address is `AUTO_MDNS`, a manual host/port overrides discovery, and the
+pre-shared token defaults to empty so an unconfigured device fails closed. The local pre-shared
+token, workstation address and 48-hour retention all live in the same settings record and screen.
+The `INTERNET` permission is declared for this local-network path only; no account, analytics,
+telemetry or proprietary SDK is introduced, and no permission is requested at runtime for it.
+The mDNS resolver itself belongs to the next ticket.
+
+Evidence is JVM/Robolectric only: `SyncCoordinatorTest` uses a fake transport at the public seam
+(retries, timeout, 5xx, hash mismatch, 200 state mutation, metadata integrity);
+`HttpSyncTransportTest` observes the production adapter through a fake HTTP connection;
+`SharedPreferencesSyncStateStoreTest` is a Robolectric observation of durable state. No phone,
+router, live workstation or device result is claimed. The source conflicts (INTERNET declaration
+versus ticket 01's earlier test wording; per-file checksum versus the single-digest receiver
+contract; durable state store versus the spec's "update of metadata to SYNCED" wording) are quoted verbatim in
+`.scratch/audio-lifelog-v002/build-summaries/06-internet-permission-decision.md`,
+`06-digest-scope-decision.md` and `06-sync-state-location-decision.md` and left to a human.
 
