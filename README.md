@@ -260,10 +260,10 @@ baseline while they are still active:
    `AndroidMediaPlayerControlTest`, `AuditDashboardActivityTest`, `SettingsActivityTest`,
    `SharedPreferencesSettingsRepositoryTest`, `SettingsDebounceWiringTest`,
    `SettingsDomainWiringTest`, `TransitGuardFrameworkTest`, `ActivityRecognitionProducerTest`,
-   `WifiNetworkObserverTest`, `WifiWhitelistFrameworkTest` and
+   `AndroidContextTagSourceTest`, `WifiNetworkObserverTest`, `WifiWhitelistFrameworkTest` and
    `SharedPreferencesSyncStateStoreTest`.
    This aarch64 host has no Conscrypt JNI build, so Robolectric falls back to BouncyCastle.
-   Remove all eighteen annotations when Robolectric runs on a host with a usable Conscrypt JNI
+   Remove all nineteen annotations when Robolectric runs on a host with a usable Conscrypt JNI
    (x86_64, or an aarch64 JNI build); re-run the full suite and compare results before trusting
    TLS/provider-dependent behaviour.
 3. **`QEMU_LD_PREFIX`** — exported in the Build section above. It supplies an amd64 sysroot so
@@ -732,4 +732,36 @@ workstation or wall-clock wait was used. The brief's "Decision 5 / stories 33–
 changed `SYNCED` semantics are quoted verbatim in
 `.scratch/audio-lifelog-v002/build-summaries/09-spec-pointer-decision.md` and
 `09-synced-transition-decision.md`; see `docs/adr/0006-retention-pruning.md`.
+
+## End-to-end acceptance run (AUD-002-10)
+
+One deterministic command runs the whole v0.0.2 chain and writes real artifacts:
+
+```bash
+cd "<this worktree>"
+./scripts/acceptance-v002.sh
+```
+
+It asserts the zero-bloat defaults and dependency set first, drives face-down, face-up, transit and
+network-filter guards through the pure domain seam, carries one unsynced finalized part through
+`NightlyOffloadRun` into an on-disk upload bundle, posts those exact bytes to the real ingestion
+ASGI app (the production `SubprocessVerificationRunner` and cached `tiny` Whisper model produce a
+timestamped transcript), consumes that receiver receipt through `SyncCoordinator` and checks the
+dashboard badge changes Pending → Synced. It then re-runs the full Gradle gate and full Python
+suite. Every stage writes a log and JSON trace under
+`.scratch/audio-lifelog-v002/evidence/acceptance/`; `acceptance-report.json` aggregates the checks
+and prints the device-only gaps. The committed speech fixture
+`app/src/test/resources/acceptance/part01.opus` was generated once with
+`bash scripts/make-verification-fixture.sh app/src/test/resources/acceptance/part01.opus` and
+committed; the harness copies that fixed file rather than re-synthesising it. It is a host
+ffmpeg/flite artifact, not an Android `MediaRecorder` recording.
+
+Evidence boundary: JVM/Robolectric framework observations plus an **in-process ASGI** receiver
+with real local inference. No device, live socket, router, mDNS responder, workstation on the LAN,
+cloud account or proprietary SDK is used or claimed. Real sensors, real mDNS, a real Wi-Fi SSID
+and permission dialogs, real WorkManager dispatch and a real phone-to-workstation transfer remain
+device-only; the exact commands to close each are in the script's final output and in
+`.scratch/audio-lifelog-v002/build-summaries/10.md`. The standalone Python suite does not
+discover the acceptance relay (`tests/acceptance_chain.py` is not named `test_*.py`), so
+`python3 -m unittest discover -s tests -v` stays self-contained.
 

@@ -1,0 +1,1 @@
+{"stage":"01-guards","scenario":"network-filter","guardedState":"Campus->Guest","commands":["START","PAUSE","STOP"],"finalState":"IDLE","eventCount":14,"metadataWrites":1}

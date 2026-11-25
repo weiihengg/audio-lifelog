@@ -1,0 +1,68 @@
+test_advertisement_disabled_never_registers (test_ingestion_server.AdvertisementSeamTest) ... ok
+test_app_uses_the_production_registrar_by_default (test_ingestion_server.AdvertisementSeamTest) ... ok
+test_startup_registers_and_shutdown_closes_once (test_ingestion_server.AdvertisementSeamTest) ... ok
+test_main_refuses_to_start_without_a_token (test_ingestion_server.CliTest) ... ingestion: configuration error: a local pre-shared token is required (LIFELOG_TOKEN)
+ok
+test_main_starts_uvicorn_on_the_configured_local_port (test_ingestion_server.CliTest) ... ingestion: listening on 127.0.0.1:9123
+ok
+test_from_env_reads_local_configuration_only (test_ingestion_server.ConfigurationTest) ... ok
+test_missing_token_fails_closed (test_ingestion_server.ConfigurationTest) ... ok
+test_dispatch_failure_does_not_fail_a_verified_upload (test_ingestion_server.DispatchSeamTest) ... ingestion: transcription dispatch failed: no model available
+ok
+test_malformed_metadata_leaves_no_staged_audio (test_ingestion_server.DispatchSeamTest) ... ok
+test_rejected_upload_never_dispatches (test_ingestion_server.DispatchSeamTest) ... ok
+test_valid_upload_dispatches_the_staged_audio_with_its_digest (test_ingestion_server.DispatchSeamTest) ... ingestion: transcript ready at /home/ubuntu/.hermes/profiles/senior-coder/cache/scratch/tmpajsdbiyx/staging/session-1/transcript.json
+ok
+test_app_wires_the_real_runner_when_none_is_injected (test_ingestion_server.SubprocessRunnerTest) ... ingestion: transcript ready at /home/ubuntu/.hermes/profiles/senior-coder/cache/scratch/tmpvdjc96ea/transcripts/session-4-20261125T040640.677994Z.json
+ok
+test_failed_verifier_raises_dispatch_error_and_writes_no_transcript (test_ingestion_server.SubprocessRunnerTest) ... ok
+test_runner_invokes_verify_audio_with_json_and_writes_timestamped_transcript (test_ingestion_server.SubprocessRunnerTest) ... ok
+test_digest_mismatch_is_rejected_with_400_and_stages_nothing (test_ingestion_server.UploadContractTest) ... ok
+test_missing_metadata_part_is_rejected_with_400 (test_ingestion_server.UploadContractTest) ... ok
+test_missing_token_is_rejected_with_401 (test_ingestion_server.UploadContractTest) ... ok
+test_unsafe_session_id_is_rejected_with_400 (test_ingestion_server.UploadContractTest) ... ok
+test_valid_upload_is_staged_and_verified_before_acknowledgement (test_ingestion_server.UploadContractTest) ... ingestion: transcript ready at /home/ubuntu/.hermes/profiles/senior-coder/cache/scratch/tmp_loeqk1u/staging/session-1/transcript.json
+ok
+test_wrong_token_is_rejected_with_401_and_stages_nothing (test_ingestion_server.UploadContractTest) ... ok
+test_missing_zeroconf_is_a_documented_graceful_skip (test_ingestion_server.ZeroconfRegistrarTest) ... ingestion: zeroconf unavailable (No module named 'zeroconf'); mDNS advertisement skipped. Install requirements-ingestion.txt to enable it.
+ok
+test_registers_the_agreed_service_type_and_port (test_ingestion_server.ZeroconfRegistrarTest) ... ok
+test_json_flag_kept_and_unrequested_tuning_flags_removed (test_verify_audio.CliSurfaceTest) ... usage: python3 -m unittest [-h] [--model MODEL] [--json] audio
+python3 -m unittest: error: unrecognized arguments: --device value
+usage: python3 -m unittest [-h] [--model MODEL] [--json] audio
+python3 -m unittest: error: unrecognized arguments: --compute-type value
+ok
+test_probe_generated_opus_reports_input_rate_and_packets (test_verify_audio.ContainerProbeTest) ... ok
+test_probe_reads_codec_from_bytes_not_the_filename (test_verify_audio.ContainerProbeTest) ... ok
+test_gap_between_packets_is_reported_with_timestamps (test_verify_audio.DroppedFrameTest) ... ok
+test_no_gap_for_contiguous_packets (test_verify_audio.DroppedFrameTest) ... ok
+test_opus_head_input_rate_parsed_from_hexdump (test_verify_audio.DroppedFrameTest) ... ok
+test_packet_without_positive_duration_is_excluded (test_verify_audio.DroppedFrameTest) ... ok
+test_packets_are_considered_in_pts_order (test_verify_audio.DroppedFrameTest) ... ok
+test_small_jitter_within_tolerance_is_not_a_drop (test_verify_audio.DroppedFrameTest) ... ok
+test_unknown_opus_head_layout_raises_instead_of_returning_zero (test_verify_audio.DroppedFrameTest) ... ok
+test_unspecified_opus_head_rate_is_data_not_an_unknown_layout (test_verify_audio.DroppedFrameTest) ... ok
+test_backend_maps_model_output_into_domain_types (test_verify_audio.FasterWhisperBackendTest) ... ok
+test_model_loader_receives_model_device_and_compute_type (test_verify_audio.FasterWhisperBackendTest) ... ok
+test_reported_vad_filter_matches_value_passed_to_call (test_verify_audio.FasterWhisperBackendTest) ... ok
+test_segment_without_words_is_kept (test_verify_audio.FasterWhisperBackendTest) ... ok
+test_transcribe_enables_vad_and_word_timestamps (test_verify_audio.FasterWhisperBackendTest) ... ok
+test_cli_json_reports_timestamped_segments_and_confidence (test_verify_audio.FixtureEndToEndTest) ... ok
+test_cli_runs_generated_opus_fixture_without_api_key (test_verify_audio.FixtureEndToEndTest) ... ok
+test_real_faster_whisper_transcribes_the_spoken_fixture (test_verify_audio.FixtureEndToEndTest) ... ok
+test_missing_opus_head_extradata_fails_loudly_at_the_probe (test_verify_audio.ProbeSourceTest) ... ok
+test_probe_uses_injected_ffprobe_documents (test_verify_audio.ProbeSourceTest) ... ok
+test_unknown_opus_head_layout_fails_loudly_at_the_probe (test_verify_audio.ProbeSourceTest) ... ok
+test_average_confidence_is_none_without_words (test_verify_audio.ReportTest) ... ok
+test_average_confidence_weights_words_not_segments (test_verify_audio.ReportTest) ... ok
+test_build_report_carries_duration_drops_and_confidence (test_verify_audio.ReportTest) ... ok
+test_json_report_roundtrips (test_verify_audio.ReportTest) ... ok
+test_render_text_formats_the_canonical_dict (test_verify_audio.ReportTest) ... ok
+test_run_verification_wires_probe_and_backend (test_verify_audio.ReportTest) ... ok
+test_text_output_contains_all_four_required_sections (test_verify_audio.ReportTest) ... ok
+test_text_output_marks_missing_confidence_as_na (test_verify_audio.ReportTest) ... ok
+
+----------------------------------------------------------------------
+Ran 52 tests in 9.123s
+
+OK
