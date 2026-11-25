@@ -24,6 +24,9 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
     private static final String KEY_HOST = "workstation_host";
     private static final String KEY_PORT = "workstation_port";
     private static final String KEY_RETENTION = "retention_hours";
+    private static final String KEY_CHUNK = "chunk_duration_minutes";
+    private static final String KEY_WIFI_AUTO_ARM = "wifi_auto_arm_on_rejoin";
+    private static final String KEY_AUTO_UPDATE = "auto_check_updates_on_launch";
 
     private final SharedPreferences prefs;
 
@@ -76,6 +79,12 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
         }
         builder.retentionPolicy(RetentionPolicy.fromHours(
                 prefs.getInt(KEY_RETENTION, RetentionPolicy.PURGE_AFTER_48_HOURS.hours())));
+        builder.chunkDuration(ChunkDuration.fromMinutes(
+                prefs.getInt(KEY_CHUNK, Settings.defaults().chunkDurationMinutes())));
+        builder.wifiAutoArmOnRejoin(prefs.getBoolean(KEY_WIFI_AUTO_ARM,
+                Settings.defaults().wifiAutoArmOnRejoin()));
+        builder.autoCheckUpdatesOnLaunch(prefs.getBoolean(KEY_AUTO_UPDATE,
+                Settings.defaults().autoCheckUpdatesOnLaunch()));
         return builder.build();
     }
 
@@ -93,7 +102,10 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
                 .putBoolean(KEY_WORKSTATION_AUTO, workstation.autoMdns())
                 .putString(KEY_HOST, workstation.host())
                 .putInt(KEY_PORT, workstation.port())
-                .putInt(KEY_RETENTION, settings.retentionPolicy().hours());
+                .putInt(KEY_RETENTION, settings.retentionPolicy().hours())
+                .putInt(KEY_CHUNK, settings.chunkDurationMinutes())
+                .putBoolean(KEY_WIFI_AUTO_ARM, settings.wifiAutoArmOnRejoin())
+                .putBoolean(KEY_AUTO_UPDATE, settings.autoCheckUpdatesOnLaunch());
         if (!editor.commit()) {
             throw new IllegalStateException("Failed to persist settings");
         }

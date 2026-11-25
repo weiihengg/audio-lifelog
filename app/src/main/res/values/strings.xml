@@ -63,6 +63,18 @@
     <string name="settings_retention_48">48 hours</string>
     <string name="settings_retention_manual">Manual only</string>
 
+    <!-- v0.0.3 settings: all three defaults are unchanged zero-bloat choices. -->
+    <string name="settings_chunk_label">Recording chunk length</string>
+    <string name="settings_chunk_30">30 min</string>
+    <string name="settings_chunk_60">60 min</string>
+    <string name="settings_chunk_off">Off</string>
+
+    <string name="settings_wifi_auto_arm">Auto-arm when rejoining an allowed Wi-Fi network</string>
+    <string name="settings_wifi_auto_arm_hint_on">Applies only when you reconnect to a network in the whitelist.</string>
+    <string name="settings_wifi_auto_arm_hint_off">Requires the Wi-Fi whitelist filter to be on.</string>
+    <string name="settings_auto_update">Check for updates on launch</string>
+    <string name="settings_auto_update_hint">Checks are silent when offline.</string>
+
     <string-array name="desk_modes">
         <item>@string/settings_desk_mode_face_down</item>
         <item>@string/settings_desk_mode_face_up</item>

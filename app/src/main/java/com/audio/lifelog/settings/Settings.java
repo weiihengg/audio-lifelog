@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Immutable snapshot of every v0.0.2 user preference. The default instance is the zero-bloat
+ * Immutable snapshot of every user preference. The default instance is the zero-bloat
  * configuration: no network, location or activity permission is needed to start desk capture.
  */
 public final class Settings {
@@ -17,7 +17,10 @@ public final class Settings {
             DebounceWindow.SECONDS_30,
             true,
             WorkstationAddress.automatic(),
-            RetentionPolicy.PURGE_AFTER_48_HOURS);
+            RetentionPolicy.PURGE_AFTER_48_HOURS,
+            ChunkDuration.DEFAULT,
+            false,
+            true);
 
     private final DeskTriggerMode deskTriggerMode;
     private final boolean wifiFilterEnabled;
@@ -27,11 +30,16 @@ public final class Settings {
     private final boolean nightlySyncEnabled;
     private final WorkstationAddress workstation;
     private final RetentionPolicy retentionPolicy;
+    private final ChunkDuration chunkDuration;
+    private final boolean wifiAutoArmOnRejoin;
+    private final boolean autoCheckUpdatesOnLaunch;
 
     private Settings(DeskTriggerMode deskTriggerMode, boolean wifiFilterEnabled,
             List<String> allowedSsids, boolean transitInhibitEnabled,
             DebounceWindow debounceWindow, boolean nightlySyncEnabled,
-            WorkstationAddress workstation, RetentionPolicy retentionPolicy) {
+            WorkstationAddress workstation, RetentionPolicy retentionPolicy,
+            ChunkDuration chunkDuration, boolean wifiAutoArmOnRejoin,
+            boolean autoCheckUpdatesOnLaunch) {
         this.deskTriggerMode = deskTriggerMode;
         this.wifiFilterEnabled = wifiFilterEnabled;
         this.allowedSsids = allowedSsids;
@@ -40,6 +48,9 @@ public final class Settings {
         this.nightlySyncEnabled = nightlySyncEnabled;
         this.workstation = workstation;
         this.retentionPolicy = retentionPolicy;
+        this.chunkDuration = chunkDuration;
+        this.wifiAutoArmOnRejoin = wifiAutoArmOnRejoin;
+        this.autoCheckUpdatesOnLaunch = autoCheckUpdatesOnLaunch;
     }
 
     public static Settings defaults() {
@@ -83,6 +94,29 @@ public final class Settings {
         return retentionPolicy;
     }
 
+    /** The enum is the UI/storage detail; the minute count is what the capture domain reads. */
+    public ChunkDuration chunkDuration() {
+        return chunkDuration;
+    }
+
+    public int chunkDurationMinutes() {
+        return chunkDuration.minutes();
+    }
+
+    /** A rejoin toggle alone must never arm anything; the whitelist filter gates it. */
+    public boolean wifiAutoArmOnRejoin() {
+        return wifiAutoArmOnRejoin;
+    }
+
+    public boolean wifiAutoArmEffective() {
+        return wifiAutoArmOnRejoin && wifiFilterEnabled();
+    }
+
+    /** The checker (ticket 15) owns the actual request; this is only the user's opt-in. */
+    public boolean autoCheckUpdatesOnLaunch() {
+        return autoCheckUpdatesOnLaunch;
+    }
+
     public Builder toBuilder() {
         return new Builder(this);
     }
@@ -97,6 +131,9 @@ public final class Settings {
         private boolean nightlySyncEnabled;
         private WorkstationAddress workstation;
         private RetentionPolicy retentionPolicy;
+        private ChunkDuration chunkDuration;
+        private boolean wifiAutoArmOnRejoin;
+        private boolean autoCheckUpdatesOnLaunch;
 
         private Builder(Settings source) {
             this.deskTriggerMode = source.deskTriggerMode;
@@ -107,6 +144,9 @@ public final class Settings {
             this.nightlySyncEnabled = source.nightlySyncEnabled;
             this.workstation = source.workstation;
             this.retentionPolicy = source.retentionPolicy;
+            this.chunkDuration = source.chunkDuration;
+            this.wifiAutoArmOnRejoin = source.wifiAutoArmOnRejoin;
+            this.autoCheckUpdatesOnLaunch = source.autoCheckUpdatesOnLaunch;
         }
 
         public Builder deskTriggerMode(DeskTriggerMode value) {
@@ -149,10 +189,26 @@ public final class Settings {
             return this;
         }
 
+        public Builder chunkDuration(ChunkDuration value) {
+            this.chunkDuration = Objects.requireNonNull(value, "chunkDuration");
+            return this;
+        }
+
+        public Builder wifiAutoArmOnRejoin(boolean value) {
+            this.wifiAutoArmOnRejoin = value;
+            return this;
+        }
+
+        public Builder autoCheckUpdatesOnLaunch(boolean value) {
+            this.autoCheckUpdatesOnLaunch = value;
+            return this;
+        }
+
         public Settings build() {
             return new Settings(deskTriggerMode, wifiFilterEnabled, allowedSsids,
                     transitInhibitEnabled, debounceWindow, nightlySyncEnabled, workstation,
-                    retentionPolicy);
+                    retentionPolicy, chunkDuration, wifiAutoArmOnRejoin,
+                    autoCheckUpdatesOnLaunch);
         }
     }
 }

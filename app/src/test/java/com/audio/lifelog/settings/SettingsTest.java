@@ -33,6 +33,10 @@ public class SettingsTest {
         assertEquals(0, settings.workstation().port());
         assertEquals(RetentionPolicy.PURGE_AFTER_48_HOURS, settings.retentionPolicy());
         assertEquals(48, settings.retentionPolicy().hours());
+        assertEquals(ChunkDuration.DEFAULT, settings.chunkDuration());
+        assertEquals(30, settings.chunkDurationMinutes());
+        assertFalse(settings.wifiAutoArmOnRejoin());
+        assertTrue(settings.autoCheckUpdatesOnLaunch());
     }
 
     /** Ticket criterion 4 ("transit guard disabled by default") wins over the spec table. */

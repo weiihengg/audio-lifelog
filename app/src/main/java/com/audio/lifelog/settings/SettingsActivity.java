@@ -16,6 +16,7 @@ import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.RadioGroup;
 import android.widget.Spinner;
+import android.widget.TextView;
 
 import com.audio.lifelog.R;
 import com.audio.lifelog.LifelogForegroundService;
@@ -29,9 +30,10 @@ import java.util.List;
 /**
  * Dedicated settings screen. Every change is written immediately through the one repository
  * interface; the screen keeps no second copy of the values. All controls are purely local except
- * two opt-ins: switching on the Wi-Fi filter explains and requests optional location access, and
- * switching on the transit guard does the same for optional motion access. Each stores its guard
- * only after that grant, so denial leaves the rest of the app fully usable. A saved change is also
+ * four opt-ins: the Wi-Fi filter and transit guard request their optional permissions just in
+ * time, while Wi-Fi rejoin auto-arm is filter-gated and the launch update check is inert here
+ * (its updater belongs to ticket 15). Each permission-backed guard stores its on value only
+ * after the grant, so denial leaves the rest of the app fully usable. A saved change is also
  * signalled to a running service so the master Wi-Fi toggle takes effect immediately. The domain
  * receives the whole stored record at the next arm, so every preference has the repository as its
  * only persistent owner.
@@ -46,20 +48,29 @@ public final class SettingsActivity extends Activity {
     private static final int[] DEBOUNCE_RADIO_IDS = {
             R.id.debounce_15_radio, R.id.debounce_30_radio, R.id.debounce_60_radio
     };
+    /** Orders match ChunkDuration's declaration and the radio layout; never re-sort one alone. */
+    private static final int[] CHUNK_RADIO_IDS = {
+            R.id.chunk_30_radio, R.id.chunk_60_radio, R.id.chunk_off_radio
+    };
 
     private SettingsRepository repository;
     private Spinner deskMode;
     private CheckBox wifiFilter;
+    private CheckBox wifiAutoArm;
+    private TextView wifiAutoArmHint;
     private EditText allowedSsids;
     private Button addCurrentNetwork;
     private WifiSsidReader ssidReader;
     private CheckBox transitInhibit;
     private RadioGroup debounceGroup;
+    private RadioGroup chunkGroup;
     private CheckBox nightlySync;
     private CheckBox workstationAuto;
     private EditText workstationHost;
     private EditText workstationPort;
     private Spinner retention;
+    private CheckBox autoUpdate;
+    private boolean suppressToggleSave;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -69,16 +80,20 @@ public final class SettingsActivity extends Activity {
 
         deskMode = findViewById(R.id.desk_mode_spinner);
         wifiFilter = findViewById(R.id.wifi_filter_toggle);
+        wifiAutoArm = findViewById(R.id.wifi_auto_arm_toggle);
+        wifiAutoArmHint = findViewById(R.id.wifi_auto_arm_hint);
         allowedSsids = findViewById(R.id.allowed_ssids_input);
         addCurrentNetwork = findViewById(R.id.add_current_ssid_button);
         ssidReader = new WifiSsidReader(this);
         transitInhibit = findViewById(R.id.transit_inhibit_toggle);
         debounceGroup = findViewById(R.id.debounce_group);
+        chunkGroup = findViewById(R.id.chunk_group);
         nightlySync = findViewById(R.id.nightly_sync_toggle);
         workstationAuto = findViewById(R.id.workstation_auto_toggle);
         workstationHost = findViewById(R.id.workstation_host_input);
         workstationPort = findViewById(R.id.workstation_port_input);
         retention = findViewById(R.id.retention_spinner);
+        autoUpdate = findViewById(R.id.auto_update_toggle);
 
         render(repository.load());
         attachListeners();
@@ -87,15 +102,19 @@ public final class SettingsActivity extends Activity {
     private void render(Settings settings) {
         deskMode.setSelection(settings.deskTriggerMode() == DeskTriggerMode.FACE_UP_DESK ? 1 : 0);
         wifiFilter.setChecked(settings.wifiFilterEnabled());
+        wifiAutoArm.setChecked(settings.wifiAutoArmOnRejoin());
         allowedSsids.setText(String.join(", ", settings.allowedSsids()));
         transitInhibit.setChecked(settings.transitInhibitEnabled() && motionAccessGranted());
         debounceGroup.check(DEBOUNCE_RADIO_IDS[settings.debounceWindow().ordinal()]);
+        chunkGroup.check(CHUNK_RADIO_IDS[settings.chunkDuration().ordinal()]);
         nightlySync.setChecked(settings.nightlySyncEnabled());
         WorkstationAddress workstation = settings.workstation();
         workstationAuto.setChecked(workstation.autoMdns());
         workstationHost.setText(workstation.host());
         workstationPort.setText(workstation.port() == 0 ? "" : Integer.toString(workstation.port()));
         retention.setSelection(settings.retentionPolicy().ordinal());
+        autoUpdate.setChecked(settings.autoCheckUpdatesOnLaunch());
+        applyAutoArmAvailability();
     }
 
     private void attachListeners() {
@@ -110,7 +129,16 @@ public final class SettingsActivity extends Activity {
                 // Keep the last committed mode.
             }
         });
-        CompoundButton.OnCheckedChangeListener onToggle = (button, checked) -> saveFromViews();
+        CompoundButton.OnCheckedChangeListener onToggle = (button, checked) -> {
+            if (!suppressToggleSave) {
+                saveFromViews();
+            }
+        };
+        RadioGroup.OnCheckedChangeListener onRadio = (group, checkedId) -> {
+            if (checkedId != -1) {
+                saveFromViews();
+            }
+        };
         wifiFilter.setOnCheckedChangeListener((button, checked) -> {
             if (checked) {
                 onWifiFilterEnabled();
@@ -130,12 +158,11 @@ public final class SettingsActivity extends Activity {
             }
         });
         nightlySync.setOnCheckedChangeListener(onToggle);
+        wifiAutoArm.setOnCheckedChangeListener(onToggle);
+        autoUpdate.setOnCheckedChangeListener(onToggle);
         workstationAuto.setOnCheckedChangeListener(onToggle);
-        debounceGroup.setOnCheckedChangeListener((group, checkedId) -> {
-            if (checkedId != -1) {
-                saveFromViews();
-            }
-        });
+        debounceGroup.setOnCheckedChangeListener(onRadio);
+        chunkGroup.setOnCheckedChangeListener(onRadio);
         retention.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -171,14 +198,18 @@ public final class SettingsActivity extends Activity {
                 .deskTriggerMode(deskMode.getSelectedItemPosition() == 1
                         ? DeskTriggerMode.FACE_UP_DESK : DeskTriggerMode.FACE_DOWN_ONLY)
                 .wifiFilterEnabled(wifiFilterEffective())
+                .wifiAutoArmOnRejoin(wifiFilterEffective() && wifiAutoArm.isChecked())
                 .allowedSsids(parseSsids(allowedSsids.getText().toString()))
                 .transitInhibitEnabled(transitGuardEffective())
                 .nightlySyncEnabled(nightlySync.isChecked())
                 .debounceWindow(debounceFromCheckedId(debounceGroup.getCheckedRadioButtonId()))
+                .chunkDuration(chunkFromCheckedId(chunkGroup.getCheckedRadioButtonId()))
                 .retentionPolicy(retentionFrom(retention.getSelectedItemPosition()))
+                .autoCheckUpdatesOnLaunch(autoUpdate.isChecked())
                 .workstation(readWorkstation(current.workstation()));
         Settings updated = builder.build();
         repository.save(updated);
+        applyAutoArmAvailability();
         // Only Wi-Fi edits need to reach a live session. Initial render callbacks and unrelated
         // controls still persist normally but do not start/signal the background service.
         if (current.wifiFilterEnabled() != updated.wifiFilterEnabled()
@@ -204,6 +235,28 @@ public final class SettingsActivity extends Activity {
 
     private boolean wifiFilterEffective() {
         return wifiFilter.isChecked() && locationGranted();
+    }
+
+    /**
+     * The rejoin toggle is visibly available only while the whitelist filter is on. Turning the
+     * filter off clears the toggle so a disabled feature can never look active, and the record
+     * saved by {@link #saveFromViews()} has already dropped the stored flag. No permission is
+     * involved: this is a local UI availability rule, not a new guard.
+     */
+    private void applyAutoArmAvailability() {
+        boolean available = wifiFilter.isChecked() && locationGranted();
+        wifiAutoArm.setEnabled(available);
+        wifiAutoArmHint.setText(available
+                ? R.string.settings_wifi_auto_arm_hint_on
+                : R.string.settings_wifi_auto_arm_hint_off);
+        if (!available && wifiAutoArm.isChecked()) {
+            suppressToggleSave = true;
+            try {
+                wifiAutoArm.setChecked(false);
+            } finally {
+                suppressToggleSave = false;
+            }
+        }
     }
 
     private void onWifiFilterEnabled() {
@@ -376,5 +429,15 @@ public final class SettingsActivity extends Activity {
             }
         }
         return DebounceWindow.SECONDS_30;
+    }
+
+    private static ChunkDuration chunkFromCheckedId(int checkedId) {
+        ChunkDuration[] durations = ChunkDuration.values();
+        for (int i = 0; i < CHUNK_RADIO_IDS.length; i++) {
+            if (CHUNK_RADIO_IDS[i] == checkedId) {
+                return durations[i];
+            }
+        }
+        return Settings.defaults().chunkDuration();
     }
 }
