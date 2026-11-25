@@ -15,7 +15,9 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.WeakHashMap;
 
 /**
  * The single owner of the on-device event timeline: {@code filesDir/logs/trigger_events.jsonl}.
@@ -37,6 +39,9 @@ public final class TriggerEventStore {
     public static final String FILE_NAME = "trigger_events.jsonl";
     public static final int DEFAULT_MAX_ENTRIES = 2000;
     public static final long DEFAULT_MAX_AGE_MILLIS = 7L * 24 * 60 * 60 * 1000;
+
+    /** One shared owner per application context; weak keys avoid retaining a dead app. */
+    private static final Map<Context, TriggerEventStore> APP_STORES = new WeakHashMap<>();
 
     private final File file;
     private final EventClock clock;
@@ -94,13 +99,24 @@ public final class TriggerEventStore {
 
     /**
      * The production seam: one store rooted in this app's private {@code filesDir}, with the
-     * agreed 2,000-entry / 7-day bounds. Later tickets call this once and append through it.
+     * agreed 2,000-entry / 7-day bounds. Every producer and viewer in the process must use this
+     * factory: it returns the SAME owner for the same application context, so the throttle
+     * baselines and the bounded append protocol cannot be split across instances that would
+     * rewrite each other's entries. The public constructor remains the test seam for injected
+     * clocks and battery sources.
      */
-    public static TriggerEventStore forApp(Context context) {
+    public static synchronized TriggerEventStore forApp(Context context) {
         Objects.requireNonNull(context, "context");
-        return new TriggerEventStore(context.getFilesDir(), new SystemEventClock(),
-                new AndroidBatteryLevelSource(context), DEFAULT_MAX_ENTRIES,
+        Context app = context.getApplicationContext();
+        TriggerEventStore existing = APP_STORES.get(app);
+        if (existing != null) {
+            return existing;
+        }
+        TriggerEventStore created = new TriggerEventStore(app.getFilesDir(), new SystemEventClock(),
+                new AndroidBatteryLevelSource(app), DEFAULT_MAX_ENTRIES,
                 DEFAULT_MAX_AGE_MILLIS);
+        APP_STORES.put(app, created);
+        return created;
     }
 
     /** The one app-private file; exposed so callers can audit the path. */

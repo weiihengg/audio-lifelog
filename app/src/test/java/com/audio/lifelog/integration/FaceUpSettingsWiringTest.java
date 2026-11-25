@@ -116,7 +116,7 @@ public class FaceUpSettingsWiringTest {
                 source,
                 new AudioCaptureCoordinator(new RecordingStore(files.getRoot()), backend,
                         RecorderConfigurationPolicy.configure(new FixedEncoderCapability(true)),
-                        clock),
+                        clock, settings.chunkDuration(), (session, part) -> { }),
                 new HapticCuePlayer(vibrator), state -> { });
         runtime.dispatch(ArmEvent.ARM);
         runtime.dispatch(TimerTick.at(0));

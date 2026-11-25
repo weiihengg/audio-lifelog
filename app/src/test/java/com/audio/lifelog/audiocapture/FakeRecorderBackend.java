@@ -19,6 +19,7 @@ final class FakeRecorderBackend implements RecorderBackend {
     private static final int PAYLOAD_BYTES = 4096;
 
     private final List<File> started = new ArrayList<>();
+    private final List<String> commands = new ArrayList<>();
     private RecorderConfiguration configuration;
     private File current;
     private int pauses;
@@ -37,6 +38,7 @@ final class FakeRecorderBackend implements RecorderBackend {
     public void start(File outputFile) {
         current = outputFile;
         started.add(outputFile);
+        commands.add("start");
         try {
             Files.createFile(outputFile.toPath());
         } catch (FileAlreadyExistsException ignored) {
@@ -48,11 +50,13 @@ final class FakeRecorderBackend implements RecorderBackend {
 
     @Override
     public void pause() {
+        commands.add("pause");
         pauses++;
     }
 
     @Override
     public void resume() {
+        commands.add("resume");
         resumes++;
     }
 
@@ -61,6 +65,7 @@ final class FakeRecorderBackend implements RecorderBackend {
         if (current == null || configuration == null) {
             throw new IllegalStateException("stop/prepare without an open part");
         }
+        commands.add("stop");
         stops++;
         byte[] payload = new byte[PAYLOAD_BYTES];
         try (FileOutputStream out = new FileOutputStream(current)) {
@@ -77,6 +82,11 @@ final class FakeRecorderBackend implements RecorderBackend {
 
     List<File> startedFiles() {
         return started;
+    }
+
+    /** Command order at the recorder seam, including a stop→start pair across a rotation. */
+    List<String> commands() {
+        return commands;
     }
 
     int pauses() {

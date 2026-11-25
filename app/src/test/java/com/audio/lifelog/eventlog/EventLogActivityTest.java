@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
@@ -128,6 +129,23 @@ public class EventLogActivityTest {
         assertTrue(caption, caption.contains("7 days"));
         assertNull("the viewer must not request a permission",
                 Shadows.shadowOf(activity).getLastRequestedPermission());
+    }
+
+    @Test
+    public void forApp_sharesOneOwnerBetweenTheProducerAndTheViewer() {
+        android.content.Context app = RuntimeEnvironment.getApplication();
+        TriggerEventStore owner = TriggerEventStore.forApp(app);
+
+        assertSame("every producer and viewer must get the same owner", owner,
+                TriggerEventStore.forApp(app));
+        owner.recordChunkRotated("ses-7", 2);
+
+        Activity activity = launch();
+        ListView list = activity.findViewById(R.id.event_list);
+        assertEquals(1, list.getAdapter().getCount());
+        String row = rowText(activity, 0);
+        assertTrue(row, row.contains("Chunk rotated"));
+        assertTrue(row, row.contains("ses-7 part 2"));
     }
 
     @Test

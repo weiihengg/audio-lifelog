@@ -21,6 +21,8 @@ public class SettingsChunkDurationTest {
         assertEquals(30, ChunkDuration.MINUTES_30.minutes());
         assertEquals(60, ChunkDuration.MINUTES_60.minutes());
         assertEquals(0, ChunkDuration.OFF.minutes());
+        assertEquals(30 * 60_000L, ChunkDuration.MINUTES_30.limitMillis());
+        assertEquals(60 * 60_000L, ChunkDuration.MINUTES_60.limitMillis());
         assertFalse("Off must not be mistaken for a 0-minute recording",
                 ChunkDuration.OFF.isChunkingEnabled());
     }

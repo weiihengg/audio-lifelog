@@ -1,5 +1,7 @@
 package com.audio.lifelog.settings;
 
+import java.util.concurrent.TimeUnit;
+
 /**
  * User-selectable recording chunk length. {@link #OFF} disables rotation; the 30-minute choice is
  * the v0.0.3 default. This enum is the single owner of both the allowed values and that default,
@@ -25,6 +27,11 @@ public enum ChunkDuration {
 
     public boolean isChunkingEnabled() {
         return this != OFF;
+    }
+
+    /** Continuous captured time allowed in one part; the capture domain owns no minute literal. */
+    public long limitMillis() {
+        return TimeUnit.MINUTES.toMillis(minutes);
     }
 
     /** Unknown stored values fall back to the documented default. */
