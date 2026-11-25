@@ -4,6 +4,7 @@ import com.audio.lifelog.audiocapture.MetadataJson;
 import com.audio.lifelog.audiocapture.PartMetadata;
 import com.audio.lifelog.audiocapture.RecorderConfiguration;
 import com.audio.lifelog.audiocapture.RecordingStore;
+import com.audio.lifelog.audiocapture.SessionContext;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -24,6 +25,19 @@ final class DashboardFixtures {
 
     static FinalizedSession finalized(RecordingStore store, long start, String sessionId, int part,
             long durationSeconds, int sizeBytes, boolean opus, int pauseCount) throws Exception {
+        return write(store, start, sessionId, part, durationSeconds, sizeBytes, opus, pauseCount,
+                SessionContext.missing());
+    }
+
+    /** A finalized part whose companion JSON carries the three optional context tags. */
+    static FinalizedSession finalizedWithContext(RecordingStore store, String sessionId, int part,
+            SessionContext context) throws Exception {
+        return write(store, START, sessionId, part, 60, 512, true, 0, context);
+    }
+
+    private static FinalizedSession write(RecordingStore store, long start, String sessionId,
+            int part, long durationSeconds, int sizeBytes, boolean opus, int pauseCount,
+            SessionContext context) throws Exception {
         File partFile = store.partFile(start, sessionId, part, ZoneOffset.UTC);
         Files.write(partFile.toPath(), new byte[sizeBytes]);
         RecorderConfiguration configuration = new RecorderConfiguration(
@@ -35,7 +49,7 @@ final class DashboardFixtures {
                 16000, 1, 32000);
         PartMetadata metadata = new PartMetadata(sessionId, part, start,
                 start + durationSeconds * 1000, ZoneOffset.UTC, durationSeconds, pauseCount,
-                sizeBytes, configuration);
+                sizeBytes, configuration, context);
         store.writeMetadataAtomic(partFile, MetadataJson.serialize(metadata));
         return new FinalizedSessionScanner(store).scan().stream()
                 .filter(s -> s.sessionId().equals(sessionId) && s.partNumber() == part)

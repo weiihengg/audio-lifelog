@@ -1,30 +1,40 @@
 package com.audio.lifelog.dashboard;
 
 import com.audio.lifelog.audiocapture.RecordingStore;
+import com.audio.lifelog.sync.SyncStateStore;
+import com.audio.lifelog.sync.SyncStatus;
 
 import java.io.IOException;
 import java.util.Objects;
 
 /**
- * Single owner of dashboard behaviour: scan → display, select → play, scrub, and confirm →
- * delete. The screen never touches files or MediaPlayer itself, and no deletion happens until
- * the UI invokes the confirmation callback.
+ * Single owner of dashboard behaviour: scan → display, select → play, scrub, confirm → delete,
+ * and start one immediate offload. The screen never touches files or MediaPlayer itself, and no
+ * deletion happens until the UI invokes the confirmation callback. Sync status is read from the
+ * durable transfer store, never inferred from a file name or a transport exception.
  */
 public final class DashboardController {
     private static final String SELECT_FIRST = "Select a recorded session first";
+    private static final String SYNC_REQUESTED = "Sync requested — badges update when the transfer completes";
 
     private final FinalizedSessionScanner scanner;
     private final AuditPlayer player;
     private final SessionDeleter deleter;
     private final DashboardUi ui;
+    private final SyncStateStore syncState;
+    private final SyncNowCommand syncNow;
     private FinalizedSession selected;
+    private boolean syncInFlight;
 
     public DashboardController(RecordingStore store, AuditPlayer player,
-            SessionDeleter deleter, DashboardUi ui) {
+            SessionDeleter deleter, DashboardUi ui, SyncStateStore syncState,
+            SyncNowCommand syncNow) {
         this.scanner = new FinalizedSessionScanner(Objects.requireNonNull(store, "store"));
         this.player = Objects.requireNonNull(player, "player");
         this.deleter = Objects.requireNonNull(deleter, "deleter");
         this.ui = Objects.requireNonNull(ui, "ui");
+        this.syncState = Objects.requireNonNull(syncState, "syncState");
+        this.syncNow = Objects.requireNonNull(syncNow, "syncNow");
     }
 
     public synchronized void refresh() {
@@ -34,6 +44,32 @@ public final class DashboardController {
         } else {
             ui.showSessions(sessions);
         }
+    }
+
+    /** The recorded transfer state of one part; a missing record is PENDING, never a guess. */
+    public synchronized SyncStatus syncStatusOf(FinalizedSession session) {
+        Objects.requireNonNull(session, "session");
+        return syncState.get(session.sessionId(), session.partNumber()).status();
+    }
+
+    /**
+     * Starts one immediate offload of every unsynced part. The command reports when its result is
+     * observable; this same controller then re-reads the store, so badges change without a
+     * screen recreation or an app restart. A second tap while in flight is ignored.
+     */
+    public synchronized void syncNow() {
+        if (syncInFlight) {
+            return;
+        }
+        syncInFlight = true;
+        ui.showStatus(SYNC_REQUESTED);
+        syncNow.start(() -> {
+            synchronized (DashboardController.this) {
+                syncInFlight = false;
+                refresh();
+                ui.showStatus("Sync complete — badges updated from transfer state");
+            }
+        });
     }
 
     public synchronized void select(FinalizedSession session) {

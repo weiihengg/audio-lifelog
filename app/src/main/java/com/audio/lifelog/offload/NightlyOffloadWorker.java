@@ -22,6 +22,9 @@ import java.util.List;
 
 /** Production WorkManager entry point. All policy lives in the injected, JVM-testable classes. */
 public final class NightlyOffloadWorker extends Worker {
+    /** Set by the Sync Now one-time request; nightly work leaves it false. */
+    public static final String KEY_MANUAL = "manual";
+
     public NightlyOffloadWorker(Context context, WorkerParameters params) {
         super(context, params);
     }
@@ -29,6 +32,7 @@ public final class NightlyOffloadWorker extends Worker {
     @Override
     public Result doWork() {
         Context app = getApplicationContext();
+        boolean manual = getInputData().getBoolean(KEY_MANUAL, false);
         Clock clock = Clock.systemUTC();
         Settings settings = new SharedPreferencesSettingsRepository(app).load();
         SyncStateStore stateStore = new SharedPreferencesSyncStateStore(app);
@@ -39,7 +43,7 @@ public final class NightlyOffloadWorker extends Worker {
         List<FinalizedSession> finalized = new FinalizedSessionScanner(recordings).scan();
 
         OffloadOutcome outcome = new NightlyOffloadRun(clock).run(settings, finalized,
-                stateStore, resolver, coordinator);
+                stateStore, resolver, coordinator, manual);
         return outcome.needsRetry() ? Result.retry() : Result.success();
     }
 }

@@ -674,3 +674,31 @@ companion-digest source conflicts are quoted verbatim in
 `07-companion-digest-decision.md`, and left to a human.
 See `docs/adr/0004-nightly-offload.md` for the seams and decisions.
 
+## Sync Now and dashboard status (AUD-002-08)
+
+Every finalized part in the audit list carries a badge mapped from the durable `SyncStateStore`
+record by `SyncBadge`: Pending (also when no record exists), Synced or Failed. The badge has a
+content description for screen readers. Selecting a part shows its optional context tags — network
+name, orientation mode and battery impact — read from the companion JSON; absent or blank values
+are labelled "Not captured" and are never guessed.
+
+The Sync Now button starts one immediate one-time offload. `ManualSyncSchedule` asks only for a
+CONNECTED network, no charger, the same 15 min backoff and the *same* `NightlyOffloadWorker`
+class, so the task-7 worker still owns the single production graph (transport, retry budget,
+clock, sleeper, resolver, coordinator and skip-synced filter). A `manual` input flag bypasses only
+the nightly-enabled setting; checksum verification and the 200 `verified` gate are unchanged.
+WorkManager completion is observed by request id and the same controller re-reads the store, so
+the badge updates without recreating the screen. The one-time request uses `REPLACE`, so a tap
+always enqueues a fresh id that can be watched.
+
+Evidence is JVM/Robolectric only: `SyncBadgeTest` maps all three states, `DashboardControllerTest`
+drives the injected `SyncNowCommand` and reads the badge from injected state,
+`ManualSyncSchedulingTest` observes the real one-time `Constraints`/worker/input mapping and the
+command seam, `NightlyOffloadRunTest` proves the manual override still needs a verified transfer,
+`FinalizedSessionScannerTest` reads real metadata files, and `AuditDashboardActivityTest` observes
+the real rows, context panel and button click. No emulator, touch screen, live LAN, real WorkManager
+dispatch or device result is claimed. The context-tag producer belongs to a later backend decision
+and the brief's "US 29–32" pointer conflicts with the spec's stories 25–27; both are quoted in
+`.scratch/audio-lifelog-v002/build-summaries/08-context-tags-producer-decision.md` and
+`08-user-story-numbering-decision.md`. See `docs/adr/0005-sync-now-and-dashboard-status.md`.
+

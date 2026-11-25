@@ -16,6 +16,10 @@ import android.widget.TextView;
 import com.audio.lifelog.R;
 import com.audio.lifelog.audiocapture.RecordingCodec;
 import com.audio.lifelog.audiocapture.RecordingStore;
+import com.audio.lifelog.offload.WorkManagerOffloadScheduler;
+import com.audio.lifelog.offload.WorkManagerSyncNowCommand;
+import com.audio.lifelog.offload.WorkManagerWorkCompletionWatcher;
+import com.audio.lifelog.sync.SharedPreferencesSyncStateStore;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -24,11 +28,12 @@ import java.util.List;
  * In-app audit screen. It renders the controller's read model and forwards user gestures to it;
  * it never deletes a file itself and never chooses a codec from a filename.
  */
-public final class AuditDashboardActivity extends Activity implements DashboardUi {
+public class AuditDashboardActivity extends Activity implements DashboardUi {
     private DashboardController controller;
     private ArrayAdapter<FinalizedSession> adapter;
     private TextView emptyState;
     private TextView selectedLabel;
+    private TextView selectedContext;
     private TextView positionLabel;
     private SeekBar scrub;
     private Button pauseButton;
@@ -53,6 +58,7 @@ public final class AuditDashboardActivity extends Activity implements DashboardU
 
         emptyState = findViewById(R.id.empty_state);
         selectedLabel = findViewById(R.id.selected_label);
+        selectedContext = findViewById(R.id.selected_context);
         positionLabel = findViewById(R.id.position_label);
         scrub = findViewById(R.id.scrub_seek);
         pauseButton = findViewById(R.id.pause_button);
@@ -62,7 +68,8 @@ public final class AuditDashboardActivity extends Activity implements DashboardU
         RecordingStore store = new RecordingStore(getFilesDir());
         controller = new DashboardController(store,
                 new AuditPlayer(new AndroidMediaPlayerControl(), store),
-                new SessionDeleter(store), this);
+                new SessionDeleter(store), this,
+                new SharedPreferencesSyncStateStore(this), createSyncNowCommand());
 
         adapter = new ArrayAdapter<FinalizedSession>(this, R.layout.session_row,
                 R.id.row_details, new ArrayList<>()) {
@@ -74,6 +81,10 @@ public final class AuditDashboardActivity extends Activity implements DashboardU
                 ((TextView) row.findViewById(R.id.row_details)).setText(
                         session.timestampLabel() + "  •  " + session.durationLabel()
                                 + "  •  " + session.sizeLabel() + "  •  " + session.codec());
+                SyncBadge badge = SyncBadge.from(controller.syncStatusOf(session));
+                TextView badgeView = row.findViewById(R.id.row_sync_badge);
+                badgeView.setText(badge.text());
+                badgeView.setContentDescription(badge.contentDescription());
                 return row;
             }
         };
@@ -115,8 +126,15 @@ public final class AuditDashboardActivity extends Activity implements DashboardU
             controller.pause();
         });
         findViewById(R.id.delete_button).setOnClickListener(v -> controller.requestDelete());
+        findViewById(R.id.sync_now_button).setOnClickListener(v -> controller.syncNow());
 
         controller.refresh();
+    }
+
+    /** Protected so a Robolectric subclass can supply an offload seam; production uses WorkManager. */
+    protected SyncNowCommand createSyncNowCommand() {
+        return new WorkManagerSyncNowCommand(new WorkManagerOffloadScheduler(this),
+                new WorkManagerWorkCompletionWatcher(this));
     }
 
     /** Public seam for a user scrub; the SeekBar listener is the only production caller. */
@@ -144,6 +162,7 @@ public final class AuditDashboardActivity extends Activity implements DashboardU
         adapter.notifyDataSetChanged();
         emptyState.setVisibility(View.VISIBLE);
         selectedLabel.setText(R.string.select_prompt);
+        selectedContext.setText("");
         scrub.setEnabled(false);
         pauseButton.setEnabled(false);
         scrub.setProgress(0);
@@ -153,8 +172,17 @@ public final class AuditDashboardActivity extends Activity implements DashboardU
     @Override
     public void showSelected(FinalizedSession session) {
         selectedLabel.setText(session.identityLabel() + "  •  " + session.codec());
+        selectedContext.setText(contextLine(R.string.context_network, session.networkName())
+                + "  •  " + contextLine(R.string.context_orientation, session.orientationMode())
+                + "  •  " + contextLine(R.string.context_battery, session.batteryImpact()));
         scrub.setEnabled(false); // enabled only once play() prepares this part
         pauseButton.setEnabled(false);
+    }
+
+    private String contextLine(int labelRes, String value) {
+        String shown = value == null || value.isEmpty()
+                ? getString(R.string.context_not_captured) : value;
+        return getString(labelRes) + ": " + shown;
     }
 
     @Override

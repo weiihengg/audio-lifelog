@@ -6,6 +6,7 @@ import static org.junit.Assert.assertTrue;
 import com.audio.lifelog.audiocapture.MetadataJson;
 import com.audio.lifelog.audiocapture.RecordingCodec;
 import com.audio.lifelog.audiocapture.RecordingStore;
+import com.audio.lifelog.audiocapture.SessionContext;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -70,6 +71,29 @@ public class FinalizedSessionScannerTest {
 
         writePart(NEW_START, "ses-open", 1, 60, 64, true);
         assertEquals(1, new FinalizedSessionScanner(store).scan().size());
+    }
+
+    @Test
+    public void scan_capturedContextTagsAreReadFromTheCompanionJson() throws Exception {
+        DashboardFixtures.finalizedWithContext(store, "ses-ctx", 1,
+                SessionContext.of("Studio_5G", "FACE_UP", "3 percent over 4 hours"));
+
+        FinalizedSession session = new FinalizedSessionScanner(store).scan().get(0);
+
+        assertEquals("Studio_5G", session.networkName());
+        assertEquals("FACE_UP", session.orientationMode());
+        assertEquals("3 percent over 4 hours", session.batteryImpact());
+    }
+
+    @Test
+    public void scan_missingContextTagsStayEmptyInsteadOfBeingInvented() throws Exception {
+        writePart(NEW_START, "ses-plain", 1, 60, 512, true);
+
+        FinalizedSession session = new FinalizedSessionScanner(store).scan().get(0);
+
+        assertEquals("", session.networkName());
+        assertEquals("", session.orientationMode());
+        assertEquals("", session.batteryImpact());
     }
 
     @Test

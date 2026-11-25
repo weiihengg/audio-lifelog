@@ -3,6 +3,7 @@ package com.audio.lifelog.dashboard;
 import com.audio.lifelog.audiocapture.MetadataJson;
 import com.audio.lifelog.audiocapture.RecordingCodec;
 import com.audio.lifelog.audiocapture.RecordingStore;
+import com.audio.lifelog.audiocapture.SessionContext;
 
 import java.io.File;
 import java.io.IOException;
@@ -48,7 +49,11 @@ public final class FinalizedSessionScanner {
                         MetadataJson.stringField(json, "start"),
                         numericField(json, "duration"),
                         store.fileSizeBytes(part),
-                        codec));
+                        codec,
+                        SessionContext.of(
+                                MetadataJson.optionalStringField(json, "networkName"),
+                                MetadataJson.optionalStringField(json, "orientationMode"),
+                                MetadataJson.optionalStringField(json, "batteryImpact"))));
             } catch (IOException | IllegalArgumentException e) {
                 // An unreadable/incomplete companion is not a finalized artifact; skip it.
             }
