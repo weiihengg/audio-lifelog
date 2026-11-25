@@ -631,7 +631,7 @@ pre-shared token defaults to empty so an unconfigured device fails closed. The l
 token, workstation address and 48-hour retention all live in the same settings record and screen.
 The `INTERNET` permission is declared for this local-network path only; no account, analytics,
 telemetry or proprietary SDK is introduced, and no permission is requested at runtime for it.
-The mDNS resolver itself belongs to the next ticket.
+The mDNS resolver and periodic worker are supplied by the next ticket (AUD-002-07).
 
 Evidence is JVM/Robolectric only: `SyncCoordinatorTest` uses a fake transport at the public seam
 (retries, timeout, 5xx, hash mismatch, 200 state mutation, metadata integrity);
@@ -642,4 +642,35 @@ versus ticket 01's earlier test wording; per-file checksum versus the single-dig
 contract; durable state store versus the spec's "update of metadata to SYNCED" wording) are quoted verbatim in
 `.scratch/audio-lifelog-v002/build-summaries/06-internet-permission-decision.md`,
 `06-digest-scope-decision.md` and `06-sync-state-location-decision.md` and left to a human.
+
+## Nightly offload worker (AUD-002-07)
+
+`com.audio.lifelog.offload` is the automatic overnight path; all production scheduling,
+constraints and discovery live in `app/src/main`, never only in tests. `LifelogApplication`
+installs one unique periodic request on every launch with `ExistingPeriodicWorkPolicy.KEEP`.
+`OffloadSchedule` specifies a 24 h cycle, `setRequiresCharging(true)`, `UNMETERED` network and a
+15 min linear backoff; `WorkManagerOffloadScheduler` is the only translation to platform types.
+WorkManager constraints are the OS-enforced guard against dispatch on battery or mobile data;
+that guard is specified and packaged here but is not device-verified in this run. It re-reads the whole
+`Settings` record on every run, so changing the nightly-sync toggle needs no re-install.
+
+Each run skips finalized parts already `SYNCED` (via `SyncStateStore.all()`), resolves a receiver
+only when work is pending, and hands each unsynced audio + companion JSON pair to the task-6
+`SyncCoordinator`. A part is marked Synced only after a 200 `verified` response whose digest
+echoes the computed audio checksum. `NsdServiceResolver` discovers `_lifelog._tcp` with a bounded
+5 s wait; a complete manual host/port override takes precedence and bypasses discovery. An
+unresolved automatic target fails closed. Retention stays in the one settings record; pruning
+belongs to a later ticket and this worker never deletes audio.
+
+Evidence is JVM/Robolectric only: `NightlySchedulingTest` observes the injected scheduler spec,
+`WorkManagerAdapterTest` observes the real production constraint/backoff mapping without dispatch,
+`NightlyOffloadRunTest` observes the run through a fake resolver, fake transport, injected clock
+and injected sleeper, and `SharedPreferencesSyncStateStoreTest` observes the new enumeration.
+No real overnight wait, charging state, Wi-Fi metering, mDNS responder, socket, workstation or
+device was used. The service-type notation, pruning/Sync-Now scope, "marked Synced" and
+companion-digest source conflicts are quoted verbatim in
+`.scratch/audio-lifelog-v002/build-summaries/07-service-type-notation-decision.md`,
+`07-offload-scope-decision.md`, `07-sync-state-location-decision.md` and
+`07-companion-digest-decision.md`, and left to a human.
+See `docs/adr/0004-nightly-offload.md` for the seams and decisions.
 
