@@ -35,6 +35,19 @@ final class DashboardFixtures {
         return write(store, START, sessionId, part, 60, 512, true, 0, context);
     }
 
+    /** A historical record: audio pruned, companion JSON still present and explicitly flagged. */
+    static FinalizedSession pruned(RecordingStore store, String sessionId, int part)
+            throws Exception {
+        FinalizedSession session = finalized(store, sessionId, part, 60, 512, true);
+        String json = new String(Files.readAllBytes(session.metadataFile().toPath()),
+                java.nio.charset.StandardCharsets.UTF_8);
+        store.writeMetadataAtomic(session.partFile(), MetadataJson.markAudioPruned(json));
+        Files.delete(session.partFile().toPath());
+        return new FinalizedSessionScanner(store).scan().stream()
+                .filter(s -> s.sessionId().equals(sessionId) && s.partNumber() == part)
+                .findFirst().orElseThrow();
+    }
+
     private static FinalizedSession write(RecordingStore store, long start, String sessionId,
             int part, long durationSeconds, int sizeBytes, boolean opus, int pauseCount,
             SessionContext context) throws Exception {

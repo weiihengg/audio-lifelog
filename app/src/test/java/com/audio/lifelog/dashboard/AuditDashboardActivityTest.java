@@ -109,6 +109,25 @@ public class AuditDashboardActivityTest {
     }
 
     @Test
+    public void prunedSession_rowSaysAudioPrunedAndNeverClaimsPlayback() throws Exception {
+        DashboardFixtures.pruned(store, "ses-pruned", 1);
+
+        Activity activity = launch();
+        ListView list = activity.findViewById(R.id.session_list);
+
+        assertEquals(1, list.getAdapter().getCount());
+        String row = rowContaining(list, "ses-pruned");
+        assertTrue(row, row.contains("Audio pruned"));
+        assertTrue(row, row.contains("audio pruned"));
+        assertFalse(row, row.contains("4096 B"));
+        list.performItemClick(list.getAdapter().getView(0, null, list), 0,
+                list.getAdapter().getItemId(0));
+        activity.findViewById(R.id.play_button).performClick();
+        assertTrue(((TextView) activity.findViewById(R.id.dashboard_status)).getText().toString()
+                .contains("pruned"));
+    }
+
+    @Test
     public void selectingRowAndScrubbing_updatesTheOnScreenPosition() throws Exception {
         FinalizedSession session = DashboardFixtures.finalized(store, "ses-7", 1, 90, 512, true);
         ShadowMediaPlayer.addMediaInfo(

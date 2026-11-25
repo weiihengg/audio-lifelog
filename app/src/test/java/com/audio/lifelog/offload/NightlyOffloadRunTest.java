@@ -11,6 +11,7 @@ import com.audio.lifelog.audiocapture.RecorderConfiguration;
 import com.audio.lifelog.audiocapture.RecordingStore;
 import com.audio.lifelog.dashboard.FinalizedSession;
 import com.audio.lifelog.dashboard.FinalizedSessionScanner;
+import com.audio.lifelog.retention.RetentionPruner;
 import com.audio.lifelog.settings.RetentionPolicy;
 import com.audio.lifelog.settings.Settings;
 import com.audio.lifelog.settings.WorkstationAddress;
@@ -76,7 +77,7 @@ public class NightlyOffloadRunTest {
         sleeper = new FakeSleeper();
         coordinator = new SyncCoordinator(transport, stateStore, RetryPolicy.bounded(3, 25),
                 sleeper, CLOCK);
-        run = new NightlyOffloadRun(CLOCK);
+        run = new NightlyOffloadRun(CLOCK, new RetentionPruner(CLOCK, recordingStore));
     }
 
     @Test
@@ -269,8 +270,58 @@ public class NightlyOffloadRunTest {
 
         assertEquals(CLOCK.millis(), outcome.runAtMillis());
         assertEquals(CLOCK.millis(), stateStore.get("session-1", 1).updatedAtMillis());
-        assertEquals(RetentionPolicy.PURGE_AFTER_48_HOURS, settings(true, false).retentionPolicy());
+        assertEquals("offload tests pin pruning off to isolate transfer behaviour",
+                RetentionPolicy.MANUAL_ONLY, settings(true, false).retentionPolicy());
         assertNotNull(outcome);
+    }
+
+    @Test
+    public void run_prunesSyncedAudioEvenWhenNothingIsLeftToUpload() throws Exception {
+        FinalizedSession part = finalized("session-1", 1);
+        stateStore.put(SyncRecord.synced("session-1", 1, AUDIO_SHA, 10L));
+        Settings policy24 = settings(true, false).toBuilder()
+                .retentionPolicy(RetentionPolicy.PURGE_AFTER_24_HOURS).build();
+
+        run.run(policy24, List.of(part), stateStore, resolver, coordinator);
+
+        assertFalse("verified audio older than the window is removed", part.partFile().isFile());
+        String json = new String(Files.readAllBytes(part.metadataFile().toPath()),
+                StandardCharsets.UTF_8);
+        assertTrue(MetadataJson.audioPruned(json));
+        assertEquals(0, transport.attempts());
+    }
+
+    @Test
+    public void run_neverPrunesAnUnsyncedOrFailedPart() throws Exception {
+        transport.script(verified(), verified());
+        FinalizedSession pending = finalized("session-1", 1);
+        FinalizedSession failed = finalized("session-1", 2);
+        stateStore.put(SyncRecord.failed("session-1", 2, "TIMEOUT", 10L));
+        Settings policy24 = settings(true, false).toBuilder()
+                .retentionPolicy(RetentionPolicy.PURGE_AFTER_24_HOURS).build();
+
+        run.run(policy24, List.of(pending, failed), stateStore, resolver, coordinator);
+
+        assertTrue(pending.partFile().isFile());
+        assertTrue(failed.partFile().isFile());
+    }
+
+    @Test
+    public void run_skipsPrunedHistoricalRowsInsteadOfRetryingMissingAudio() throws Exception {
+        FinalizedSession part = finalized("session-1", 1);
+        String json = new String(Files.readAllBytes(part.metadataFile().toPath()),
+                StandardCharsets.UTF_8);
+        recordingStore.writeMetadataAtomic(part.partFile(), MetadataJson.markAudioPruned(json));
+        Files.delete(part.partFile().toPath());
+        FinalizedSession pruned = new FinalizedSessionScanner(recordingStore).scan().get(0);
+        assertTrue(pruned.audioPruned());
+
+        OffloadOutcome outcome = run.run(settings(true, false), List.of(pruned),
+                stateStore, resolver, coordinator);
+
+        assertEquals(0, outcome.attempted());
+        assertEquals(0, transport.attempts());
+        assertEquals(SyncStatus.PENDING, stateStore.get("session-1", 1).status());
     }
 
     private Settings settings(boolean enabled, boolean automatic) {
@@ -281,6 +332,7 @@ public class NightlyOffloadRunTest {
                 .nightlySyncEnabled(enabled)
                 .workstation(address)
                 .preSharedToken("local-secret")
+                .retentionPolicy(RetentionPolicy.MANUAL_ONLY)
                 .build();
     }
 

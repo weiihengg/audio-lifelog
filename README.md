@@ -287,14 +287,16 @@ and 2 are removed, and even then they remain framework observations, not hardwar
 ## In-app audit dashboard (AUD-001-08)
 
 `com.audio.lifelog.dashboard` owns the whole feature. `FinalizedSessionScanner` reads only
-`RecordingStore.directory()` and pairs each `.opus` part with its companion JSON; a part without
-JSON is still open and is not listed. `FinalizedSession` carries the artifact-derived timestamp,
-duration, real on-disk size and authoritative codec. `AuditPlayer` opens the part by filesystem
+`RecordingStore.directory()` and starts from each companion JSON, pairing it with its part file;
+a part without JSON is still open and is not listed, while a flagged pruned record keeps its row
+after the audio is gone (AUD-002-09). `FinalizedSession` carries the artifact-derived timestamp,
+duration, real on-disk size (or "audio pruned") and authoritative codec. `AuditPlayer` opens the part by filesystem
 path and selects the decoder through `RecordingStore.codecOf(File)` — the `.opus` suffix is only a
 name and is never used to infer a codec, so an AAC-LC/MPEG-4 fallback still reports `aac-lc`.
 `DashboardController` is the single owner of select → play → scrub and confirm → delete; the
 `AlertDialog` callback is the only route to `SessionDeleter`, which removes the part and its
-companion JSON and rejects any path outside the app-private directory. The main screen's
+companion JSON (only the JSON for an already-pruned row) and rejects any path outside the
+app-private directory. The main screen's
 "Audit recordings" button opens `AuditDashboardActivity`.
 
 v0.0.1 metadata is per part (there is no aggregate session file), so a rolled session appears as
@@ -659,8 +661,8 @@ only when work is pending, and hands each unsynced audio + companion JSON pair t
 `SyncCoordinator`. A part is marked Synced only after a 200 `verified` response whose digest
 echoes the computed audio checksum. `NsdServiceResolver` discovers `_lifelog._tcp` with a bounded
 5 s wait; a complete manual host/port override takes precedence and bypasses discovery. An
-unresolved automatic target fails closed. Retention stays in the one settings record; pruning
-belongs to a later ticket and this worker never deletes audio.
+unresolved automatic target fails closed. Retention stays in the one settings record; ticket 09
+adds pruning to this same run (see below).
 
 Evidence is JVM/Robolectric only: `NightlySchedulingTest` observes the injected scheduler spec,
 `WorkManagerAdapterTest` observes the real production constraint/backoff mapping without dispatch,
@@ -701,4 +703,33 @@ dispatch or device result is claimed. The context-tag producer belongs to a late
 and the brief's "US 29–32" pointer conflicts with the spec's stories 25–27; both are quoted in
 `.scratch/audio-lifelog-v002/build-summaries/08-context-tags-producer-decision.md` and
 `08-user-story-numbering-decision.md`. See `docs/adr/0005-sync-now-and-dashboard-status.md`.
+
+## Retention pruning (AUD-002-09)
+
+The retention setting stays in the one `Settings` record and screen: 24 hours, 48 hours (default)
+or manual-only. `RetentionPruner` runs inside `NightlyOffloadRun`, before the nightly-enabled gate,
+so the periodic worker and Sync Now reclaim storage even when nothing is left to upload. It uses the
+durable `SyncStateStore.all()` enumeration and the verification timestamp written by
+`SyncCoordinator`: only a `SYNCED` part whose age reaches the chosen window is eligible. PENDING and
+FAILED parts are never pruned; `MANUAL_ONLY` is a no-op. `SYNCED` is terminal — a later transient
+failure cannot demote an already-verified part, and a malformed stored `SYNCED` row reads as
+PENDING rather than authorising deletion.
+
+The audio file is deleted first, then the companion JSON is rewritten atomically with an explicit
+`audio_pruned: true` flag and every recorded field intact. A later pass repairs a missing flag
+without rewriting an already-flagged record, so pruning is idempotent in both effects and bytes.
+The audit screen keeps the historical row and shows "Audio pruned" (with a matching content
+description) instead of "Synced"; it never offers playback of removed audio, and deleting the row
+removes only the remaining JSON. Pruned rows are skipped by the offload pass.
+
+Evidence is JVM/Robolectric only: `RetentionPrunerTest` observes real file effects with an injected
+clock; `NightlyOffloadRunTest` proves pruning happens in the one worker path and that unsynced,
+failed and already-pruned parts are never re-uploaded; `SyncCoordinatorTest` and
+`SharedPreferencesSyncStateStoreTest` cover the terminal-`SYNCED` rule and corrupt-row fallback;
+`FinalizedSessionScannerTest`, `SyncBadgeTest`, `DashboardControllerTest`, `SessionDeleterTest` and
+`AuditDashboardActivityTest` observe the honest pruned read model. No device, real charging state,
+workstation or wall-clock wait was used. The brief's "Decision 5 / stories 33–35" pointer and the
+changed `SYNCED` semantics are quoted verbatim in
+`.scratch/audio-lifelog-v002/build-summaries/09-spec-pointer-decision.md` and
+`09-synced-transition-decision.md`; see `docs/adr/0006-retention-pruning.md`.
 

@@ -8,6 +8,7 @@ import androidx.work.WorkerParameters;
 import com.audio.lifelog.audiocapture.RecordingStore;
 import com.audio.lifelog.dashboard.FinalizedSession;
 import com.audio.lifelog.dashboard.FinalizedSessionScanner;
+import com.audio.lifelog.retention.RetentionPruner;
 import com.audio.lifelog.settings.Settings;
 import com.audio.lifelog.settings.SharedPreferencesSettingsRepository;
 import com.audio.lifelog.sync.HttpSyncTransport;
@@ -42,7 +43,8 @@ public final class NightlyOffloadWorker extends Worker {
         RecordingStore recordings = new RecordingStore(app.getFilesDir());
         List<FinalizedSession> finalized = new FinalizedSessionScanner(recordings).scan();
 
-        OffloadOutcome outcome = new NightlyOffloadRun(clock).run(settings, finalized,
+        OffloadOutcome outcome = new NightlyOffloadRun(clock,
+                new RetentionPruner(clock, recordings)).run(settings, finalized,
                 stateStore, resolver, coordinator, manual);
         return outcome.needsRetry() ? Result.retry() : Result.success();
     }

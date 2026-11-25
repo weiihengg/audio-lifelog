@@ -9,8 +9,9 @@ import java.time.OffsetDateTime;
 import java.util.Objects;
 
 /**
- * One finalized recording artifact: a part file and the companion JSON written when it closed.
- * Every displayed fact is derived from those two files, never from a second in-memory cache.
+ * One finalized recording artifact: the companion JSON written when a part closed, plus its part
+ * file while that audio remains local. A pruned row keeps the JSON and records the pruned flag;
+ * every displayed fact is derived from those two files, never from a second in-memory cache.
  *
  * <p>v0.0.1 writes per-part metadata only (there is no session aggregate file), so a rolled
  * session appears as one row per part. The part number is shown to make that explicit.
@@ -26,16 +27,24 @@ public final class FinalizedSession {
     private final long sizeBytes;
     private final RecordingCodec codec;
     private final SessionContext context;
+    private final boolean audioPruned;
 
     FinalizedSession(File partFile, File metadataFile, String sessionId, int partNumber,
             String startIso, long durationSeconds, long sizeBytes, RecordingCodec codec) {
         this(partFile, metadataFile, sessionId, partNumber, startIso, durationSeconds, sizeBytes,
-                codec, SessionContext.missing());
+                codec, SessionContext.missing(), false);
     }
 
     FinalizedSession(File partFile, File metadataFile, String sessionId, int partNumber,
             String startIso, long durationSeconds, long sizeBytes, RecordingCodec codec,
             SessionContext context) {
+        this(partFile, metadataFile, sessionId, partNumber, startIso, durationSeconds, sizeBytes,
+                codec, context, false);
+    }
+
+    FinalizedSession(File partFile, File metadataFile, String sessionId, int partNumber,
+            String startIso, long durationSeconds, long sizeBytes, RecordingCodec codec,
+            SessionContext context, boolean audioPruned) {
         this.partFile = Objects.requireNonNull(partFile, "partFile");
         this.metadataFile = Objects.requireNonNull(metadataFile, "metadataFile");
         this.sessionId = Objects.requireNonNull(sessionId, "sessionId");
@@ -46,6 +55,7 @@ public final class FinalizedSession {
         this.sizeBytes = sizeBytes;
         this.codec = Objects.requireNonNull(codec, "codec");
         this.context = Objects.requireNonNull(context, "context");
+        this.audioPruned = audioPruned;
     }
 
     public File partFile() {
@@ -92,6 +102,11 @@ public final class FinalizedSession {
         return context;
     }
 
+    /** True when the companion JSON explicitly records that the local audio was pruned. */
+    public boolean audioPruned() {
+        return audioPruned;
+    }
+
     public String networkName() {
         return context.networkName();
     }
@@ -112,8 +127,9 @@ public final class FinalizedSession {
         return durationSeconds + " s";
     }
 
+    /** A pruned row has no local bytes to report; never shows the old size as if audio remained. */
     public String sizeLabel() {
-        return sizeBytes + " B";
+        return audioPruned ? "audio pruned" : sizeBytes + " B";
     }
 
     public String identityLabel() {

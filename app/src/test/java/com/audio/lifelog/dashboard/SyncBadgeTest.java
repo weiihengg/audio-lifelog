@@ -23,6 +23,15 @@ public class SyncBadgeTest {
         assertBadge(SyncStatus.FAILED, "Failed", "Sync status: Failed");
     }
 
+    @Test
+    public void audioPrunedMapsToAnHonestHistoricalLabel() {
+        SyncBadge badge = SyncBadge.audioPruned();
+
+        assertEquals("Audio pruned", badge.text());
+        assertEquals("Sync status: Synced; local audio pruned, metadata retained",
+                badge.contentDescription());
+    }
+
     @Test(expected = NullPointerException.class)
     public void nullStatusIsRejectedRatherThanShownAsPending() {
         SyncBadge.from(null);

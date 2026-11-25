@@ -81,7 +81,7 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
                 ((TextView) row.findViewById(R.id.row_details)).setText(
                         session.timestampLabel() + "  •  " + session.durationLabel()
                                 + "  •  " + session.sizeLabel() + "  •  " + session.codec());
-                SyncBadge badge = SyncBadge.from(controller.syncStatusOf(session));
+                SyncBadge badge = controller.badgeFor(session);
                 TextView badgeView = row.findViewById(R.id.row_sync_badge);
                 badgeView.setText(badge.text());
                 badgeView.setContentDescription(badge.contentDescription());

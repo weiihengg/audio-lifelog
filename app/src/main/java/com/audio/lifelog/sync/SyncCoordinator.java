@@ -9,7 +9,8 @@ import java.util.Objects;
 /**
  * Owns one part upload from settings to recorded state: target resolution, per-file digests,
  * bounded retry and the verified-response gate. It is the only place that can move a part to
- * SYNCED, and every other exit marks it FAILED.
+ * SYNCED, and SYNCED is terminal: an already-verified part is never re-uploaded or demoted to
+ * FAILED by a later transient error, because pruning depends on that fact.
  */
 public final class SyncCoordinator {
     private final SyncTransport transport;
@@ -35,6 +36,11 @@ public final class SyncCoordinator {
     public SyncStatus sync(SyncJob job, Settings settings) {
         Objects.requireNonNull(job, "job");
         Objects.requireNonNull(settings, "settings");
+        if (store.get(job.sessionId(), job.partNumber()).status() == SyncStatus.SYNCED) {
+            // SYNCED is terminal: verified bytes are already on the workstation. Re-uploading
+            // could only produce a transient failure that would make this audio unprunable.
+            return SyncStatus.SYNCED;
+        }
         long now = clock.millis();
 
         SyncTarget target = SyncTarget.resolve(settings.workstation(), job.discoveredTarget());
@@ -114,6 +120,10 @@ public final class SyncCoordinator {
     }
 
     private SyncStatus fail(SyncJob job, String detail, long now) {
+        if (store.get(job.sessionId(), job.partNumber()).status() == SyncStatus.SYNCED) {
+            // Defence in depth: a verification that lands mid-attempt must not be demoted.
+            return SyncStatus.SYNCED;
+        }
         store.put(SyncRecord.failed(job.sessionId(), job.partNumber(), detail, now));
         return SyncStatus.FAILED;
     }

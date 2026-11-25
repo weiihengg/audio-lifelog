@@ -1,6 +1,9 @@
 # ADR 0003 — Phone sync transport seams
 
-**Status:** Accepted
+**Status:** Accepted; decision 3 is in conflict with the retention rule of ticket 09 — see the
+verbatim quotes and requested human ruling in
+`.scratch/audio-lifelog-v002/build-summaries/09-synced-transition-decision.md` and ADR 0006. The
+decision text below is left unchanged as the historical record.
 **Scope:** `app/src/main/java/com/audio/lifelog/sync/**`, the sync fields of the one settings
 record, `AndroidManifest.xml` (INTERNET declaration) and their JVM/Robolectric tests.
 

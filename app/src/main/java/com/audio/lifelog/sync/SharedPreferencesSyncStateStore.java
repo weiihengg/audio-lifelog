@@ -47,6 +47,11 @@ public final class SharedPreferencesSyncStateStore implements SyncStateStore {
         } catch (ClassCastException e) {
             updatedAt = 0L;
         }
+        if (status == SyncStatus.SYNCED
+                && (digest == null || digest.isEmpty() || updatedAt <= 0L)) {
+            // A verified claim without a digest or timestamp cannot authorise retention pruning.
+            return SyncRecord.pending(sessionId, partNumber);
+        }
         return new SyncRecord(sessionId, partNumber, status,
                 detail == null ? "" : detail, digest == null ? "" : digest, updatedAt);
     }

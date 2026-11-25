@@ -31,6 +31,12 @@ public final class SyncBadge {
         }
     }
 
+    /** The historical state after retention pruning: never rendered as a still-present Synced part. */
+    public static SyncBadge audioPruned() {
+        return new SyncBadge("Audio pruned",
+                "Sync status: Synced; local audio pruned, metadata retained");
+    }
+
     public String text() {
         return text;
     }
