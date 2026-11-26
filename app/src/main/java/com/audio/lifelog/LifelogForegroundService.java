@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.IBinder;
 import android.os.SystemClock;
 import android.os.Vibrator;
+import android.telephony.TelephonyManager;
 
 import com.audio.lifelog.activityrecognition.ActivityRecognitionProducer;
 import com.audio.lifelog.audiocapture.AndroidEncoderCapability;
@@ -23,6 +24,8 @@ import com.audio.lifelog.audiocapture.AudioCaptureCoordinator;
 import com.audio.lifelog.audiocapture.RecorderConfigurationPolicy;
 import com.audio.lifelog.audiocapture.RecordingStore;
 import com.audio.lifelog.audiocapture.SystemRecordingClock;
+import com.audio.lifelog.call.AndroidCallStateListener;
+import com.audio.lifelog.call.CallStateManager;
 import com.audio.lifelog.debounce.ArmEvent;
 import com.audio.lifelog.debounce.AudioFocusEvent;
 import com.audio.lifelog.debounce.DebounceStateMachine;
@@ -84,6 +87,8 @@ public final class LifelogForegroundService extends Service {
     private TriggerEventStore eventStore;
     /** The platform focus adapter; the manager it holds is the one focus input boundary. */
     private AndroidAudioFocusListener focusListener;
+    /** The platform call observer; its manager shares the focus decision boundary and store. */
+    private AndroidCallStateListener callListener;
     private SensorListenerController sensors;
     private PostureSensorSampler sampler;
     private ActivityRecognitionProducer activityProducer;
@@ -111,6 +116,15 @@ public final class LifelogForegroundService extends Service {
             AudioFocusManager manager = new AudioFocusManager(new SystemEventClock(),
                     sampler::nowSeconds, eventStore::recordInterruption, this::dispatchFocusEvent);
             focusListener = new AndroidAudioFocusListener(audio, manager);
+        }
+        TelephonyManager telephony = (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
+        if (telephony != null) {
+            // The same two time bases as focus: UTC for the call event record, elapsed-realtime
+            // seconds for the debounce tick. Call states are translated into the focus inputs and
+            // appended to the one event owner; no second decision path is created.
+            CallStateManager callManager = new CallStateManager(new SystemEventClock(),
+                    sampler::nowSeconds, eventStore::recordInterruption, this::dispatchFocusEvent);
+            callListener = new AndroidCallStateListener(telephony, callManager);
         }
     }
 
@@ -212,7 +226,7 @@ public final class LifelogForegroundService extends Service {
             // The tile sends TOGGLE; the domain decides what that means from the current state.
             // The shared owner ticks the clock and disarms; its sink unregisters and refreshes.
             runtime.finalizeOpenSession(sampler.nowSeconds());
-            unregisterFocus();
+            unregisterObservers();
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -225,13 +239,14 @@ public final class LifelogForegroundService extends Service {
         }
         runtime.dispatch(ArmEvent.ARM);
         registerFocus();
+        registerCall();
         if (!foregrounded) {
             try {
                 startForeground(NOTIFICATION_ID, buildNotification(runtime.state()),
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
                 foregrounded = true;
             } catch (SecurityException e) {
-                unregisterFocus();
+                unregisterObservers();
                 sensors.setArmed(false);
                 stopSelf();
                 return START_NOT_STICKY;
@@ -264,6 +279,29 @@ public final class LifelogForegroundService extends Service {
         if (focusListener != null) {
             focusListener.unregister();
         }
+    }
+
+    private void registerCall() {
+        if (callListener != null) {
+            callListener.register();
+        }
+    }
+
+    private void unregisterCall() {
+        if (callListener != null) {
+            callListener.unregister();
+        }
+    }
+
+    /** One teardown path for every platform observer; each adapter still owns its own state. */
+    private void unregisterObservers() {
+        unregisterFocus();
+        unregisterCall();
+    }
+
+    /** Framework observation: whether the platform call observer is currently registered. */
+    public boolean isCallListenerRegistered() {
+        return callListener != null && callListener.isRegistered();
     }
 
     /** Framework observation: whether the platform focus listener is currently registered. */
@@ -357,7 +395,7 @@ public final class LifelogForegroundService extends Service {
         } finally {
             // Teardown safety net only; the state-change fan-out itself lives in the runtime's
             // sink. This guarantees no listener survives even if a dispatch throws.
-            unregisterFocus();
+            unregisterObservers();
             sensors.setArmed(false);
             if (activityProducer != null) {
                 activityProducer.setActive(false);

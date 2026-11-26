@@ -17,8 +17,13 @@ import android.hardware.SensorEvent;
 import android.hardware.SensorManager;
 import android.os.SystemClock;
 import android.os.Vibrator;
+import android.telephony.TelephonyManager;
 
 import com.audio.lifelog.debounce.State;
+import com.audio.lifelog.events.EventEntry;
+import com.audio.lifelog.events.EventType;
+import com.audio.lifelog.events.Interruption;
+import com.audio.lifelog.events.TriggerEventStore;
 import com.audio.lifelog.testing.FileCreatingMediaRecorder;
 import com.audio.lifelog.testing.PartFileName;
 
@@ -32,6 +37,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
 import org.robolectric.shadows.ShadowSensor;
 import org.robolectric.shadows.ShadowSensorManager;
+import org.robolectric.shadows.ShadowTelephonyManager;
 import org.robolectric.shadows.ShadowVibrator;
 
 import java.io.File;
@@ -141,6 +147,39 @@ public class ServiceLifecycleIntegrationTest {
     }
 
     @Test
+    public void callAdapter_deliversPlatformCallStateToTheSharedStoreOnlyWhileArmed() {
+        LifelogForegroundService service = startArmed();
+        assertTrue("the production telephony observer registers on arm",
+                service.isCallListenerRegistered());
+        TelephonyManager telephony =
+                (TelephonyManager) app.getSystemService(Context.TELEPHONY_SERVICE);
+        ShadowTelephonyManager shadow = shadowOf(telephony);
+        int baseline = callEventCount();
+
+        shadow.setCallState(TelephonyManager.CALL_STATE_OFFHOOK);
+
+        assertEquals("the production callback reached the one event owner", baseline + 1,
+                callEventCount());
+        assertEquals(Interruption.CALL_STARTED.name(), lastCallReason());
+
+        shadow.setCallState(TelephonyManager.CALL_STATE_IDLE);
+
+        assertEquals("call end uses the same owner", baseline + 2, callEventCount());
+        assertEquals(Interruption.CALL_ENDED.name(), lastCallReason());
+
+        Intent disarm = new Intent(app, LifelogForegroundService.class)
+                .setAction(LifelogForegroundService.ACTION_DISARM);
+        service.onStartCommand(disarm, 0, 2);
+        assertFalse("the telephony observer is detached on disarm",
+                service.isCallListenerRegistered());
+        int afterDisarm = callEventCount();
+        shadow.setCallState(TelephonyManager.CALL_STATE_OFFHOOK);
+
+        assertEquals("no call callback is consumed while disarmed", afterDisarm,
+                callEventCount());
+    }
+
+    @Test
     public void absencePastThirtySecondsWithInjectedEvents_finalizesExactlyOnce() {
         LifelogForegroundService service = startArmed();
         baseNanos = SystemClock.elapsedRealtimeNanos() + 1_000_000_000L;
@@ -234,6 +273,27 @@ public class ServiceLifecycleIntegrationTest {
         System.arraycopy(values, 0, event.values, 0,
                 Math.min(values.length, event.values.length));
         sensors.sendSensorEventToListeners(event);
+    }
+
+    private List<EventEntry> callEntries() {
+        List<EventEntry> matches = new ArrayList<>();
+        for (EventEntry entry : TriggerEventStore.forApp(app).entries()) {
+            if (entry.eventType() == EventType.INTERRUPTION
+                    && (Interruption.CALL_STARTED.name().equals(entry.reason())
+                    || Interruption.CALL_ENDED.name().equals(entry.reason()))) {
+                matches.add(entry);
+            }
+        }
+        return matches;
+    }
+
+    private int callEventCount() {
+        return callEntries().size();
+    }
+
+    private String lastCallReason() {
+        List<EventEntry> matches = callEntries();
+        return matches.isEmpty() ? null : matches.get(matches.size() - 1).reason();
     }
 
     private List<File> files(String suffix) {

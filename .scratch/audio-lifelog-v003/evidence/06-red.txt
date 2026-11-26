@@ -1,0 +1,190 @@
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:javaPreCompileDebug
+> Task :app:checkDebugAarMetadata
+> Task :app:generateDebugResValues
+> Task :app:mapDebugSourceSetPaths
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :app:mergeDebugResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :app:parseDebugLocalResources
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:processDebugManifestForPackage
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:mergeDebugShaders
+> Task :app:compileDebugShaders NO-SOURCE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:mergeDebugAssets
+> Task :app:processDebugJavaRes NO-SOURCE
+> Task :app:processDebugUnitTestJavaRes
+> Task :app:processDebugResources
+
+> Task :app:compileDebugJavaWithJavac
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+
+> Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:packageDebugUnitTestForUnitTest
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:generateDebugUnitTestConfig
+
+> Task :app:compileDebugUnitTestJavaWithJavac FAILED
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:13: error: package com.audio.lifelog.call does not exist
+import com.audio.lifelog.call.AndroidCallStateListener;
+                             ^
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:14: error: package com.audio.lifelog.call does not exist
+import com.audio.lifelog.call.CallState;
+                             ^
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:15: error: package com.audio.lifelog.call does not exist
+import com.audio.lifelog.call.CallStateManager;
+                             ^
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:68: error: cannot find symbol
+    private CallStateManager call;
+            ^
+  symbol:   class CallStateManager
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:86: error: cannot find symbol
+        call = new CallStateManager(clock::nowEpochMillis, domainSeconds::get,
+                   ^
+  symbol:   class CallStateManager
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:122: error: cannot find symbol
+        FocusOutcome outcome = call.handle(CallState.OFFHOOK);
+                                           ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:143: error: cannot find symbol
+        assertEquals(FocusOutcome.PAUSED, call.handle(CallState.RINGING));
+                                                      ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:144: error: cannot find symbol
+        FocusOutcome duplicate = call.handle(CallState.OFFHOOK);
+                                             ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:159: error: cannot find symbol
+        call.handle(CallState.OFFHOOK);
+                    ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:161: error: cannot find symbol
+        FocusOutcome outcome = call.handle(CallState.IDLE);
+                                           ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:180: error: cannot find symbol
+        call.handle(CallState.OFFHOOK);
+                    ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:182: error: cannot find symbol
+        FocusOutcome outcome = call.handle(CallState.IDLE);
+                                           ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:191: error: cannot find symbol
+        FocusOutcome repeated = call.handle(CallState.IDLE);
+                                            ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:202: error: cannot find symbol
+        call.handle(CallState.OFFHOOK);
+                    ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:210: error: cannot find symbol
+        FocusOutcome lateEnd = call.handle(CallState.IDLE);
+                                           ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:223: error: cannot find symbol
+                FocusOutcome.NONE, call.handle(CallState.OFFHOOK));
+                                               ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:227: error: cannot find symbol
+        assertEquals(FocusOutcome.RESUMED, call.handle(CallState.IDLE));
+                                                       ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:233: error: cannot find symbol
+        assertEquals(FocusOutcome.NONE, call.handle(CallState.RINGING));
+                                                    ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:235: error: cannot find symbol
+        assertEquals(FocusOutcome.FINALIZED, call.handle(CallState.IDLE));
+                                                         ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:252: error: cannot find symbol
+        call.handle(CallState.OFFHOOK);
+                    ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:254: error: cannot find symbol
+        FocusOutcome outcome = call.handle(CallState.IDLE);
+                                           ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:269: error: cannot find symbol
+        FocusOutcome outcome = call.handle(CallState.OFFHOOK);
+                                           ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:279: error: cannot find symbol
+        assertEquals(CallState.IDLE, AndroidCallStateListener.map(TelephonyManager.CALL_STATE_IDLE));
+                     ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:279: error: cannot find symbol
+        assertEquals(CallState.IDLE, AndroidCallStateListener.map(TelephonyManager.CALL_STATE_IDLE));
+                                     ^
+  symbol:   variable AndroidCallStateListener
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:280: error: cannot find symbol
+        assertEquals(CallState.RINGING,
+                     ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:281: error: cannot find symbol
+                AndroidCallStateListener.map(TelephonyManager.CALL_STATE_RINGING));
+                ^
+  symbol:   variable AndroidCallStateListener
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:282: error: cannot find symbol
+        assertEquals(CallState.OFFHOOK,
+                     ^
+  symbol:   variable CallState
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:283: error: cannot find symbol
+                AndroidCallStateListener.map(TelephonyManager.CALL_STATE_OFFHOOK));
+                ^
+  symbol:   variable AndroidCallStateListener
+  location: class CallInterruptionLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt06/app/src/test/java/com/audio/lifelog/integration/CallInterruptionLifecycleTest.java:285: error: cannot find symbol
+                AndroidCallStateListener.map(Integer.MIN_VALUE));
+                ^
+  symbol:   variable AndroidCallStateListener
+  location: class CallInterruptionLifecycleTest
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+29 errors
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugUnitTestJavaWithJavac'.
+> Compilation failed; see the compiler error output for details.
+
+* Try:
+> Run with --info option to get more log output.
+> Run with --scan to get full insights.
+
+BUILD FAILED in 5s
+24 actionable tasks: 24 executed
