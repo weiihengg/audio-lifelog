@@ -37,3 +37,52 @@ would need a later human decision (for example a different boot-time path, an ex
 or a permission/exemption the ticket forbids adding). None of those is chosen here.
 
 No device, emulator or real reboot is claimed.
+
+---
+
+## Fix-loop addendum — route investigation (API 34)
+
+The fix loop asked whether a compliant automatic route exists. It does not. Both suggested routes
+were checked against AOSP android14-release enforcement code, not just the prose docs.
+
+**Source D — AOSP `frameworks/base/services/core/java/com/android/server/am/ActiveServices.java`
+(android14-release):**
+
+> `shouldAllowFgsWhileInUsePermissionLocked()` (lines 7522–7649) grants while-in-use only for TOP
+> process state, a visible activity (`mAm.mAtmInternal.isUidForeground(callingUid)`, lines 7536–7544),
+> a background-activity-start privilege, system UID, activity-starter grace, a 10-second temp
+> allowlist, `START_ACTIVITIES_FROM_BACKGROUND`, a two-package allowlist, or device owner.
+
+There is no "already running an FGS" grant reason. A `dataSync` FGS boot-started on API 34 leaves
+`mAllowWhileInUsePermissionInFgs == false`. A second `startForeground()` re-runs the same check with
+`BackgroundStartPrivileges.NONE` (lines 2259–2269), so a type transition cannot acquire it;
+`validateForegroundServiceType()` (lines 2552–2617) turns the denial into `SecurityException`.
+
+**Source E — AOSP `core/java/android/app/ForegroundServiceTypePolicy.java` (android14-release):**
+
+> `checkPermission()` (lines 1146–1186): `case MODE_FOREGROUND: return
+> !isFgsTypeFgPermissionEnforcementEnabled() || allowWhileInUse ? PERMISSION_GRANTED :
+> PERMISSION_DENIED;`
+
+With `allowWhileInUse == false` and Android 14 enforcement on, lines 1394–1398 return
+`FGS_TYPE_POLICY_CHECK_PERMISSION_DENIED_ENFORCED`.
+
+**Route dispositions:**
+
+1. Deferred/expedited WorkManager work: deferral lifts only the boot-broadcast-specific FGS-type
+   restriction. The while-in-use restriction is independent and lasts the whole background period;
+   a Worker has no visible activity. Android's "Scheduled Jobs" page states a WorkManager-created
+   FGS "has to obey all the same restrictions as any other foreground service." Denied.
+2. Boot-start a permitted FGS type, then transition to microphone via the ARM path: the type
+   change re-checks app state with no background-start privileges and throws `SecurityException`
+   (or runs the FGS with no mic access). This is a runtime break, so it was NOT implemented.
+3. Other exemptions: the genuine while-in-use exemptions are a system component, app-widget or
+   notification interaction, a `PendingIntent` from a different visible app, device-owner DPC,
+   `VoiceInteractionService`, and `START_ACTIVITIES_FROM_BACKGROUND`. All need a user action or a
+   privileged role, contradicting "on its own" or adding a permission the ticket forbids.
+   Companion-device-manager and `SYSTEM_ALERT_WINDOW` are background-start exemptions only and do
+   not lift the while-in-use restriction, so they cannot help either.
+
+Conclusion: no automatic compliant route on API 34. Code unchanged; the ticket premise requires a
+human decision (explicit user action, a visible activity, or a platform exemption). No device result
+is claimed.
