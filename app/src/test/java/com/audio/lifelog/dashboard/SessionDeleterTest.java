@@ -35,6 +35,19 @@ public class SessionDeleterTest {
     }
 
     @Test
+    public void deleteOfAPrunedPart_removesOnlyTheRemainingMetadataAndReportsComplete()
+            throws Exception {
+        RecordingStore store = new RecordingStore(filesDir.getRoot());
+        FinalizedSession pruned = DashboardFixtures.pruned(store, "ses-pruned", 1);
+
+        SessionDeleter.Deletion result = new SessionDeleter(store).delete(pruned);
+
+        assertTrue(result.complete());
+        assertTrue(result.metadataDeleted());
+        assertFalse(pruned.metadataFile().exists());
+    }
+
+    @Test
     public void delete_rejectsAPartOutsideTheAppPrivateDirectory() throws Exception {
         RecordingStore store = new RecordingStore(filesDir.getRoot());
         File foreign = new File(filesDir.getRoot(), "elsewhere.opus");

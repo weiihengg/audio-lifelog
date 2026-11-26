@@ -5,6 +5,7 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import com.audio.lifelog.audiocapture.AudioCaptureCoordinator;
+import com.audio.lifelog.audiocapture.FakeContextTagSource;
 import com.audio.lifelog.audiocapture.RecordingStore;
 import com.audio.lifelog.audiocapture.RecorderConfigurationPolicy;
 import com.audio.lifelog.debounce.ArmEvent;
@@ -116,7 +117,7 @@ public class FaceUpSettingsWiringTest {
                 source,
                 new AudioCaptureCoordinator(new RecordingStore(files.getRoot()), backend,
                         RecorderConfigurationPolicy.configure(new FixedEncoderCapability(true)),
-                        clock),
+                        clock, settings.deskTriggerMode(), FakeContextTagSource.unavailable()),
                 new HapticCuePlayer(vibrator), state -> { });
         runtime.dispatch(ArmEvent.ARM);
         runtime.dispatch(TimerTick.at(0));

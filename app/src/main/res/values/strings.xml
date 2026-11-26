@@ -29,6 +29,11 @@
     <string name="delete_title">Delete this session?</string>
     <string name="delete_message">The audio part and its metadata JSON will be permanently removed from app-private storage.</string>
     <string name="codec_label">Codec: </string>
+    <string name="sync_now">Sync Now</string>
+    <string name="context_not_captured">Not captured</string>
+    <string name="context_network">Network</string>
+    <string name="context_orientation">Orientation</string>
+    <string name="context_battery">Battery impact</string>
 
     <!-- v0.0.2 settings: every control has a zero-bloat default. -->
     <string name="settings_title">Settings</string>
@@ -62,6 +67,8 @@
     <string name="settings_retention_24">24 hours</string>
     <string name="settings_retention_48">48 hours</string>
     <string name="settings_retention_manual">Manual only</string>
+    <string name="settings_token_label">Local workstation pre-shared token</string>
+    <string name="settings_pre_shared_token">Token shared with the ingestion receiver</string>
 
     <!-- v0.0.3 settings: all three defaults are unchanged zero-bloat choices. -->
     <string name="settings_chunk_label">Recording chunk length</string>
