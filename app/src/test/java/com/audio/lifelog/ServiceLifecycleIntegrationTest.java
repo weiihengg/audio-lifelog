@@ -13,7 +13,9 @@ import android.Manifest;
 import android.app.Application;
 import android.app.Notification;
 import android.app.NotificationManager;
+import android.content.ComponentName;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
@@ -437,6 +439,20 @@ public class ServiceLifecycleIntegrationTest {
         assertTrue(entriesWith(BootRestoreCoordinator.RESTORE_MARKER).get(0).details()
                 .contains(Manifest.permission.POST_NOTIFICATIONS));
         assertEquals(0, notificationCount());
+    }
+
+    @Test
+    public void platformRefusalOfTheOrdinaryArmStart_isReportedAsRefused() {
+        Context refusing = new ContextWrapper(app) {
+            @Override
+            public ComponentName startForegroundService(Intent service) {
+                throw new SecurityException("simulated platform refusal");
+            }
+        };
+
+        assertEquals("a refused ARM start must not be reported as a restore",
+                ArmedStateRestorer.RearmResult.REFUSED,
+                BootAndRestartReceiver.startOrdinaryArm(refusing));
     }
 
     @Test

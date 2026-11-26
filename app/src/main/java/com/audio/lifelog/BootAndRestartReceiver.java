@@ -1,5 +1,6 @@
 package com.audio.lifelog;
 
+import android.app.ForegroundServiceStartNotAllowedException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -37,14 +38,14 @@ public final class BootAndRestartReceiver extends BroadcastReceiver {
      * foreground-service start; that refusal is a real restore refusal and is recorded as one by
      * {@link ArmedStateRestorer}, never silently treated as success.
      */
-    private static ArmedStateRestorer.RearmResult startOrdinaryArm(Context app) {
+    static ArmedStateRestorer.RearmResult startOrdinaryArm(Context app) {
         Intent arm = new Intent(app, LifelogForegroundService.class)
                 .setAction(LifelogForegroundService.ACTION_ARM);
         try {
             app.startForegroundService(arm);
             return ArmedStateRestorer.RearmResult.ARMED;
-        } catch (SecurityException | IllegalStateException refused) {
-            // ForegroundServiceStartNotAllowedException is an IllegalStateException on API 31+.
+        } catch (SecurityException | ForegroundServiceStartNotAllowedException refused) {
+            // The two platform refusals; an unrelated IllegalStateException is a bug, not a refusal.
             return ArmedStateRestorer.RearmResult.REFUSED;
         }
     }

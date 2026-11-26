@@ -725,10 +725,11 @@ silent success. The sticky-restart outcome keeps its `service restart` marker; b
 `STATE_TRANSITION` kind — no event-schema change.
 
 `BootRestoreCoordinatorTest` (6 pure JVM tests) injects the flag, permissions, event store and
-re-arm callback. `ServiceLifecycleIntegrationTest` adds five Robolectric observations: the emitted
+re-arm callback. `ServiceLifecycleIntegrationTest` adds six Robolectric observations: the emitted
 `ACTION_ARM` intent in `ShadowApplication` and the real listeners/notice when it is driven through
-the service; stored-disarmed and each revoked grant starting nothing with a named refusal; and a
-non-boot intent being ignored. `BootReceiverManifestTest` (1 pure JVM test) checks AGP's merged
+the service; stored-disarmed and each revoked grant starting nothing with a named refusal; a
+`ContextWrapper` that throws to prove the platform-refusal branch; and a non-boot intent being
+ignored. `BootReceiverManifestTest` (1 pure JVM test) checks AGP's merged
 manifest for the receiver, the boot action and the boot permission, and that no
 `READ_PHONE_STATE` was added. No new Robolectric class or `@ConscryptMode` annotation was added,
 so the host-only shim inventory above is unchanged. All observations are JVM/Robolectric framework

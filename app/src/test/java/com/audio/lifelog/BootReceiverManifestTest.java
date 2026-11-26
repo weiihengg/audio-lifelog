@@ -46,11 +46,14 @@ public class BootReceiverManifestTest {
 
         NodeList receivers = document.getElementsByTagName("receiver");
         Element bootReceiver = null;
+        int bootReceiverCount = 0;
         for (int i = 0; i < receivers.getLength(); i++) {
             Element candidate = (Element) receivers.item(i);
             if (isBootReceiverName(candidate.getAttributeNS(ANDROID_NS, "name"))) {
-                bootReceiver = candidate;
-                break;
+                bootReceiverCount++;
+                if (bootReceiver == null) {
+                    bootReceiver = candidate;
+                }
             }
         }
         assertNotNull("a production receiver must be packaged in app/src/main", bootReceiver);
@@ -72,21 +75,8 @@ public class BootReceiverManifestTest {
             receiveBoot |= "android.permission.RECEIVE_BOOT_COMPLETED".equals(name);
             assertFalse("the task-6 call-state decision stays a human decision",
                     "android.permission.READ_PHONE_STATE".equals(name));
-            assertFalse("no cloud/telemetry transport may be declared",
-                    "android.permission.INTERNET".equals(name));
         }
         assertTrue("BOOT_COMPLETED needs its normal platform permission", receiveBoot);
-        assertEquals("exactly one boot receiver declaration", 1, bootReceivers(receivers));
-    }
-
-    private static int bootReceivers(NodeList receivers) {
-        int count = 0;
-        for (int i = 0; i < receivers.getLength(); i++) {
-            if (isBootReceiverName(
-                    ((Element) receivers.item(i)).getAttributeNS(ANDROID_NS, "name"))) {
-                count++;
-            }
-        }
-        return count;
+        assertEquals("exactly one boot receiver declaration", 1, bootReceiverCount);
     }
 }

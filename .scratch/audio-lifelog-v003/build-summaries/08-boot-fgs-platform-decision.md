@@ -20,9 +20,9 @@ The same page lists `ACTION_BOOT_COMPLETED` as an exemption from the general bac
 restriction, but that exemption does not lift the separate while-in-use restriction quoted above.
 
 **Source C — Android Developers, "Behavior changes: Apps targeting Android 15 or higher"
-(search result quoted verbatim, developer.android.com/about/versions/15/behavior-changes-15):**
+(verbatim from the fetched page, developer.android.com/about/versions/15/behavior-changes-15):**
 
-> `BOOT_COMPLETED` receivers are *not* allowed to launch the following types of foreground services:
+> There are new restrictions on `BOOT_COMPLETED` broadcast receivers launching foreground services. `BOOT_COMPLETED` receivers are _not_ allowed to launch the following types of foreground services:
 
 > - `microphone` (this restriction has been in place for `microphone` since Android 14)
 
