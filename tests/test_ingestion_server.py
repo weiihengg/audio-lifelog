@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""AUD-002-05 tests for the workstation ingestion receiver.
+"""AUD-002-05 / AUD-003-10 tests for the workstation ingestion receiver.
 
 Public seams under test (no internals mocked):
-  1. The HTTP upload contract (token / digest / session headers, status, body)
-     observed through Starlette's TestClient.
-  2. Staging as a filesystem effect: only digest-verified bytes reach the
-     structured <staging>/<session_id>/ directory.
+  1. The HTTP upload contract (token, audio and companion digests, session
+     headers, status, body) observed through Starlette's TestClient.
+  2. Staging as a filesystem effect: only doubly-verified bytes reach the
+     structured <staging>/<session_id>/ directory; a rejection leaves none.
   3. Dispatch through the injectable VerificationRunner, with a separate test
      of the real subprocess adapter through an injected process callable.
   4. mDNS registration through the injectable ServiceRegistrar at startup, and
@@ -37,6 +37,7 @@ TOKEN = "local-shared-secret"
 AUDIO = b"opaque-opus-bytes-for-the-test"
 DIGEST = hashlib.sha256(AUDIO).hexdigest()
 METADATA = json.dumps({"session_id": "session-1", "part": "part01.opus"}).encode("utf-8")
+METADATA_DIGEST = hashlib.sha256(METADATA).hexdigest()
 UPLOAD_PATH = "/api/v1/sessions/upload"
 
 
@@ -81,15 +82,29 @@ class ReceiverTestCase(unittest.TestCase):
         self.app = ing.create_app(self.config, runner=self.runner, registrar=self.registrar)
 
     def upload(self, *, token=TOKEN, digest=DIGEST, session="session-1",
-               audio=AUDIO, metadata=METADATA, include_metadata=True):
+               audio=AUDIO, metadata=METADATA, include_metadata=True,
+               metadata_digest=METADATA_DIGEST, include_metadata_digest=True):
         headers = {"X-Lifelog-SHA256": digest, "X-Lifelog-Session-ID": session}
         if token is not None:
             headers["X-Lifelog-Token"] = token
+        if include_metadata_digest:
+            headers["X-Lifelog-Metadata-SHA256"] = metadata_digest
         files = {"audio": ("part01.opus", audio, "audio/ogg")}
         if include_metadata:
             files["metadata"] = ("part01.json", metadata, "application/json")
         with TestClient(self.app) as client:
             return client.post(UPLOAD_PATH, headers=headers, files=files)
+
+    def assert_no_staged_session(self):
+        """A rejected upload leaves no staged artifact and never dispatches."""
+        staging_root = self.base / "staging"
+        self.assertEqual(list(staging_root.glob(".incoming-*")), [])
+        staging = staging_root / "session-1"
+        if staging.exists():
+            self.assertEqual(list(staging.rglob("*.opus")), [])
+            self.assertEqual(list(staging.rglob("*.m4a")), [])
+            self.assertEqual(list(staging.rglob("*.json")), [])
+        self.assertEqual(self.runner.calls, [])
 
 
 class UploadContractTest(ReceiverTestCase):
@@ -109,7 +124,9 @@ class UploadContractTest(ReceiverTestCase):
     def test_valid_upload_is_staged_and_verified_before_acknowledgement(self):
         response = self.upload()
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"status": "verified", "sha256": DIGEST})
+        self.assertEqual(response.json(), {
+            "status": "verified", "sha256": DIGEST, "metadata_sha256": METADATA_DIGEST,
+        })
         staged = self.base / "staging" / "session-1"
         self.assertEqual((staged / "part01.opus").read_bytes(), AUDIO)
         self.assertEqual((staged / "part01.json").read_bytes(), METADATA)
@@ -120,6 +137,54 @@ class UploadContractTest(ReceiverTestCase):
 
     def test_missing_metadata_part_is_rejected_with_400(self):
         self.assertEqual(self.upload(include_metadata=False).status_code, 400)
+
+
+class DualDigestContractTest(ReceiverTestCase):
+    """Both digests are verified over the received bytes before anything is staged."""
+
+    def test_metadata_digest_mismatch_is_rejected_with_400_and_stages_nothing(self):
+        response = self.upload(metadata_digest="0" * 64)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("metadata", response.json()["detail"].lower())
+        self.assert_no_staged_session()
+        self.assertFalse((self.base / "staging" / "session-1").exists())
+
+    def test_missing_metadata_digest_is_rejected_with_400_and_stages_nothing(self):
+        response = self.upload(include_metadata_digest=False)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("X-Lifelog-Metadata-SHA256", response.json()["detail"])
+        self.assert_no_staged_session()
+        self.assertFalse((self.base / "staging" / "session-1").exists())
+
+    def test_malformed_metadata_digest_is_rejected_with_400_and_stages_nothing(self):
+        response = self.upload(metadata_digest="not-a-digest")
+        self.assertEqual(response.status_code, 400)
+        self.assert_no_staged_session()
+
+    def test_audio_mismatch_is_rejected_even_when_metadata_digest_matches(self):
+        response = self.upload(digest="1" * 64)
+        self.assertEqual(response.status_code, 400)
+        self.assert_no_staged_session()
+        self.assertFalse((self.base / "staging" / "session-1").exists())
+
+    def test_valid_upload_echoes_both_verified_digests(self):
+        response = self.upload()
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["sha256"], DIGEST)
+        self.assertEqual(body["metadata_sha256"], METADATA_DIGEST)
+        self.assertEqual(len(self.runner.calls), 1)
+
+    def test_metadata_digest_covers_the_received_bytes_not_a_declared_filename(self):
+        response = self.upload(metadata=METADATA + b"\n", metadata_digest=METADATA_DIGEST)
+        self.assertEqual(response.status_code, 400)
+        self.assert_no_staged_session()
+
+    def test_uppercase_hex_digests_verify_and_echo_as_lowercase(self):
+        response = self.upload(digest=DIGEST.upper(), metadata_digest=METADATA_DIGEST.upper())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["sha256"], DIGEST)
+        self.assertEqual(response.json()["metadata_sha256"], METADATA_DIGEST)
 
 
 class DispatchSeamTest(ReceiverTestCase):
@@ -214,6 +279,7 @@ class SubprocessRunnerTest(unittest.TestCase):
                     headers={
                         "X-Lifelog-Token": TOKEN,
                         "X-Lifelog-SHA256": DIGEST,
+                        "X-Lifelog-Metadata-SHA256": METADATA_DIGEST,
                         "X-Lifelog-Session-ID": "session-4",
                     },
                     files={

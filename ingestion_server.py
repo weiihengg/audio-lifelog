@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""AUD-002-05 -- local workstation ingestion receiver.
+"""AUD-002-05 / AUD-003-10 -- local workstation ingestion receiver.
 
 A standalone FastAPI/Uvicorn daemon that accepts a multipart session upload,
-checks a local pre-shared token and a SHA-256 digest of the received audio
-bytes, stages only verified bytes under ``<staging>/<session_id>/``, hands the
-audio to the existing ``verify_audio.py``, and advertises itself on the LAN
-with mDNS.
+checks a local pre-shared token and the SHA-256 digests of BOTH received parts
+(audio and companion JSON), stages only doubly-verified bytes under
+``<staging>/<session_id>/``, hands the audio to the existing ``verify_audio.py``,
+and advertises itself on the LAN with mDNS.
 
 No cloud account, analytics, telemetry, API key or external service is used.
 The token is local pre-shared configuration (``LIFELOG_TOKEN``) and the only
@@ -48,6 +48,7 @@ SERVICE_TYPE = "_lifelog._tcp.local."
 UPLOAD_PATH = "/api/v1/sessions/upload"
 TOKEN_HEADER = "X-Lifelog-Token"
 DIGEST_HEADER = "X-Lifelog-SHA256"
+METADATA_DIGEST_HEADER = "X-Lifelog-Metadata-SHA256"
 SESSION_HEADER = "X-Lifelog-Session-ID"
 DEFAULT_PORT = 8765
 DEFAULT_STAGING = Path.home() / "Lifelog" / "Ingestion" / "Staging"
@@ -293,14 +294,23 @@ def _check_token(request: Request, config: ReceiverConfig) -> None:
         raise HTTPException(status_code=401, detail="invalid pre-shared token")
 
 
-def _upload_headers(request: Request) -> tuple[str, str]:
+def _upload_headers(request: Request) -> tuple[str, str, str]:
     session_id = request.headers.get(SESSION_HEADER, "")
     if not _valid_session_id(session_id):
         raise HTTPException(status_code=400, detail="invalid session id")
     digest = request.headers.get(DIGEST_HEADER, "")
     if not _SHA256.fullmatch(digest):
         raise HTTPException(status_code=400, detail="invalid SHA-256 digest")
-    return session_id, digest
+    metadata_digest = request.headers.get(METADATA_DIGEST_HEADER, "")
+    if not metadata_digest:
+        raise HTTPException(
+            status_code=400, detail=f"missing {METADATA_DIGEST_HEADER} header"
+        )
+    if not _SHA256.fullmatch(metadata_digest):
+        raise HTTPException(status_code=400, detail="invalid metadata SHA-256 digest")
+    # Hex is case-insensitive at the wire; hexdigest() emits lowercase, so
+    # normalise before the constant-time comparison below.
+    return session_id, digest.lower(), metadata_digest.lower()
 
 
 def _validated_parts(form: Any) -> tuple[UploadFile, UploadFile, str, str]:
@@ -350,17 +360,25 @@ def create_app(
     @app.post(UPLOAD_PATH)
     async def upload_session(request: Request) -> dict:
         _check_token(request, config)
-        session_id, declared_digest = _upload_headers(request)
+        session_id, declared_digest, declared_metadata_digest = _upload_headers(request)
         form = await request.form()
         audio, metadata, audio_name, metadata_name = _validated_parts(form)
         metadata_bytes = await metadata.read()
         _validate_metadata(metadata_bytes)
+        actual_metadata_digest = hashlib.sha256(metadata_bytes).hexdigest()
+        if not hmac.compare_digest(actual_metadata_digest, declared_metadata_digest):
+            raise HTTPException(status_code=400, detail="metadata SHA-256 digest mismatch")
 
-        session_dir = config.staging_dir / session_id
-        with _temporary_in(session_dir, ".incoming-") as (descriptor, temporary):
+        # Stream the audio into a same-filesystem temporary file in the staging
+        # root. The session directory is created only after BOTH digests verify,
+        # so no rejection can leave a staged session for the sender to read as
+        # success. The temporary file is removed by _temporary_in on mismatch.
+        with _temporary_in(config.staging_dir, ".incoming-") as (descriptor, temporary):
             actual_digest = await _hash_upload(descriptor, audio)
             if not hmac.compare_digest(actual_digest, declared_digest):
                 raise HTTPException(status_code=400, detail="SHA-256 digest mismatch")
+            session_dir = config.staging_dir / session_id
+            session_dir.mkdir(parents=True, exist_ok=True)
             os.replace(temporary, session_dir / audio_name)
         _write_atomic(session_dir / metadata_name, metadata_bytes)
 
@@ -370,7 +388,11 @@ def create_app(
         except Exception as exc:  # a verified upload is not rolled back by a backend failure
             print(f"ingestion: transcription dispatch failed: {exc}", file=sys.stderr)
 
-        return {"status": "verified", "sha256": actual_digest}
+        return {
+            "status": "verified",
+            "sha256": actual_digest,
+            "metadata_sha256": actual_metadata_digest,
+        }
 
     return app
 
