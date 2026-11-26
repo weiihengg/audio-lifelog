@@ -66,7 +66,9 @@ import com.audio.lifelog.wifi.WifiNetworkObserver;
  * {@code restoreAfterRestart()} seam. The single {@link ArmedStateStore} flag is the only persisted
  * armed state; {@link ArmedStateRestorer} reads it, checks the two mandatory permissions through a
  * read-only probe, appends the outcome to the one {@link TriggerEventStore} and calls the ordinary
- * arm path. No service field duplicates the flag. Boot restoration is a separate ticket (08).
+ * arm path. No service field duplicates the flag. Boot restoration enters the same
+ * {@link ArmedStateRestorer} decision through {@link BootAndRestartReceiver} and re-arms through
+ * the ordinary {@code ACTION_ARM} path; no restore logic is copied into the boot adapter.
  *
  * <p><strong>Cancellation:</strong> teardown and tile disarm share that finalize path; domain
  * idempotence prevents a second STOP or metadata write. <strong>Threading:</strong> sensor
@@ -140,17 +142,8 @@ public final class LifelogForegroundService extends Service {
         // The one restart owner. Its read-only permission probe cannot request anything; its
         // re-arm callback is the SAME path ACTION_ARM uses, so listeners and the foreground notice
         // are established by one owner exactly once.
-        restorer = new ArmedStateRestorer(armedState, new ArmedStateRestorer.Permissions() {
-            @Override
-            public boolean recordAudioGranted() {
-                return PermissionChecks.hasRecordAudio(LifelogForegroundService.this);
-            }
-
-            @Override
-            public boolean postNotificationsGranted() {
-                return PermissionChecks.hasPostNotifications(LifelogForegroundService.this);
-            }
-        }, eventStore, this::armIfNeeded);
+        restorer = new ArmedStateRestorer(armedState, new LifecyclePermissions(this),
+                eventStore, this::armIfNeeded);
     }
 
     /**

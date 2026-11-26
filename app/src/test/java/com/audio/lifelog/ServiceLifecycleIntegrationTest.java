@@ -3,6 +3,8 @@ package com.audio.lifelog;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
@@ -359,7 +361,107 @@ public class ServiceLifecycleIntegrationTest {
         assertEquals(State.DISARMED, second.state());
     }
 
+    // --- boot restore (ticket 08) ------------------------------------------------------------
+
+    @Test
+    public void bootIntent_storedArmed_startsOrdinaryArmIntentAndRecordsBothOutcomes() {
+        new SharedPreferencesArmedStateStore(app).setArmed(true);
+        int before = sensors.getListeners().size();
+
+        new BootAndRestartReceiver().onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
+
+        Intent started = shadowOf(app).getNextStartedService();
+        assertNotNull("boot must re-arm through the ordinary service ARM path", started);
+        assertEquals(LifelogForegroundService.class.getName(),
+                started.getComponent().getClassName());
+        assertEquals(LifelogForegroundService.ACTION_ARM, started.getAction());
+        assertEquals("the receiver itself establishes no sensor listener", before,
+                sensors.getListeners().size());
+        assertEquals("one boot observation", 1,
+                entriesWith(BootRestoreCoordinator.BOOT_MARKER).size());
+        List<EventEntry> restored = entriesWith(BootRestoreCoordinator.RESTORE_MARKER);
+        assertEquals("one boot restore outcome", 1, restored.size());
+        assertEquals(State.IDLE, restored.get(0).toState());
+
+        LifelogForegroundService armed = Robolectric.buildService(LifelogForegroundService.class)
+                .withIntent(started).create().startCommand(0, 0).get();
+
+        assertEquals(State.IDLE, armed.state());
+        assertTrue(armed.isSensorListenerRegistered());
+        assertTrue(armed.isAudioFocusListenerRegistered());
+        assertTrue(armed.isCallListenerRegistered());
+        assertEquals(1, notificationCount());
+        assertEquals("the ARM path invents no second boot restore outcome", 1,
+                entriesWith(BootRestoreCoordinator.RESTORE_MARKER).size());
+    }
+
+    @Test
+    public void bootIntent_storedDisarmed_startsNoServiceAndRecordsRefusal() {
+        new SharedPreferencesArmedStateStore(app).setArmed(false);
+
+        new BootAndRestartReceiver().onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
+
+        assertNull("a stored-disarmed flag must not start the service",
+                shadowOf(app).getNextStartedService());
+        assertEquals(1, entriesWith(BootRestoreCoordinator.BOOT_MARKER).size());
+        List<EventEntry> refusal = entriesWith(BootRestoreCoordinator.RESTORE_MARKER);
+        assertEquals(1, refusal.size());
+        assertEquals(State.DISARMED, refusal.get(0).toState());
+        assertEquals(0, notificationCount());
+    }
+
+    @Test
+    public void bootIntent_recordAudioRevoked_startsNoServiceAndNamesTheReason() {
+        new SharedPreferencesArmedStateStore(app).setArmed(true);
+        shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO);
+
+        new BootAndRestartReceiver().onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
+
+        assertNull("a revoked grant must not start the service",
+                shadowOf(app).getNextStartedService());
+        List<EventEntry> refusal = entriesWith(BootRestoreCoordinator.RESTORE_MARKER);
+        assertEquals(1, refusal.size());
+        assertEquals(State.DISARMED, refusal.get(0).toState());
+        assertTrue("the refusal names the revoked grant, not a silent request",
+                refusal.get(0).details().contains(Manifest.permission.RECORD_AUDIO));
+    }
+
+    @Test
+    public void bootIntent_postNotificationsRevoked_startsNoServiceAndNamesTheReason() {
+        new SharedPreferencesArmedStateStore(app).setArmed(true);
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS);
+
+        new BootAndRestartReceiver().onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
+
+        assertNull(shadowOf(app).getNextStartedService());
+        assertTrue(entriesWith(BootRestoreCoordinator.RESTORE_MARKER).get(0).details()
+                .contains(Manifest.permission.POST_NOTIFICATIONS));
+        assertEquals(0, notificationCount());
+    }
+
+    @Test
+    public void nonBootIntent_isIgnoredWithoutServiceStartOrEvent() {
+        new SharedPreferencesArmedStateStore(app).setArmed(true);
+        int before = TriggerEventStore.forApp(app).entries().size();
+
+        new BootAndRestartReceiver().onReceive(app, new Intent(Intent.ACTION_TIME_TICK));
+
+        assertNull("only the platform boot event may re-arm",
+                shadowOf(app).getNextStartedService());
+        assertEquals(before, TriggerEventStore.forApp(app).entries().size());
+    }
+
     // --- helpers -----------------------------------------------------------------------------
+
+    private List<EventEntry> entriesWith(String marker) {
+        List<EventEntry> matches = new ArrayList<>();
+        for (EventEntry entry : TriggerEventStore.forApp(app).entries()) {
+            if (entry.details() != null && entry.details().contains(marker)) {
+                matches.add(entry);
+            }
+        }
+        return matches;
+    }
 
     private LifelogForegroundService freshService() {
         return Robolectric.buildService(LifelogForegroundService.class).create().get();

@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Normal permission required to receive the platform boot event; no runtime prompt. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- API 34+: required to run a microphone-typed foreground service. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -40,6 +42,17 @@
             android:name=".LifelogForegroundService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- Boot restore: only the persisted armed flag decides, and re-arm goes through the
+             ordinary ACTION_ARM service path (no second restore decision in the receiver). -->
+        <receiver
+            android:name=".BootAndRestartReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Stateless action tile: the QS panel shows the label, and a tap sends TOGGLE. The tile
              intentionally claims no live on/off state — the domain owns that, and the service

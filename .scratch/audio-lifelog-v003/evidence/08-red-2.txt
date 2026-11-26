@@ -1,0 +1,69 @@
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:generateDebugResValues UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :app:processDebugMainManifest UP-TO-DATE
+> Task :app:processDebugManifest UP-TO-DATE
+> Task :app:processDebugManifestForPackage UP-TO-DATE
+> Task :app:processDebugResources UP-TO-DATE
+> Task :app:compileDebugJavaWithJavac UP-TO-DATE
+> Task :app:bundleDebugClassesToRuntimeJar UP-TO-DATE
+> Task :app:bundleDebugClassesToCompileJar UP-TO-DATE
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:javaPreCompileDebugUnitTest UP-TO-DATE
+
+> Task :app:compileDebugUnitTestJavaWithJavac FAILED
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/ServiceLifecycleIntegrationTest.java:370: error: cannot find symbol
+        new BootAndRestartReceiver().onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
+            ^
+  symbol:   class BootAndRestartReceiver
+  location: class ServiceLifecycleIntegrationTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/ServiceLifecycleIntegrationTest.java:373: error: cannot find symbol
+        assertNotNull("boot must re-arm through the ordinary service ARM path", started);
+        ^
+  symbol:   method assertNotNull(String,Intent)
+  location: class ServiceLifecycleIntegrationTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/ServiceLifecycleIntegrationTest.java:401: error: cannot find symbol
+        new BootAndRestartReceiver().onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
+            ^
+  symbol:   class BootAndRestartReceiver
+  location: class ServiceLifecycleIntegrationTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/ServiceLifecycleIntegrationTest.java:417: error: cannot find symbol
+        new BootAndRestartReceiver().onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
+            ^
+  symbol:   class BootAndRestartReceiver
+  location: class ServiceLifecycleIntegrationTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/ServiceLifecycleIntegrationTest.java:433: error: cannot find symbol
+        new BootAndRestartReceiver().onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
+            ^
+  symbol:   class BootAndRestartReceiver
+  location: class ServiceLifecycleIntegrationTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/ServiceLifecycleIntegrationTest.java:446: error: cannot find symbol
+        new BootAndRestartReceiver().onReceive(app, new Intent(Intent.ACTION_TIME_TICK));
+            ^
+  symbol:   class BootAndRestartReceiver
+  location: class ServiceLifecycleIntegrationTest
+Note: /home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/ServiceLifecycleIntegrationTest.java uses or overrides a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+6 errors
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugUnitTestJavaWithJavac'.
+> Compilation failed; see the compiler error output for details.
+
+* Try:
+> Run with --info option to get more log output.
+> Run with --scan to get full insights.
+
+BUILD FAILED in 1s
+19 actionable tasks: 1 executed, 18 up-to-date

@@ -10,15 +10,16 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * The single START_STICKY restart decision. It reads the persisted armed flag, checks the same two
+ * The single restore decision, shared by a START_STICKY restart and a device boot. It reads the
  * permissions the service already requires before arming, appends the outcome through ticket 02's
  * one event store, and calls one injected re-arm callback when a restore is allowed.
  *
  * <p><strong>No second flag:</strong> this class holds a reference to the store, never a cached
- * boolean, so a flag changed out of band is honoured on the next restart. It only reads permissions
+ * boolean, so a flag changed out of band is honoured on the next restore. It only reads permissions
  * through the {@link Permissions} probe — it never requests them. Its re-arm callback is the
- * service's ordinary arm path, so listeners and the foreground notice are established by the one
- * existing owner rather than a restore-specific copy.
+ * ordinary arm path, so listeners and the foreground notice are established by the one existing
+ * owner rather than a restore-specific copy. The sticky service and the boot receiver both use
+ * this one decision; only the origin marker and the re-arm delivery differ.
  */
 public final class ArmedStateRestorer {
     /** The observable outcome of one restart callback. */
@@ -53,13 +54,21 @@ public final class ArmedStateRestorer {
     private final Permissions permissions;
     private final TriggerEventStore events;
     private final Rearm rearm;
+    private final String marker;
 
+    /** The sticky-restart origin; the boot path supplies its own marker. */
     public ArmedStateRestorer(ArmedStateStore stored, Permissions permissions,
             TriggerEventStore events, Rearm rearm) {
+        this(stored, permissions, events, rearm, EVENT_MARKER);
+    }
+
+    public ArmedStateRestorer(ArmedStateStore stored, Permissions permissions,
+            TriggerEventStore events, Rearm rearm, String marker) {
         this.stored = Objects.requireNonNull(stored, "stored");
         this.permissions = Objects.requireNonNull(permissions, "permissions");
         this.events = Objects.requireNonNull(events, "events");
         this.rearm = Objects.requireNonNull(rearm, "rearm");
+        this.marker = Objects.requireNonNull(marker, "marker");
     }
 
     /**
@@ -79,7 +88,7 @@ public final class ArmedStateRestorer {
         RearmResult result = rearm.run();
         if (result == RearmResult.ARMED) {
             events.recordTransition(State.DISARMED, State.IDLE,
-                    EVENT_MARKER + ": restored armed state from persisted flag");
+                    marker + ": restored armed state from persisted flag");
             return Outcome.RESTORED;
         }
         if (result == RearmResult.ALREADY_ARMED) {
@@ -90,7 +99,7 @@ public final class ArmedStateRestorer {
     }
 
     private Outcome stayedDisarmed(String reason) {
-        events.recordTransition(State.DISARMED, State.DISARMED, EVENT_MARKER + ": " + reason);
+        events.recordTransition(State.DISARMED, State.DISARMED, marker + ": " + reason);
         return Outcome.STAYED_DISARMED;
     }
 

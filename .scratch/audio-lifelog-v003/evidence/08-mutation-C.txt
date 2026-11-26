@@ -1,0 +1,61 @@
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:generateDebugResValues UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :app:processDebugMainManifest UP-TO-DATE
+> Task :app:processDebugManifest UP-TO-DATE
+> Task :app:processDebugManifestForPackage UP-TO-DATE
+> Task :app:processDebugResources UP-TO-DATE
+> Task :app:compileDebugJavaWithJavac
+> Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :app:mergeDebugShaders UP-TO-DATE
+> Task :app:compileDebugShaders NO-SOURCE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:mergeDebugAssets UP-TO-DATE
+> Task :app:packageDebugUnitTestForUnitTest UP-TO-DATE
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:generateDebugUnitTestConfig UP-TO-DATE
+> Task :app:compileDebugUnitTestJavaWithJavac UP-TO-DATE
+> Task :app:processDebugJavaRes NO-SOURCE
+> Task :app:processDebugUnitTestJavaRes UP-TO-DATE
+
+> Task :app:testDebugUnitTest FAILED
+
+com.audio.lifelog.BootRestoreCoordinatorTest > storedArmed_bootEventAndRestoreOutcome_rearmsExactlyOnce FAILED
+    java.lang.AssertionError at BootRestoreCoordinatorTest.java:111
+
+com.audio.lifelog.BootRestoreCoordinatorTest > recordAudioRevoked_bootEventAndNamedRefusal_noRearm FAILED
+    java.lang.AssertionError at BootRestoreCoordinatorTest.java:146
+
+com.audio.lifelog.BootRestoreCoordinatorTest > storedDisarmed_bootEventAndRefusal_noRearm FAILED
+    java.lang.AssertionError at BootRestoreCoordinatorTest.java:130
+
+com.audio.lifelog.BootRestoreCoordinatorTest > ordinaryArmRefused_bootEventAndRefusal_noInventedRestore FAILED
+    java.lang.AssertionError at BootRestoreCoordinatorTest.java:175
+
+com.audio.lifelog.BootRestoreCoordinatorTest > flagFlippedBetweenBoots_isReadFromTheOneStoreEachTime FAILED
+    java.lang.AssertionError at BootRestoreCoordinatorTest.java:196
+
+6 tests completed, 5 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:testDebugUnitTest'.
+> There were failing tests. See the report at: file:///home/ubuntu/Personal%20Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/build/reports/tests/testDebugUnitTest/index.html
+
+* Try:
+> Run with --scan to get full insights.
+
+BUILD FAILED in 2s
+25 actionable tasks: 4 executed, 21 up-to-date

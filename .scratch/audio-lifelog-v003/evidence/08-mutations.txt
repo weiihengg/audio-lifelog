@@ -1,0 +1,21 @@
+# Ticket 08 — targeted mutation evidence
+
+Four mutations were applied to production code after the two RED/GREEN cycles, each run against the
+named targeted test(s), then restored. The clean full gate was run only after restore. Logs:
+`08-mutation-A.txt` … `08-mutation-D.txt` in this directory.
+
+1. **A — accept any broadcast intent** (`BootAndRestartReceiver.onReceive` skipped the
+   `ACTION_BOOT_COMPLETED` check). Exactly
+   `ServiceLifecycleIntegrationTest.nonBootIntent_isIgnoredWithoutServiceStartOrEvent` failed.
+2. **B — re-arm callback never starts the service** (`startForegroundService` removed from the boot
+   `Rearm`). `ServiceLifecycleIntegrationTest.bootIntent_storedArmed_startsOrdinaryArmIntentAndRecordsBothOutcomes`
+   failed on the absent ARM intent.
+3. **C — drop the boot observation event** (`BootRestoreCoordinator.onBootCompleted` skipped its
+   `recordTransition`). 5 of the 6 `BootRestoreCoordinatorTest` tests failed on missing boot entries
+   (the remaining test only asserted the re-arm refusal branch).
+4. **D — disable the shared permission gate** (`revokedPermissionNames` forced empty). 6 targeted
+   failures: both pure-JVM boot permission tests, both Robolectric boot permission tests, and the
+   two task-07 restart permission tests that share the same restorer.
+
+A `search_files` pass for `MUTATION [A-D]` in `app/src/main/java` returned zero matches after the
+last restore.

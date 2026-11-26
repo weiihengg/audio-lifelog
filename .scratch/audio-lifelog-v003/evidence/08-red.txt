@@ -1,0 +1,170 @@
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:javaPreCompileDebug
+> Task :app:checkDebugAarMetadata
+> Task :app:generateDebugResValues
+> Task :app:mapDebugSourceSetPaths
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :app:mergeDebugResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :app:parseDebugLocalResources
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:processDebugManifestForPackage
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:mergeDebugShaders
+> Task :app:compileDebugShaders NO-SOURCE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:mergeDebugAssets
+> Task :app:processDebugJavaRes NO-SOURCE
+> Task :app:processDebugUnitTestJavaRes
+> Task :app:processDebugResources
+
+> Task :app:compileDebugJavaWithJavac
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+
+> Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:packageDebugUnitTestForUnitTest
+
+> Task :app:compileDebugUnitTestJavaWithJavac FAILED
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:102: error: cannot find symbol
+        BootRestoreCoordinator boot = new BootRestoreCoordinator(new FakeFlag(true),
+        ^
+  symbol:   class BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:102: error: cannot find symbol
+        BootRestoreCoordinator boot = new BootRestoreCoordinator(new FakeFlag(true),
+                                          ^
+  symbol:   class BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:110: error: cannot find symbol
+        List<EventEntry> observed = withMarker(events, BootRestoreCoordinator.BOOT_MARKER);
+                                                       ^
+  symbol:   variable BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:113: error: cannot find symbol
+        List<EventEntry> restored = withMarker(events, BootRestoreCoordinator.RESTORE_MARKER);
+                                                       ^
+  symbol:   variable BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:117: error: cannot find symbol
+                events.entries().get(0).details().contains(BootRestoreCoordinator.BOOT_MARKER));
+                                                           ^
+  symbol:   variable BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:124: error: cannot find symbol
+        BootRestoreCoordinator boot = new BootRestoreCoordinator(new FakeFlag(false),
+        ^
+  symbol:   class BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:124: error: cannot find symbol
+        BootRestoreCoordinator boot = new BootRestoreCoordinator(new FakeFlag(false),
+                                          ^
+  symbol:   class BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:130: error: cannot find symbol
+        assertEquals(1, withMarker(events, BootRestoreCoordinator.BOOT_MARKER).size());
+                                           ^
+  symbol:   variable BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:131: error: cannot find symbol
+        List<EventEntry> refusal = withMarker(events, BootRestoreCoordinator.RESTORE_MARKER);
+                                                      ^
+  symbol:   variable BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:140: error: cannot find symbol
+        BootRestoreCoordinator boot = new BootRestoreCoordinator(new FakeFlag(true),
+        ^
+  symbol:   class BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:140: error: cannot find symbol
+        BootRestoreCoordinator boot = new BootRestoreCoordinator(new FakeFlag(true),
+                                          ^
+  symbol:   class BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:146: error: cannot find symbol
+        assertEquals(1, withMarker(events, BootRestoreCoordinator.BOOT_MARKER).size());
+                                           ^
+  symbol:   variable BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:147: error: cannot find symbol
+        List<EventEntry> refusal = withMarker(events, BootRestoreCoordinator.RESTORE_MARKER);
+                                                      ^
+  symbol:   variable BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:156: error: cannot find symbol
+        BootRestoreCoordinator boot = new BootRestoreCoordinator(new FakeFlag(true),
+        ^
+  symbol:   class BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:156: error: cannot find symbol
+        BootRestoreCoordinator boot = new BootRestoreCoordinator(new FakeFlag(true),
+                                          ^
+  symbol:   class BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:162: error: cannot find symbol
+        assertTrue(withMarker(events, BootRestoreCoordinator.RESTORE_MARKER).get(0).details()
+                                      ^
+  symbol:   variable BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:169: error: cannot find symbol
+        BootRestoreCoordinator boot = new BootRestoreCoordinator(new FakeFlag(true),
+        ^
+  symbol:   class BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:169: error: cannot find symbol
+        BootRestoreCoordinator boot = new BootRestoreCoordinator(new FakeFlag(true),
+                                          ^
+  symbol:   class BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:175: error: cannot find symbol
+        assertEquals(1, withMarker(events, BootRestoreCoordinator.BOOT_MARKER).size());
+                                           ^
+  symbol:   variable BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:176: error: cannot find symbol
+        List<EventEntry> refusal = withMarker(events, BootRestoreCoordinator.RESTORE_MARKER);
+                                                      ^
+  symbol:   variable BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:188: error: cannot find symbol
+        BootRestoreCoordinator boot = new BootRestoreCoordinator(flag, granted, events, rearm);
+        ^
+  symbol:   class BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:188: error: cannot find symbol
+        BootRestoreCoordinator boot = new BootRestoreCoordinator(flag, granted, events, rearm);
+                                          ^
+  symbol:   class BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:197: error: cannot find symbol
+                withMarker(events, BootRestoreCoordinator.BOOT_MARKER).size());
+                                   ^
+  symbol:   variable BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt08/app/src/test/java/com/audio/lifelog/BootRestoreCoordinatorTest.java:199: error: cannot find symbol
+                withMarker(events, BootRestoreCoordinator.RESTORE_MARKER).size());
+                                   ^
+  symbol:   variable BootRestoreCoordinator
+  location: class BootRestoreCoordinatorTest
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+24 errors
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugUnitTestJavaWithJavac'.
+> Compilation failed; see the compiler error output for details.
+
+* Try:
+> Run with --info option to get more log output.
+> Run with --scan to get full insights.
+
+BUILD FAILED in 5s
+23 actionable tasks: 23 executed

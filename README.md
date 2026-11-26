@@ -270,8 +270,8 @@ read-only probe, appends exactly one outcome entry to the shared `TriggerEventSt
 ordinary arm path only when the flag is armed and both grants remain. A revoked grant leaves the
 service disarmed, records the permission name in the event `details`, and requests nothing. The
 outcome uses ticket 02's existing `STATE_TRANSITION` kind with the reason in free text, matching
-the ticket 05/06 precedent; no event-schema change was needed. Boot restoration (`BOOT_COMPLETED`)
-is ticket 08 and is deliberately absent.
+the ticket 05/06 precedent; no event-schema change was needed. Boot restoration was deliberately
+absent from ticket 07; it is covered in the ticket 08 section below.
 
 `ArmedStateRestorerTest` (8 pure JVM tests) drives the production coordinator with an injected flag
 store and real event store. `ServiceLifecycleIntegrationTest` adds seven Robolectric observations of
@@ -703,4 +703,42 @@ The service-type spelling difference between the spec's decision and User Story
 20 is recorded in `.scratch/audio-lifelog-v002/build-summaries/05-service-type-notation-decision.md`;
 the single-digest-versus-per-file-checksum ambiguity is recorded in
 `05-digest-scope-decision.md`.
+
+## Armed-state restore after device boot (v0.0.3 ticket 08)
+
+`BootAndRestartReceiver` is packaged in `app/src/main/AndroidManifest.xml` for the normal
+`BOOT_COMPLETED` broadcast; `RECEIVE_BOOT_COMPLETED` is the only permission added and it is a
+normal (no-prompt) platform permission. The receiver owns no armed state and no restore rule: it
+builds the same `SharedPreferencesArmedStateStore` flag, the same read-only `LifecyclePermissions`
+probe (now shared with the service) and the same `TriggerEventStore.forApp` that the sticky restart
+uses, then delegates to `BootRestoreCoordinator`. That coordinator writes ONE boot observation and
+then calls the ONE `ArmedStateRestorer` decision; a restore outcome or a named refusal follows in
+the same event file, in that order. No second flag, second gate or second restore branch exists.
+
+Critique 07 established that a boot entry cannot reuse the service's `Rearm` callback: there is no
+service instance at boot. The boot `Rearm` therefore starts the service with the ordinary
+`ACTION_ARM` intent, which is the same arm path an explicit command and a sticky restart use; the
+service re-checks the grants itself and re-registers sensors, focus, call observer and notice. A
+start refused by the platform is caught and recorded as a real `boot restore` refusal, never as a
+silent success. The sticky-restart outcome keeps its `service restart` marker; boot entries use
+`boot completed` (observation) and `boot restore` (outcome/refusal), all in ticket 02's existing
+`STATE_TRANSITION` kind — no event-schema change.
+
+`BootRestoreCoordinatorTest` (6 pure JVM tests) injects the flag, permissions, event store and
+re-arm callback. `ServiceLifecycleIntegrationTest` adds five Robolectric observations: the emitted
+`ACTION_ARM` intent in `ShadowApplication` and the real listeners/notice when it is driven through
+the service; stored-disarmed and each revoked grant starting nothing with a named refusal; and a
+non-boot intent being ignored. `BootReceiverManifestTest` (1 pure JVM test) checks AGP's merged
+manifest for the receiver, the boot action and the boot permission, and that no
+`READ_PHONE_STATE` was added. No new Robolectric class or `@ConscryptMode` annotation was added,
+so the host-only shim inventory above is unchanged. All observations are JVM/Robolectric framework
+state — no real reboot, device, emulator or OS dialog is claimed.
+
+Two human decisions are recorded verbatim beside this section and are not silently reconciled:
+`.scratch/audio-lifelog-v003/build-summaries/08-call-state-carry-over.md` (the task-6 call-state
+carry-over: restore-call vs inert-on-reboot and the `READ_PHONE_STATE` gap) and
+`.scratch/audio-lifelog-v003/build-summaries/08-boot-fgs-platform-decision.md` (Android 14+ forbids
+a `BOOT_COMPLETED` receiver from launching a `microphone`-type foreground service; the app targets
+API 34, so real-device boot re-arm needs a later human decision). The JVM/Robolectric evidence
+proves wiring only; it does not prove a real API-34 boot-time re-arm.
 
