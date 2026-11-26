@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.SystemClock;
@@ -23,11 +24,16 @@ import com.audio.lifelog.audiocapture.RecorderConfigurationPolicy;
 import com.audio.lifelog.audiocapture.RecordingStore;
 import com.audio.lifelog.audiocapture.SystemRecordingClock;
 import com.audio.lifelog.debounce.ArmEvent;
+import com.audio.lifelog.debounce.AudioFocusEvent;
 import com.audio.lifelog.debounce.DebounceStateMachine;
 import com.audio.lifelog.debounce.DomainEvent;
 import com.audio.lifelog.debounce.SessionMetadata;
 import com.audio.lifelog.debounce.State;
+import com.audio.lifelog.events.SystemEventClock;
 import com.audio.lifelog.events.TriggerEventStore;
+import com.audio.lifelog.focus.AndroidAudioFocusListener;
+import com.audio.lifelog.focus.AudioFocusManager;
+import com.audio.lifelog.focus.FocusOutcome;
 import com.audio.lifelog.haptics.AndroidVibratorOutput;
 import com.audio.lifelog.haptics.HapticCuePlayer;
 import com.audio.lifelog.haptics.VibratorOutput;
@@ -50,7 +56,8 @@ import com.audio.lifelog.wifi.WifiNetworkObserver;
  * (listener gating plus notification refresh) for every command and every sensor batch. The
  * service only maps platform inputs and builds Android outputs. One shared
  * {@link TriggerEventStore} owns every append; the recorder reaches it only through the rotation
- * seam, so no second log instance can clobber an entry.
+ * seam, so no second log instance can clobber an entry. The Android focus adapter maps platform
+ * focus constants to the same runtime input a test uses; it owns no timer, pause or resume rule.
  *
  * <p><strong>Cancellation:</strong> teardown and tile disarm share that finalize path; domain
  * idempotence prevents a second STOP or metadata write. <strong>Threading:</strong> sensor
@@ -75,6 +82,8 @@ public final class LifelogForegroundService extends Service {
     private LifelogRuntime runtime;
     /** The one shared event owner; the first producer is the coordinator's chunk rotation. */
     private TriggerEventStore eventStore;
+    /** The platform focus adapter; the manager it holds is the one focus input boundary. */
+    private AndroidAudioFocusListener focusListener;
     private SensorListenerController sensors;
     private PostureSensorSampler sampler;
     private ActivityRecognitionProducer activityProducer;
@@ -94,6 +103,15 @@ public final class LifelogForegroundService extends Service {
         // The one state-change fan-out: the runtime calls this after every command and every
         // sensor batch, so listener gating and notification state can never drift apart.
         runtime = newRuntime();
+        AudioManager audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (audio != null) {
+            // The one focus manager: event timestamps use the wall clock, while debounce seconds
+            // come from the sampler's elapsed-realtime base, exactly like ordinary TimerTicks.
+            // It appends through the shared event owner and calls back into the CURRENT runtime.
+            AudioFocusManager manager = new AudioFocusManager(new SystemEventClock(),
+                    sampler::nowSeconds, eventStore::recordInterruption, this::dispatchFocusEvent);
+            focusListener = new AndroidAudioFocusListener(audio, manager);
+        }
     }
 
     /**
@@ -194,6 +212,7 @@ public final class LifelogForegroundService extends Service {
             // The tile sends TOGGLE; the domain decides what that means from the current state.
             // The shared owner ticks the clock and disarms; its sink unregisters and refreshes.
             runtime.finalizeOpenSession(sampler.nowSeconds());
+            unregisterFocus();
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -205,12 +224,14 @@ public final class LifelogForegroundService extends Service {
             runtime = newRuntime();
         }
         runtime.dispatch(ArmEvent.ARM);
+        registerFocus();
         if (!foregrounded) {
             try {
                 startForeground(NOTIFICATION_ID, buildNotification(runtime.state()),
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
                 foregrounded = true;
             } catch (SecurityException e) {
+                unregisterFocus();
                 sensors.setArmed(false);
                 stopSelf();
                 return START_NOT_STICKY;
@@ -222,6 +243,32 @@ public final class LifelogForegroundService extends Service {
     /** The single public input seam for domain events; all effects and fan-out flow inside the runtime. */
     public void dispatch(DomainEvent event) {
         runtime.dispatch(event);
+    }
+
+    /**
+     * The runtime's focus decision boundary, invoked only by the one platform focus adapter.
+     * This delegate is deliberate: the runtime is rebuilt on re-arm, so the adapter must resolve
+     * the current instance at callback time rather than capture a stale one at construction.
+     */
+    private FocusOutcome dispatchFocusEvent(AudioFocusEvent event, long nowSeconds) {
+        return runtime.dispatchFocus(event, nowSeconds);
+    }
+
+    private void registerFocus() {
+        if (focusListener != null) {
+            focusListener.register();
+        }
+    }
+
+    private void unregisterFocus() {
+        if (focusListener != null) {
+            focusListener.unregister();
+        }
+    }
+
+    /** Framework observation: whether the platform focus listener is currently registered. */
+    public boolean isAudioFocusListenerRegistered() {
+        return focusListener != null && focusListener.isRegistered();
     }
 
     /** Public state dump for status/tile callers and JVM observation; no internals exposed. */
@@ -310,6 +357,7 @@ public final class LifelogForegroundService extends Service {
         } finally {
             // Teardown safety net only; the state-change fan-out itself lives in the runtime's
             // sink. This guarantees no listener survives even if a dispatch throws.
+            unregisterFocus();
             sensors.setArmed(false);
             if (activityProducer != null) {
                 activityProducer.setActive(false);
