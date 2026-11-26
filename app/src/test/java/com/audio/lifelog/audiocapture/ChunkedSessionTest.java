@@ -8,6 +8,7 @@ import com.audio.lifelog.events.EventEntry;
 import com.audio.lifelog.events.EventType;
 import com.audio.lifelog.events.TriggerEventStore;
 import com.audio.lifelog.settings.ChunkDuration;
+import com.audio.lifelog.settings.DeskTriggerMode;
 import com.audio.lifelog.settings.Settings;
 import com.audio.lifelog.testing.PartFileName;
 
@@ -58,6 +59,7 @@ public class ChunkedSessionTest {
     private AudioCaptureCoordinator coordinator(ChunkDuration duration, TriggerEventStore events) {
         return new AudioCaptureCoordinator(store, backend,
                 RecorderConfigurationPolicy.configure(new FakeEncoderCapability(true)), clock,
+                DeskTriggerMode.FACE_DOWN_ONLY, FakeContextTagSource.unavailable(),
                 duration, events::recordChunkRotated);
     }
 
@@ -218,6 +220,7 @@ public class ChunkedSessionTest {
         FakeRecorderBackend secondBackend = new FakeRecorderBackend();
         AudioCaptureCoordinator second = new AudioCaptureCoordinator(store, secondBackend,
                 RecorderConfigurationPolicy.configure(new FakeEncoderCapability(true)), clock,
+                DeskTriggerMode.FACE_DOWN_ONLY, FakeContextTagSource.unavailable(),
                 ChunkDuration.MINUTES_30, events::recordChunkRotated);
 
         first.handle(RecorderCommand.START, "lecture-A");

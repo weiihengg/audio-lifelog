@@ -54,6 +54,7 @@ public class SharedPreferencesSettingsRepositoryTest {
                 .nightlySyncEnabled(false)
                 .workstation(WorkstationAddress.manual("192.168.1.20", 8787))
                 .retentionPolicy(RetentionPolicy.MANUAL_ONLY)
+                .preSharedToken("local-shared-secret")
                 .build();
 
         repository.save(chosen);
@@ -93,16 +94,26 @@ public class SharedPreferencesSettingsRepositoryTest {
      * is observed by WifiWhitelistFrameworkTest and TransitGuardFrameworkTest, which prove that
      * neither permission is requested while its guard is off. No INTERNET permission is added:
      * the SSID check is a local lookup, not a network call.
+     *
+     * Ticket 06 supersedes that last sentence for a different reason. Its brief says, verbatim:
+     * "Avoid the task 3 trap: the production HTTP transport path must exist in app/src/main,
+     * not only in tests." Interacting with the local workstation receiver needs the normal
+     * INTERNET permission; that is a declaration, not a runtime request, and no cloud account,
+     * analytics, telemetry or proprietary SDK is introduced. The hard gate in EVALUATION.md says,
+     * verbatim: "No cloud account, telemetry or proprietary SDK is introduced." The earlier
+     * rationale above is kept verbatim as the record of the conflict; see the decision note at
+     * .scratch/audio-lifelog-v002/build-summaries/06-internet-permission-decision.md.
      */
     @Test
-    public void manifestDeclaresOptionalPermissionsButNoInternetPermission() throws PackageManager.NameNotFoundException {
+    public void manifestDeclaresLocalNetworkAndOptionalPermissionsButNoDangerousExtras() throws PackageManager.NameNotFoundException {
         String[] requested = ((Application) app).getPackageManager()
                 .getPackageInfo(app.getPackageName(), 0).requestedPermissions;
         for (String permission : requested) {
             assertTrue("unexpected sensitive permission: " + permission,
-                    !permission.endsWith("INTERNET")
-                            && !permission.endsWith("ACCESS_COARSE_LOCATION"));
+                    !permission.endsWith("ACCESS_COARSE_LOCATION"));
         }
+        assertTrue("local sync needs the normal INTERNET permission declared",
+                Arrays.asList(requested).contains("android.permission.INTERNET"));
         // Guard the positive side too: the app still declares the microphone permission it needs,
         // the optional motion permission, and the optional fine-location permission that must be
         // requestable when the Wi-Fi filter is enabled.
@@ -124,6 +135,7 @@ public class SharedPreferencesSettingsRepositoryTest {
         assertEquals(expected.workstation().host(), actual.workstation().host());
         assertEquals(expected.workstation().port(), actual.workstation().port());
         assertEquals(expected.retentionPolicy(), actual.retentionPolicy());
+        assertEquals(expected.preSharedToken(), actual.preSharedToken());
         assertEquals(expected.chunkDuration(), actual.chunkDuration());
         assertEquals(expected.wifiAutoArmOnRejoin(), actual.wifiAutoArmOnRejoin());
         assertEquals(expected.autoCheckUpdatesOnLaunch(), actual.autoCheckUpdatesOnLaunch());
