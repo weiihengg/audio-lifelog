@@ -9,6 +9,7 @@ import android.media.MediaRecorder;
 
 import com.audio.lifelog.debounce.RecorderCommand;
 import com.audio.lifelog.settings.ChunkDuration;
+import com.audio.lifelog.settings.DeskTriggerMode;
 
 import java.io.File;
 import java.io.IOException;
@@ -49,9 +50,15 @@ public class AudioCaptureCoordinatorTest {
     // These pre-existing codec/pause assertions were written against the v0.0.1 60-minute
     // rollover; the 30-minute default and the Off choice are exercised in ChunkedSessionTest.
     private AudioCaptureCoordinator coordinator(boolean opusAvailable) {
+        return coordinator(opusAvailable, DeskTriggerMode.FACE_DOWN_ONLY,
+                new FakeContextTagSource("Studio_5G", "Charging (plugged in)"));
+    }
+
+    private AudioCaptureCoordinator coordinator(boolean opusAvailable, DeskTriggerMode mode,
+            ContextTagSource tags) {
         return new AudioCaptureCoordinator(store, backend,
                 RecorderConfigurationPolicy.configure(new FakeEncoderCapability(opusAvailable)),
-                clock, ChunkDuration.MINUTES_60, (session, part) -> { });
+                clock, mode, tags, ChunkDuration.MINUTES_60, (session, part) -> { });
     }
 
     @Test
@@ -217,6 +224,45 @@ public class AudioCaptureCoordinatorTest {
             assertTrue("unexpected file " + file.getName(),
                     file.getName().endsWith(".opus") || file.getName().endsWith(".json"));
         }
+    }
+
+    @Test
+    public void finalizedPart_persistsAllThreeCapturedContextTags() throws Exception {
+        AudioCaptureCoordinator subject = coordinator(true, DeskTriggerMode.FACE_UP_DESK,
+                new FakeContextTagSource("Studio_5G", "Charging (plugged in)"));
+
+        subject.handle(RecorderCommand.START, "ses-ctx");
+        clock.advanceBy(ONE_MINUTE);
+        subject.handle(RecorderCommand.STOP, "ses-ctx");
+
+        String json = metadataJsonFor(backend.startedFiles().get(0));
+        assertEquals("orientation comes from the trigger's settings record, not a literal",
+                "FACE_UP_DESK", MetadataJson.optionalStringField(json, "orientationMode"));
+        assertEquals("Studio_5G", MetadataJson.optionalStringField(json, "networkName"));
+        assertEquals("Charging (plugged in)",
+                MetadataJson.optionalStringField(json, "batteryImpact"));
+        assertEquals(SessionContext.of("Studio_5G", "FACE_UP_DESK", "Charging (plugged in)"),
+                subject.lastPartMetadata().context());
+    }
+
+    @Test
+    public void finalizedPart_whenNetworkUnavailable_persistsExplicitSentinelNotBlank()
+            throws Exception {
+        String sentinel = FakeContextTagSource.PERMISSION_SENTINEL;
+        AudioCaptureCoordinator subject = coordinator(true, DeskTriggerMode.FACE_DOWN_ONLY,
+                new FakeContextTagSource(sentinel, "On battery (unplugged)"));
+
+        subject.handle(RecorderCommand.START, "ses-ctx");
+        clock.advanceBy(ONE_MINUTE);
+        subject.handle(RecorderCommand.STOP, "ses-ctx");
+
+        String json = metadataJsonFor(backend.startedFiles().get(0));
+        assertEquals(sentinel, MetadataJson.optionalStringField(json, "networkName"));
+        assertEquals("FACE_DOWN_ONLY", MetadataJson.optionalStringField(json, "orientationMode"));
+        assertEquals("On battery (unplugged)",
+                MetadataJson.optionalStringField(json, "batteryImpact"));
+        assertFalse("a blank network field is never an acceptable capture",
+                MetadataJson.optionalStringField(json, "networkName").isEmpty());
     }
 
     private File metadataFileFor(File part) {
