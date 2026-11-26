@@ -320,9 +320,10 @@ baseline while they are still active:
    `AndroidMediaPlayerControlTest`, `AuditDashboardActivityTest`, `SettingsActivityTest`,
    `SharedPreferencesSettingsRepositoryTest`, `SettingsDebounceWiringTest`,
    `SettingsDomainWiringTest`, `TransitGuardFrameworkTest`, `ActivityRecognitionProducerTest`,
-   `WifiNetworkObserverTest` and `WifiWhitelistFrameworkTest`.
+   `AndroidContextTagSourceTest`, `WifiNetworkObserverTest`, `WifiWhitelistFrameworkTest` and
+   `SharedPreferencesSyncStateStoreTest`.
    This aarch64 host has no Conscrypt JNI build, so Robolectric falls back to BouncyCastle.
-   Remove all seventeen annotations when Robolectric runs on a host with a usable Conscrypt JNI
+   Remove all nineteen annotations when Robolectric runs on a host with a usable Conscrypt JNI
    (x86_64, or an aarch64 JNI build); re-run the full suite and compare results before trusting
    TLS/provider-dependent behaviour.
 3. **`QEMU_LD_PREFIX`** — exported in the Build section above. It supplies an amd64 sysroot so
@@ -348,14 +349,16 @@ and 2 are removed, and even then they remain framework observations, not hardwar
 ## In-app audit dashboard (AUD-001-08)
 
 `com.audio.lifelog.dashboard` owns the whole feature. `FinalizedSessionScanner` reads only
-`RecordingStore.directory()` and pairs each `.opus` part with its companion JSON; a part without
-JSON is still open and is not listed. `FinalizedSession` carries the artifact-derived timestamp,
-duration, real on-disk size and authoritative codec. `AuditPlayer` opens the part by filesystem
+`RecordingStore.directory()` and starts from each companion JSON, pairing it with its part file;
+a part without JSON is still open and is not listed, while a flagged pruned record keeps its row
+after the audio is gone (AUD-002-09). `FinalizedSession` carries the artifact-derived timestamp,
+duration, real on-disk size (or "audio pruned") and authoritative codec. `AuditPlayer` opens the part by filesystem
 path and selects the decoder through `RecordingStore.codecOf(File)` — the `.opus` suffix is only a
 name and is never used to infer a codec, so an AAC-LC/MPEG-4 fallback still reports `aac-lc`.
 `DashboardController` is the single owner of select → play → scrub and confirm → delete; the
 `AlertDialog` callback is the only route to `SessionDeleter`, which removes the part and its
-companion JSON and rejects any path outside the app-private directory. The main screen's
+companion JSON (only the JSON for an already-pruned row) and rejects any path outside the
+app-private directory. The main screen's
 "Audit recordings" button opens `AuditDashboardActivity`.
 
 v0.0.1 metadata is per part (there is no aggregate session file), so a rolled session appears as
@@ -672,4 +675,155 @@ The service-type spelling difference between the spec's decision and User Story
 20 is recorded in `.scratch/audio-lifelog-v002/build-summaries/05-service-type-notation-decision.md`;
 the single-digest-versus-per-file-checksum ambiguity is recorded in
 `05-digest-scope-decision.md`.
+
+## Sync transport seam (AUD-002-06)
+
+`com.audio.lifelog.sync` is the phone-side delivery path; every Android entry point lives in
+`app/src/main`, not only in tests. `SyncTransport.upload(UploadRequest)` is the abstract client
+seam. `HttpSyncTransport` is the one production adapter: a multipart POST to
+`/api/v1/sessions/upload` with `X-Lifelog-Token`, `X-Lifelog-SHA256` (audio),
+`X-Lifelog-Metadata-SHA256` (companion JSON) and `X-Lifelog-Session-ID`. Only a 200 response with
+`{"status":"verified","sha256":"<computed audio digest>"}` can move a part to `SYNCED`; a
+mismatched digest, any other response, a timeout or a 5xx after the bounded retry budget marks it
+`FAILED`. The state is persisted per finalized part by `SharedPreferencesSyncStateStore` so the
+badge and pruning tickets can read it after a process restart.
+
+`SyncCoordinator` owns target resolution, per-file SHA-256, bounded retry (three attempts, linear
+backoff, timeout and 5xx only) and state mutation. It takes the whole `Settings` record: the
+default workstation address is `AUTO_MDNS`, a manual host/port overrides discovery, and the
+pre-shared token defaults to empty so an unconfigured device fails closed. The local pre-shared
+token, workstation address and 48-hour retention all live in the same settings record and screen.
+The `INTERNET` permission is declared for this local-network path only; no account, analytics,
+telemetry or proprietary SDK is introduced, and no permission is requested at runtime for it.
+The mDNS resolver and periodic worker are supplied by the next ticket (AUD-002-07).
+
+Evidence is JVM/Robolectric only: `SyncCoordinatorTest` uses a fake transport at the public seam
+(retries, timeout, 5xx, hash mismatch, 200 state mutation, metadata integrity);
+`HttpSyncTransportTest` observes the production adapter through a fake HTTP connection;
+`SharedPreferencesSyncStateStoreTest` is a Robolectric observation of durable state. No phone,
+router, live workstation or device result is claimed. The source conflicts (INTERNET declaration
+versus ticket 01's earlier test wording; per-file checksum versus the single-digest receiver
+contract; durable state store versus the spec's "update of metadata to SYNCED" wording) are quoted verbatim in
+`.scratch/audio-lifelog-v002/build-summaries/06-internet-permission-decision.md`,
+`06-digest-scope-decision.md` and `06-sync-state-location-decision.md` and left to a human.
+
+## Nightly offload worker (AUD-002-07)
+
+`com.audio.lifelog.offload` is the automatic overnight path; all production scheduling,
+constraints and discovery live in `app/src/main`, never only in tests. `LifelogApplication`
+installs one unique periodic request on every launch with `ExistingPeriodicWorkPolicy.KEEP`.
+`OffloadSchedule` specifies a 24 h cycle, `setRequiresCharging(true)`, `UNMETERED` network and a
+15 min linear backoff; `WorkManagerOffloadScheduler` is the only translation to platform types.
+WorkManager constraints are the OS-enforced guard against dispatch on battery or mobile data;
+that guard is specified and packaged here but is not device-verified in this run. It re-reads the whole
+`Settings` record on every run, so changing the nightly-sync toggle needs no re-install.
+
+Each run skips finalized parts already `SYNCED` (via `SyncStateStore.all()`), resolves a receiver
+only when work is pending, and hands each unsynced audio + companion JSON pair to the task-6
+`SyncCoordinator`. A part is marked Synced only after a 200 `verified` response whose digest
+echoes the computed audio checksum. `NsdServiceResolver` discovers `_lifelog._tcp` with a bounded
+5 s wait; a complete manual host/port override takes precedence and bypasses discovery. An
+unresolved automatic target fails closed. Retention stays in the one settings record; ticket 09
+adds pruning to this same run (see below).
+
+Evidence is JVM/Robolectric only: `NightlySchedulingTest` observes the injected scheduler spec,
+`WorkManagerAdapterTest` observes the real production constraint/backoff mapping without dispatch,
+`NightlyOffloadRunTest` observes the run through a fake resolver, fake transport, injected clock
+and injected sleeper, and `SharedPreferencesSyncStateStoreTest` observes the new enumeration.
+No real overnight wait, charging state, Wi-Fi metering, mDNS responder, socket, workstation or
+device was used. The service-type notation, pruning/Sync-Now scope, "marked Synced" and
+companion-digest source conflicts are quoted verbatim in
+`.scratch/audio-lifelog-v002/build-summaries/07-service-type-notation-decision.md`,
+`07-offload-scope-decision.md`, `07-sync-state-location-decision.md` and
+`07-companion-digest-decision.md`, and left to a human.
+See `docs/adr/0004-nightly-offload.md` for the seams and decisions.
+
+## Sync Now and dashboard status (AUD-002-08)
+
+Every finalized part in the audit list carries a badge mapped from the durable `SyncStateStore`
+record by `SyncBadge`: Pending (also when no record exists), Synced or Failed. The badge has a
+content description for screen readers. Selecting a part shows its optional context tags — network
+name, orientation mode and battery impact — read from the companion JSON; absent or blank values
+are labelled "Not captured" and are never guessed.
+
+The Sync Now button starts one immediate one-time offload. `ManualSyncSchedule` asks only for a
+CONNECTED network, no charger, the same 15 min backoff and the *same* `NightlyOffloadWorker`
+class, so the task-7 worker still owns the single production graph (transport, retry budget,
+clock, sleeper, resolver, coordinator and skip-synced filter). A `manual` input flag bypasses only
+the nightly-enabled setting; checksum verification and the 200 `verified` gate are unchanged.
+WorkManager completion is observed by request id and the same controller re-reads the store, so
+the badge updates without recreating the screen. The one-time request uses `REPLACE`, so a tap
+always enqueues a fresh id that can be watched.
+
+Evidence is JVM/Robolectric only: `SyncBadgeTest` maps all three states, `DashboardControllerTest`
+drives the injected `SyncNowCommand` and reads the badge from injected state,
+`ManualSyncSchedulingTest` observes the real one-time `Constraints`/worker/input mapping and the
+command seam, `NightlyOffloadRunTest` proves the manual override still needs a verified transfer,
+`FinalizedSessionScannerTest` reads real metadata files, and `AuditDashboardActivityTest` observes
+the real rows, context panel and button click. No emulator, touch screen, live LAN, real WorkManager
+dispatch or device result is claimed. The context-tag producer belongs to a later backend decision
+and the brief's "US 29–32" pointer conflicts with the spec's stories 25–27; both are quoted in
+`.scratch/audio-lifelog-v002/build-summaries/08-context-tags-producer-decision.md` and
+`08-user-story-numbering-decision.md`. See `docs/adr/0005-sync-now-and-dashboard-status.md`.
+
+## Retention pruning (AUD-002-09)
+
+The retention setting stays in the one `Settings` record and screen: 24 hours, 48 hours (default)
+or manual-only. `RetentionPruner` runs inside `NightlyOffloadRun`, before the nightly-enabled gate,
+so the periodic worker and Sync Now reclaim storage even when nothing is left to upload. It uses the
+durable `SyncStateStore.all()` enumeration and the verification timestamp written by
+`SyncCoordinator`: only a `SYNCED` part whose age reaches the chosen window is eligible. PENDING and
+FAILED parts are never pruned; `MANUAL_ONLY` is a no-op. `SYNCED` is terminal — a later transient
+failure cannot demote an already-verified part, and a malformed stored `SYNCED` row reads as
+PENDING rather than authorising deletion.
+
+The audio file is deleted first, then the companion JSON is rewritten atomically with an explicit
+`audio_pruned: true` flag and every recorded field intact. A later pass repairs a missing flag
+without rewriting an already-flagged record, so pruning is idempotent in both effects and bytes.
+The audit screen keeps the historical row and shows "Audio pruned" (with a matching content
+description) instead of "Synced"; it never offers playback of removed audio, and deleting the row
+removes only the remaining JSON. Pruned rows are skipped by the offload pass.
+
+Evidence is JVM/Robolectric only: `RetentionPrunerTest` observes real file effects with an injected
+clock; `NightlyOffloadRunTest` proves pruning happens in the one worker path and that unsynced,
+failed and already-pruned parts are never re-uploaded; `SyncCoordinatorTest` and
+`SharedPreferencesSyncStateStoreTest` cover the terminal-`SYNCED` rule and corrupt-row fallback;
+`FinalizedSessionScannerTest`, `SyncBadgeTest`, `DashboardControllerTest`, `SessionDeleterTest` and
+`AuditDashboardActivityTest` observe the honest pruned read model. No device, real charging state,
+workstation or wall-clock wait was used. The brief's "Decision 5 / stories 33–35" pointer and the
+changed `SYNCED` semantics are quoted verbatim in
+`.scratch/audio-lifelog-v002/build-summaries/09-spec-pointer-decision.md` and
+`09-synced-transition-decision.md`; see `docs/adr/0006-retention-pruning.md`.
+
+## End-to-end acceptance run (AUD-002-10)
+
+One deterministic command runs the whole v0.0.2 chain and writes real artifacts:
+
+```bash
+cd "<this worktree>"
+./scripts/acceptance-v002.sh
+```
+
+It asserts the zero-bloat defaults and dependency set first, drives face-down, face-up, transit and
+network-filter guards through the pure domain seam, carries one unsynced finalized part through
+`NightlyOffloadRun` into an on-disk upload bundle, posts those exact bytes to the real ingestion
+ASGI app (the production `SubprocessVerificationRunner` and cached `tiny` Whisper model produce a
+timestamped transcript), consumes that receiver receipt through `SyncCoordinator` and checks the
+dashboard badge changes Pending → Synced. It then re-runs the full Gradle gate and full Python
+suite. Every stage writes a log and JSON trace under
+`.scratch/audio-lifelog-v002/evidence/acceptance/`; `acceptance-report.json` aggregates the checks
+and prints the device-only gaps. The committed speech fixture
+`app/src/test/resources/acceptance/part01.opus` was generated once with
+`bash scripts/make-verification-fixture.sh app/src/test/resources/acceptance/part01.opus` and
+committed; the harness copies that fixed file rather than re-synthesising it. It is a host
+ffmpeg/flite artifact, not an Android `MediaRecorder` recording.
+
+Evidence boundary: JVM/Robolectric framework observations plus an **in-process ASGI** receiver
+with real local inference. No device, live socket, router, mDNS responder, workstation on the LAN,
+cloud account or proprietary SDK is used or claimed. Real sensors, real mDNS, a real Wi-Fi SSID
+and permission dialogs, real WorkManager dispatch and a real phone-to-workstation transfer remain
+device-only; the exact commands to close each are in the script's final output and in
+`.scratch/audio-lifelog-v002/build-summaries/10.md`. The standalone Python suite does not
+discover the acceptance relay (`tests/acceptance_chain.py` is not named `test_*.py`), so
+`python3 -m unittest discover -s tests -v` stays self-contained.
 

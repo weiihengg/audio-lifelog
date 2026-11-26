@@ -69,6 +69,7 @@ public final class SettingsActivity extends Activity {
     private EditText workstationHost;
     private EditText workstationPort;
     private Spinner retention;
+    private EditText preSharedToken;
     private CheckBox autoUpdate;
     private boolean suppressToggleSave;
 
@@ -93,6 +94,7 @@ public final class SettingsActivity extends Activity {
         workstationHost = findViewById(R.id.workstation_host_input);
         workstationPort = findViewById(R.id.workstation_port_input);
         retention = findViewById(R.id.retention_spinner);
+        preSharedToken = findViewById(R.id.pre_shared_token_input);
         autoUpdate = findViewById(R.id.auto_update_toggle);
 
         render(repository.load());
@@ -113,6 +115,7 @@ public final class SettingsActivity extends Activity {
         workstationHost.setText(workstation.host());
         workstationPort.setText(workstation.port() == 0 ? "" : Integer.toString(workstation.port()));
         retention.setSelection(settings.retentionPolicy().ordinal());
+        preSharedToken.setText(settings.preSharedToken());
         autoUpdate.setChecked(settings.autoCheckUpdatesOnLaunch());
         applyAutoArmAvailability();
     }
@@ -189,6 +192,7 @@ public final class SettingsActivity extends Activity {
         allowedSsids.addTextChangedListener(onText);
         workstationHost.addTextChangedListener(onText);
         workstationPort.addTextChangedListener(onText);
+        preSharedToken.addTextChangedListener(onText);
     }
 
     /** Commits the whole snapshot in one transaction; the repository is the only owner. */
@@ -206,7 +210,8 @@ public final class SettingsActivity extends Activity {
                 .chunkDuration(chunkFromCheckedId(chunkGroup.getCheckedRadioButtonId()))
                 .retentionPolicy(retentionFrom(retention.getSelectedItemPosition()))
                 .autoCheckUpdatesOnLaunch(autoUpdate.isChecked())
-                .workstation(readWorkstation(current.workstation()));
+                .workstation(readWorkstation(current.workstation()))
+                .preSharedToken(preSharedToken.getText().toString());
         Settings updated = builder.build();
         repository.save(updated);
         applyAutoArmAvailability();

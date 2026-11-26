@@ -195,8 +195,14 @@ public class TriggerEventStoreTest {
                 lines().get(0).contains("\"details\":\"old\""));
     }
 
+    /**
+     * Verifies app-private log locality and manifest permissions. Note: v0.0.2 ticket 06 added
+     * the normal {@code INTERNET} permission for local workstation HTTP upload (see
+     * {@code .scratch/audio-lifelog-v002/build-summaries/06-internet-permission-decision.md});
+     * this test still rejects external-storage and unapproved sensitive permissions.
+     */
     @Test
-    public void productionStore_writesOnlyInsideFilesDirAndDeclaresNoInternetPermission()
+    public void productionStore_writesOnlyInsideFilesDirAndDeclaresNoUnexpectedPermissions()
             throws Exception {
         TriggerEventStore store = new TriggerEventStore(filesDir.getRoot(),
                 new MutableClock(START), () -> 90, 10, 7 * DAY);
@@ -228,8 +234,11 @@ public class TriggerEventStoreTest {
         for (int i = 0; i < permissions.getLength(); i++) {
             String name = ((Element) permissions.item(i))
                     .getAttributeNS("http://schemas.android.com/apk/res/android", "name");
-            assertFalse("no cloud/telemetry transport may be declared: " + name,
-                    "android.permission.INTERNET".equals(name));
+            assertFalse("logs stay app-private without external storage: " + name,
+                    "android.permission.WRITE_EXTERNAL_STORAGE".equals(name)
+                            || "android.permission.READ_EXTERNAL_STORAGE".equals(name));
+            assertFalse("unexpected sensitive permission: " + name,
+                    "android.permission.ACCESS_COARSE_LOCATION".equals(name));
         }
     }
 
