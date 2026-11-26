@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 import android.media.AudioManager;
 
 import com.audio.lifelog.audiocapture.AudioCaptureCoordinator;
+import com.audio.lifelog.audiocapture.FakeContextTagSource;
 import com.audio.lifelog.audiocapture.RecorderConfigurationPolicy;
 import com.audio.lifelog.audiocapture.RecordingClock;
 import com.audio.lifelog.audiocapture.RecordingStore;
@@ -27,6 +28,7 @@ import com.audio.lifelog.focus.AndroidAudioFocusListener;
 import com.audio.lifelog.focus.AudioFocusManager;
 import com.audio.lifelog.focus.FocusOutcome;
 import com.audio.lifelog.haptics.HapticCuePlayer;
+import com.audio.lifelog.settings.DeskTriggerMode;
 import com.audio.lifelog.settings.Settings;
 import com.audio.lifelog.testing.PartFileName;
 
@@ -79,7 +81,8 @@ public class AudioFocusLifecycleTest {
                 new ScriptedSensorSource(),
                 new AudioCaptureCoordinator(store, backend,
                         RecorderConfigurationPolicy.configure(new FixedEncoderCapability(true)),
-                        recordingClock, Settings.defaults().chunkDuration(),
+                        recordingClock, DeskTriggerMode.FACE_DOWN_ONLY,
+                        FakeContextTagSource.unavailable(), Settings.defaults().chunkDuration(),
                         events::recordChunkRotated),
                 new HapticCuePlayer(new CapturingVibrator()), observedStates::add);
         focus = new AudioFocusManager(clock::nowEpochMillis, this::domainSeconds,

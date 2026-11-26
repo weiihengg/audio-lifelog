@@ -61,6 +61,7 @@ public class SettingsActivityTest {
         assertEquals("", text(activity, R.id.workstation_host_input));
         assertEquals("", text(activity, R.id.workstation_port_input));
         assertEquals("48 hours", selectedSpinner(activity, R.id.retention_spinner));
+        assertEquals("", text(activity, R.id.pre_shared_token_input));
 
         assertSettingsEquals(Settings.defaults(), repository.load());
     }
@@ -83,6 +84,7 @@ public class SettingsActivityTest {
         ((EditText) first.findViewById(R.id.workstation_host_input)).setText("192.168.1.20");
         ((EditText) first.findViewById(R.id.workstation_port_input)).setText("8787");
         ((Spinner) first.findViewById(R.id.retention_spinner)).setSelection(2);
+        ((EditText) first.findViewById(R.id.pre_shared_token_input)).setText("local-shared-secret");
 
         Settings saved = repository.load();
         assertEquals(DeskTriggerMode.FACE_UP_DESK, saved.deskTriggerMode());
@@ -95,6 +97,7 @@ public class SettingsActivityTest {
         assertEquals("192.168.1.20", saved.workstation().host());
         assertEquals(8787, saved.workstation().port());
         assertEquals(RetentionPolicy.MANUAL_ONLY, saved.retentionPolicy());
+        assertEquals("local-shared-secret", saved.preSharedToken());
 
         Activity afterRestart = Robolectric.buildActivity(SettingsActivity.class).create().get();
         assertEquals("Face-up desk mode", selectedSpinner(afterRestart, R.id.desk_mode_spinner));
@@ -108,6 +111,7 @@ public class SettingsActivityTest {
         assertEquals("192.168.1.20", text(afterRestart, R.id.workstation_host_input));
         assertEquals("8787", text(afterRestart, R.id.workstation_port_input));
         assertEquals("Manual only", selectedSpinner(afterRestart, R.id.retention_spinner));
+        assertEquals("local-shared-secret", text(afterRestart, R.id.pre_shared_token_input));
     }
 
     @Test
@@ -190,6 +194,7 @@ public class SettingsActivityTest {
         assertEquals(expected.workstation().host(), actual.workstation().host());
         assertEquals(expected.workstation().port(), actual.workstation().port());
         assertEquals(expected.retentionPolicy(), actual.retentionPolicy());
+        assertEquals(expected.preSharedToken(), actual.preSharedToken());
         assertEquals(expected.chunkDuration(), actual.chunkDuration());
         assertEquals(expected.wifiAutoArmOnRejoin(), actual.wifiAutoArmOnRejoin());
         assertEquals(expected.autoCheckUpdatesOnLaunch(), actual.autoCheckUpdatesOnLaunch());

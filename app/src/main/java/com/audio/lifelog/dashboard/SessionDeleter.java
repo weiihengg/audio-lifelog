@@ -19,7 +19,7 @@ public final class SessionDeleter {
             throw new IllegalArgumentException("outside " + store.directory() + ": " + part);
         }
         File metadata = store.metadataFileFor(part);
-        boolean audioRemoved = part.delete();
+        boolean audioRemoved = session.audioPruned() || part.delete();
         boolean metadataRemoved = metadata.delete();
         return new Deletion(audioRemoved, metadataRemoved);
     }

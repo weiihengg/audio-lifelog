@@ -19,6 +19,7 @@ import android.os.Vibrator;
 import com.audio.lifelog.activityrecognition.ActivityRecognitionProducer;
 import com.audio.lifelog.audiocapture.AndroidEncoderCapability;
 import com.audio.lifelog.audiocapture.AndroidMediaRecorderBackend;
+import com.audio.lifelog.audiocapture.AndroidContextTagSource;
 import com.audio.lifelog.audiocapture.AudioCaptureCoordinator;
 import com.audio.lifelog.audiocapture.RecorderConfigurationPolicy;
 import com.audio.lifelog.audiocapture.RecordingStore;
@@ -142,12 +143,15 @@ public final class LifelogForegroundService extends Service {
             wifiObserver = null;
         }
         RecordingStore store = new RecordingStore(getFilesDir());
-        // The chunk limit comes from the one stored Settings record; the same shared event owner
-        // is the sole producer seam for rotations across every runtime this service builds.
+        // The chunk limit and desk-trigger mode come from the one stored Settings record; the
+        // same shared event owner is the sole producer seam for rotations across every runtime
+        // this service builds, and the platform half reads SSID/charging without requesting any
+        // permission.
         AudioCaptureCoordinator audio = new AudioCaptureCoordinator(store,
                 new AndroidMediaRecorderBackend(),
                 RecorderConfigurationPolicy.configure(new AndroidEncoderCapability()),
-                new SystemRecordingClock(), current.chunkDuration(),
+                new SystemRecordingClock(), current.deskTriggerMode(),
+                new AndroidContextTagSource(this), current.chunkDuration(),
                 eventStore::recordChunkRotated);
         return new LifelogRuntime(current, new DebounceStateMachine(current),
                 sampler, audio,
