@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Android's network security config matches <domain> as a literal string (optionally with
+         includeSubdomains); it has no CIDR / prefix / range syntax. `includeSubdomains` is a
+         right-anchored DNS-suffix match and cannot cover an IP range. The workstation host is
+         user-configured, so no fixed domain list can cover a real LAN address. Enabling
+         cleartext at base scope is therefore the narrowest *expressible* platform permit that
+         still lets a device reach the configured local receiver. The effective restriction to
+         RFC1918 / link-local / loopback destinations is enforced in code by LocalHostPolicy,
+         which runs in HttpSyncTransport before any request is opened. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

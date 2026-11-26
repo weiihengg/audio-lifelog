@@ -18,6 +18,7 @@ public final class Settings {
             true,
             WorkstationAddress.automatic(),
             RetentionPolicy.PURGE_AFTER_48_HOURS,
+            "",
             ChunkDuration.DEFAULT,
             false,
             true);
@@ -30,6 +31,7 @@ public final class Settings {
     private final boolean nightlySyncEnabled;
     private final WorkstationAddress workstation;
     private final RetentionPolicy retentionPolicy;
+    private final String preSharedToken;
     private final ChunkDuration chunkDuration;
     private final boolean wifiAutoArmOnRejoin;
     private final boolean autoCheckUpdatesOnLaunch;
@@ -38,7 +40,7 @@ public final class Settings {
             List<String> allowedSsids, boolean transitInhibitEnabled,
             DebounceWindow debounceWindow, boolean nightlySyncEnabled,
             WorkstationAddress workstation, RetentionPolicy retentionPolicy,
-            ChunkDuration chunkDuration, boolean wifiAutoArmOnRejoin,
+            String preSharedToken, ChunkDuration chunkDuration, boolean wifiAutoArmOnRejoin,
             boolean autoCheckUpdatesOnLaunch) {
         this.deskTriggerMode = deskTriggerMode;
         this.wifiFilterEnabled = wifiFilterEnabled;
@@ -48,6 +50,7 @@ public final class Settings {
         this.nightlySyncEnabled = nightlySyncEnabled;
         this.workstation = workstation;
         this.retentionPolicy = retentionPolicy;
+        this.preSharedToken = preSharedToken;
         this.chunkDuration = chunkDuration;
         this.wifiAutoArmOnRejoin = wifiAutoArmOnRejoin;
         this.autoCheckUpdatesOnLaunch = autoCheckUpdatesOnLaunch;
@@ -94,6 +97,11 @@ public final class Settings {
         return retentionPolicy;
     }
 
+    /** Local pre-shared token; empty means sync is not configured and must fail closed. */
+    public String preSharedToken() {
+        return preSharedToken;
+    }
+
     /** The enum is the UI/storage detail; the minute count is what the capture domain reads. */
     public ChunkDuration chunkDuration() {
         return chunkDuration;
@@ -131,6 +139,7 @@ public final class Settings {
         private boolean nightlySyncEnabled;
         private WorkstationAddress workstation;
         private RetentionPolicy retentionPolicy;
+        private String preSharedToken;
         private ChunkDuration chunkDuration;
         private boolean wifiAutoArmOnRejoin;
         private boolean autoCheckUpdatesOnLaunch;
@@ -144,6 +153,7 @@ public final class Settings {
             this.nightlySyncEnabled = source.nightlySyncEnabled;
             this.workstation = source.workstation;
             this.retentionPolicy = source.retentionPolicy;
+            this.preSharedToken = source.preSharedToken;
             this.chunkDuration = source.chunkDuration;
             this.wifiAutoArmOnRejoin = source.wifiAutoArmOnRejoin;
             this.autoCheckUpdatesOnLaunch = source.autoCheckUpdatesOnLaunch;
@@ -189,6 +199,11 @@ public final class Settings {
             return this;
         }
 
+        public Builder preSharedToken(String value) {
+            this.preSharedToken = Objects.requireNonNull(value, "preSharedToken");
+            return this;
+        }
+
         public Builder chunkDuration(ChunkDuration value) {
             this.chunkDuration = Objects.requireNonNull(value, "chunkDuration");
             return this;
@@ -207,7 +222,7 @@ public final class Settings {
         public Settings build() {
             return new Settings(deskTriggerMode, wifiFilterEnabled, allowedSsids,
                     transitInhibitEnabled, debounceWindow, nightlySyncEnabled, workstation,
-                    retentionPolicy, chunkDuration, wifiAutoArmOnRejoin,
+                    retentionPolicy, preSharedToken, chunkDuration, wifiAutoArmOnRejoin,
                     autoCheckUpdatesOnLaunch);
         }
     }

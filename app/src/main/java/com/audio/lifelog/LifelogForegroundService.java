@@ -18,6 +18,7 @@ import android.os.Vibrator;
 import com.audio.lifelog.activityrecognition.ActivityRecognitionProducer;
 import com.audio.lifelog.audiocapture.AndroidEncoderCapability;
 import com.audio.lifelog.audiocapture.AndroidMediaRecorderBackend;
+import com.audio.lifelog.audiocapture.AndroidContextTagSource;
 import com.audio.lifelog.audiocapture.AudioCaptureCoordinator;
 import com.audio.lifelog.audiocapture.RecorderConfigurationPolicy;
 import com.audio.lifelog.audiocapture.RecordingStore;
@@ -118,10 +119,15 @@ public final class LifelogForegroundService extends Service {
             wifiObserver = null;
         }
         RecordingStore store = new RecordingStore(getFilesDir());
+        // The context producer is built from the SAME stored record that builds the trigger below:
+        // its desk-trigger mode is the orientation the recorder actually enforces. The platform
+        // half reads the SSID through the existing Wi-Fi reader and charging state from Android;
+        // it never requests a permission, so the filter-off hard gate cannot be breached here.
         AudioCaptureCoordinator audio = new AudioCaptureCoordinator(store,
                 new AndroidMediaRecorderBackend(),
                 RecorderConfigurationPolicy.configure(new AndroidEncoderCapability()),
-                new SystemRecordingClock());
+                new SystemRecordingClock(), current.deskTriggerMode(),
+                new AndroidContextTagSource(this));
         return new LifelogRuntime(current, new DebounceStateMachine(current),
                 sampler, audio,
                 new HapticCuePlayer(vibratorOutput()),

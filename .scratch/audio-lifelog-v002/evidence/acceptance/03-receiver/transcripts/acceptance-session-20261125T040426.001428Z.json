@@ -1,0 +1,84 @@
+{
+  "session_id": "acceptance-session",
+  "sha256": "8282a4252d125dbd17ee72135c1f7055614a0cbf69a56775f58b2e6679a9cc54",
+  "dispatched_at_utc": "2026-11-25T04:04:26.001428+00:00",
+  "report": {
+    "audio_file": "/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-wt10v2/.scratch/audio-lifelog-v002/evidence/acceptance/03-receiver/staging/acceptance-session/LIFELOG_20261122_134506_acceptance-session_part01.opus",
+    "codec": "opus",
+    "container": "ogg",
+    "sample_rate_hz": 48000,
+    "opus_input_rate_hz": 16000,
+    "channels": 1,
+    "audio_duration_s": 2.9715,
+    "dropped_frame_count": 0,
+    "dropped_frames": [],
+    "backend": "faster-whisper",
+    "model": "tiny",
+    "vad_filter": true,
+    "language": "en",
+    "segments": [
+      {
+        "start": 0.0,
+        "end": 2.82,
+        "text": " The quick brown fox jumps over the lazy dog.",
+        "words": [
+          {
+            "text": " The",
+            "start": 0.0,
+            "end": 0.38,
+            "probability": 0.7578051090240479
+          },
+          {
+            "text": " quick",
+            "start": 0.38,
+            "end": 0.6,
+            "probability": 0.8933266401290894
+          },
+          {
+            "text": " brown",
+            "start": 0.6,
+            "end": 0.98,
+            "probability": 0.4524824917316437
+          },
+          {
+            "text": " fox",
+            "start": 0.98,
+            "end": 1.28,
+            "probability": 0.4676482081413269
+          },
+          {
+            "text": " jumps",
+            "start": 1.28,
+            "end": 1.64,
+            "probability": 0.3458493947982788
+          },
+          {
+            "text": " over",
+            "start": 1.64,
+            "end": 2.04,
+            "probability": 0.9965259432792664
+          },
+          {
+            "text": " the",
+            "start": 2.04,
+            "end": 2.26,
+            "probability": 0.9882354736328125
+          },
+          {
+            "text": " lazy",
+            "start": 2.26,
+            "end": 2.5,
+            "probability": 0.9068801403045654
+          },
+          {
+            "text": " dog.",
+            "start": 2.5,
+            "end": 2.82,
+            "probability": 0.9500808715820312
+          }
+        ]
+      }
+    ],
+    "average_word_confidence": 0.7509815858470069
+  }
+}
