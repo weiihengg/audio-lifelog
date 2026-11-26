@@ -279,6 +279,8 @@ public class ServiceLifecycleIntegrationTest {
                 sensors.getListeners().size());
         assertEquals("a repeated restart callback posts no second notice", 1, notificationCount());
         assertSame("the foreground notice was not re-posted", firstNotice, postedNotification());
+        assertEquals("a repeated callback invents no second restore transition", 1,
+                restoreEntries().size());
     }
 
     @Test
@@ -294,7 +296,7 @@ public class ServiceLifecycleIntegrationTest {
         assertFalse(restarted.isCallListenerRegistered());
         assertEquals(0, sensors.getListeners().size());
         assertEquals(0, notificationCount());
-        assertTrue(restoreEntries().get(0).details().contains("stored state disarmed"));
+        assertEquals(State.DISARMED, restoreEntries().get(0).toState());
     }
 
     @Test
@@ -310,7 +312,7 @@ public class ServiceLifecycleIntegrationTest {
         assertEquals(0, sensors.getListeners().size());
         assertEquals(0, notificationCount());
         assertTrue("the revoked permission is named, not silently requested",
-                restoreEntries().get(0).details().contains("RECORD_AUDIO"));
+                restoreEntries().get(0).details().contains(Manifest.permission.RECORD_AUDIO));
     }
 
     @Test
@@ -323,7 +325,22 @@ public class ServiceLifecycleIntegrationTest {
 
         assertEquals(State.DISARMED, restarted.state());
         assertEquals(0, sensors.getListeners().size());
-        assertTrue(restoreEntries().get(0).details().contains("POST_NOTIFICATIONS"));
+        assertTrue(restoreEntries().get(0).details().contains(Manifest.permission.POST_NOTIFICATIONS));
+    }
+
+    @Test
+    public void flagFlippedDisarmedOnALiveArmedService_restoreDisarmsItToo() {
+        LifelogForegroundService service = startArmed();
+        assertTrue(service.isSensorListenerRegistered());
+        new SharedPreferencesArmedStateStore(app).setArmed(false);
+
+        assertEquals(ArmedStateRestorer.Outcome.STAYED_DISARMED, service.restoreAfterRestart());
+
+        assertEquals("public state agrees with the stored flag", State.DISARMED, service.state());
+        assertFalse(service.isSensorListenerRegistered());
+        assertFalse(service.isAudioFocusListenerRegistered());
+        assertFalse(service.isCallListenerRegistered());
+        assertEquals(app.getString(R.string.notification_disarmed), notificationText());
     }
 
     @Test
@@ -358,7 +375,7 @@ public class ServiceLifecycleIntegrationTest {
         List<EventEntry> matches = new ArrayList<>();
         for (EventEntry entry : TriggerEventStore.forApp(app).entries()) {
             if (entry.eventType() == EventType.STATE_TRANSITION && entry.details() != null
-                    && entry.details().contains("service restart")) {
+                    && entry.details().contains(ArmedStateRestorer.EVENT_MARKER)) {
                 matches.add(entry);
             }
         }

@@ -273,8 +273,8 @@ outcome uses ticket 02's existing `STATE_TRANSITION` kind with the reason in fre
 the ticket 05/06 precedent; no event-schema change was needed. Boot restoration (`BOOT_COMPLETED`)
 is ticket 08 and is deliberately absent.
 
-`ArmedStateRestorerTest` (7 pure JVM tests) drives the production coordinator with an injected flag
-store and real event store. `ServiceLifecycleIntegrationTest` adds six Robolectric observations of
+`ArmedStateRestorerTest` (8 pure JVM tests) drives the production coordinator with an injected flag
+store and real event store. `ServiceLifecycleIntegrationTest` adds seven Robolectric observations of
 framework state — registration count in `ShadowSensorManager`, notice identity/size in
 `ShadowNotificationManager`, the service's public accessors and the shared event store — including
 a repeated restart callback that re-posts nothing. These are JVM/Robolectric observations, not

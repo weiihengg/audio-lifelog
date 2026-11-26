@@ -266,18 +266,24 @@ public final class LifelogForegroundService extends Service {
             return START_NOT_STICKY;
         }
 
-        return armIfNeeded() ? START_STICKY : START_NOT_STICKY;
+        return armIfNeeded() != ArmedStateRestorer.RearmResult.REFUSED
+                ? START_STICKY : START_NOT_STICKY;
     }
 
     /**
      * Public restart seam. The START_STICKY null-intent branch above calls this same method, so a
      * test injecting a restart exercises the production path. The outcome is a derived result, not
-     * a second state copy; the flag store remains the only persisted owner.
+     * a second state copy; the flag store remains the only persisted owner. A refused restore also
+     * disarms a live instance whose flag was flipped out of band, so public state and flag agree.
      */
     public ArmedStateRestorer.Outcome restoreAfterRestart() {
         ArmedStateRestorer.Outcome outcome = restorer.restore();
         if (outcome != ArmedStateRestorer.Outcome.RESTORED) {
-            // A disarmed service has no persistent notice or listeners; nothing to keep running.
+            if (runtime.state() != State.DISARMED) {
+                runtime.finalizeOpenSession(sampler.nowSeconds());
+            }
+            unregisterObservers();
+            // Consistent with every other "do not arm" path in this service.
             stopSelf();
         }
         return outcome;
@@ -288,9 +294,9 @@ public final class LifelogForegroundService extends Service {
      * focus/call observers and the foreground notice are therefore established by one owner. An
      * already-armed instance is left untouched, so a repeated restart callback cannot double-wire.
      */
-    private boolean armIfNeeded() {
+    private ArmedStateRestorer.RearmResult armIfNeeded() {
         if (runtime.state() != State.DISARMED) {
-            return true;
+            return ArmedStateRestorer.RearmResult.ALREADY_ARMED;
         }
         // A new session starts with the whole record currently stored in Settings, even if the
         // service object survived the previous session. The repository is the only owner.
@@ -309,10 +315,10 @@ public final class LifelogForegroundService extends Service {
                 // Keep the durable flag consistent with the fact that no notice was established.
                 armedState.setArmed(false);
                 stopSelf();
-                return false;
+                return ArmedStateRestorer.RearmResult.REFUSED;
             }
         }
-        return true;
+        return ArmedStateRestorer.RearmResult.ARMED;
     }
 
     /** The single public input seam for domain events; all effects and fan-out flow inside the runtime. */

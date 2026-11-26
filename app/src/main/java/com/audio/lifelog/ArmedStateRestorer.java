@@ -1,17 +1,18 @@
 package com.audio.lifelog;
 
+import android.Manifest;
+
 import com.audio.lifelog.debounce.State;
 import com.audio.lifelog.events.TriggerEventStore;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.function.BooleanSupplier;
 
 /**
  * The single START_STICKY restart decision. It reads the persisted armed flag, checks the same two
- * permissions the service already requires before arming, appends exactly one outcome entry through
- * ticket 02's one event store, and calls one injected re-arm callback when a restore is allowed.
+ * permissions the service already requires before arming, appends the outcome through ticket 02's
+ * one event store, and calls one injected re-arm callback when a restore is allowed.
  *
  * <p><strong>No second flag:</strong> this class holds a reference to the store, never a cached
  * boolean, so a flag changed out of band is honoured on the next restart. It only reads permissions
@@ -26,6 +27,18 @@ public final class ArmedStateRestorer {
         STAYED_DISARMED
     }
 
+    /** What the ordinary arm path actually did; an already-armed instance changed nothing. */
+    public enum RearmResult {
+        ARMED,
+        ALREADY_ARMED,
+        REFUSED
+    }
+
+    /** The re-arm boundary; a real transition is distinguishable from a repeated callback. */
+    public interface Rearm {
+        RearmResult run();
+    }
+
     /** Read-only permission probe; no request operation is available by construction. */
     public interface Permissions {
         boolean recordAudioGranted();
@@ -33,53 +46,62 @@ public final class ArmedStateRestorer {
         boolean postNotificationsGranted();
     }
 
-    private static final String RESTART = "service restart";
+    /** Stable marker the event log and tests use to identify a restore outcome. */
+    public static final String EVENT_MARKER = "service restart";
 
     private final ArmedStateStore stored;
     private final Permissions permissions;
     private final TriggerEventStore events;
-    private final BooleanSupplier rearm;
+    private final Rearm rearm;
 
     public ArmedStateRestorer(ArmedStateStore stored, Permissions permissions,
-            TriggerEventStore events, BooleanSupplier rearm) {
+            TriggerEventStore events, Rearm rearm) {
         this.stored = Objects.requireNonNull(stored, "stored");
         this.permissions = Objects.requireNonNull(permissions, "permissions");
         this.events = Objects.requireNonNull(events, "events");
         this.rearm = Objects.requireNonNull(rearm, "rearm");
     }
 
-    /** Applies one restart callback and returns what happened. Exactly one event is appended. */
+    /**
+     * Applies one restart callback and returns what happened. One event is appended for every real
+     * decision; a repeated callback against an already-armed instance records nothing, because no
+     * {@code DISARMED -> IDLE} transition took place.
+     */
     public Outcome restore() {
         if (!stored.isArmed()) {
-            events.recordTransition(State.DISARMED, State.DISARMED,
-                    RESTART + ": stored state disarmed; stayed disarmed");
-            return Outcome.STAYED_DISARMED;
+            return stayedDisarmed("stored state disarmed; stayed disarmed");
         }
-        String revoked = revokedPermissions();
+        List<String> revoked = revokedPermissionNames();
         if (!revoked.isEmpty()) {
-            events.recordTransition(State.DISARMED, State.DISARMED,
-                    RESTART + ": stored state armed but permission revoked (" + revoked
-                            + "); stayed disarmed");
-            return Outcome.STAYED_DISARMED;
+            return stayedDisarmed("stored state armed but permission revoked ("
+                    + String.join(", ", revoked) + "); stayed disarmed");
         }
-        if (rearm.getAsBoolean()) {
+        RearmResult result = rearm.run();
+        if (result == RearmResult.ARMED) {
             events.recordTransition(State.DISARMED, State.IDLE,
-                    RESTART + ": restored armed state from persisted flag");
+                    EVENT_MARKER + ": restored armed state from persisted flag");
             return Outcome.RESTORED;
         }
-        events.recordTransition(State.DISARMED, State.DISARMED,
-                RESTART + ": foreground start refused; stayed disarmed");
+        if (result == RearmResult.ALREADY_ARMED) {
+            // Nothing was established or transitioned; a second restore row would be invented.
+            return Outcome.RESTORED;
+        }
+        return stayedDisarmed("foreground start refused; stayed disarmed");
+    }
+
+    private Outcome stayedDisarmed(String reason) {
+        events.recordTransition(State.DISARMED, State.DISARMED, EVENT_MARKER + ": " + reason);
         return Outcome.STAYED_DISARMED;
     }
 
-    private String revokedPermissions() {
+    private List<String> revokedPermissionNames() {
         List<String> revoked = new ArrayList<>();
         if (!permissions.recordAudioGranted()) {
-            revoked.add("RECORD_AUDIO");
+            revoked.add(Manifest.permission.RECORD_AUDIO);
         }
         if (!permissions.postNotificationsGranted()) {
-            revoked.add("POST_NOTIFICATIONS");
+            revoked.add(Manifest.permission.POST_NOTIFICATIONS);
         }
-        return String.join(", ", revoked);
+        return revoked;
     }
 }
