@@ -30,6 +30,7 @@ import com.audio.lifelog.debounce.ArmEvent;
 import com.audio.lifelog.debounce.AudioFocusEvent;
 import com.audio.lifelog.debounce.DebounceStateMachine;
 import com.audio.lifelog.debounce.DomainEvent;
+import com.audio.lifelog.debounce.NetworkFilterEvent;
 import com.audio.lifelog.debounce.SessionMetadata;
 import com.audio.lifelog.debounce.State;
 import com.audio.lifelog.events.SystemEventClock;
@@ -68,6 +69,13 @@ import com.audio.lifelog.wifi.WifiNetworkObserver;
  * read-only probe, appends the outcome to the one {@link TriggerEventStore} and calls the ordinary
  * arm path. No service field duplicates the flag. Boot restoration is a separate ticket (08).
  *
+ * <p><strong>Rejoin auto-arm:</strong> when the stored opt-in is effective, the ONE existing
+ * {@link WifiNetworkObserver} stays registered while disarmed and a whitelisted reconnect is
+ * offered to {@link WifiRejoinAutoArmer}, which calls the SAME {@code armIfNeeded()} path an
+ * explicit ARM uses. No second callback, permission or event store is introduced. The service
+ * stays alive (without a foreground notice) only while the opt-in gives it a reason to watch;
+ * with the opt-in off, disarming still stops it exactly as before.
+ *
  * <p><strong>Cancellation:</strong> teardown and tile disarm share that finalize path; domain
  * idempotence prevents a second STOP or metadata write. <strong>Threading:</strong> sensor
  * callbacks and command intents both enter {@link LifelogRuntime}'s synchronized boundary, so
@@ -93,6 +101,8 @@ public final class LifelogForegroundService extends Service {
     private ArmedStateStore armedState;
     /** The one sticky-restart decision; its re-arm callback is the ordinary arm path below. */
     private ArmedStateRestorer restorer;
+    /** The one opt-in rejoin decision; its re-arm callback is the same ordinary arm path. */
+    private WifiRejoinAutoArmer autoArmer;
     /** The one shared event owner; the first producer is the coordinator's chunk rotation. */
     private TriggerEventStore eventStore;
     /** The platform focus adapter; the manager it holds is the one focus input boundary. */
@@ -151,6 +161,14 @@ public final class LifelogForegroundService extends Service {
                 return PermissionChecks.hasPostNotifications(LifelogForegroundService.this);
             }
         }, eventStore, this::armIfNeeded);
+        // Suppliers resolve the CURRENT runtime: armIfNeeded() rebuilds it on a re-arm, so no
+        // captured stale settings or state can gate an auto-arm. The callback is the ordinary
+        // arm path shared with ACTION_ARM and restart restoration.
+        autoArmer = new WifiRejoinAutoArmer(
+                () -> runtime.settings(),
+                () -> runtime.state(),
+                eventStore,
+                this::armIfNeeded);
     }
 
     /**
@@ -205,12 +223,15 @@ public final class LifelogForegroundService extends Service {
     }
 
     /**
-     * Ensures the network callback exists only while the applied filter is on and the app is armed.
-     * Called from the single state fan-out and after a saved-settings change, so gating cannot be
-     * duplicated in the disarm, teardown or arm paths.
+     * Ensures the ONE network callback exists while the applied filter is on and either the app is
+     * armed or the rejoin opt-in is effective — auto-arm needs a listener while disarmed. Called
+     * from the single state fan-out and after a saved-settings change, so gating cannot be
+     * duplicated in the disarm, teardown or arm paths. With the opt-in off this is exactly the
+     * armed-only rule the whitelist ticket established.
      */
     private void syncWifiObserver(boolean armed) {
-        boolean shouldObserve = runtime != null && runtime.settings().wifiFilterEnabled() && armed;
+        boolean shouldObserve = runtime != null && runtime.settings().wifiFilterEnabled()
+                && (armed || runtime.settings().wifiAutoArmEffective());
         if (shouldObserve) {
             if (wifiObserver == null) {
                 wifiObserver = new WifiNetworkObserver(this, this::dispatch);
@@ -241,6 +262,12 @@ public final class LifelogForegroundService extends Service {
                 if (wifiObserver != null) {
                     wifiObserver.publishCurrent();
                 }
+                if (runtime.state() == State.DISARMED
+                        && !runtime.settings().wifiAutoArmEffective()) {
+                    // The last reason to stay alive while disarmed was just turned off.
+                    unregisterObservers();
+                    stopSelf();
+                }
             }
             return START_NOT_STICKY;
         }
@@ -262,7 +289,15 @@ public final class LifelogForegroundService extends Service {
             // The shared owner ticks the clock and disarms; its sink unregisters and refreshes.
             runtime.finalizeOpenSession(sampler.nowSeconds());
             unregisterObservers();
-            stopSelf();
+            if (runtime.settings().wifiAutoArmEffective()) {
+                // Opt-in rejoin arming needs the ONE existing observer to stay live while
+                // disarmed. Leave the foreground state (no stale notice) but keep the service
+                // alive so the callback can deliver the next rejoin. With the opt-in off this
+                // remains the original stop-on-disarm behaviour.
+                leaveForeground();
+            } else {
+                stopSelf();
+            }
             return START_NOT_STICKY;
         }
 
@@ -321,9 +356,25 @@ public final class LifelogForegroundService extends Service {
         return ArmedStateRestorer.RearmResult.ARMED;
     }
 
-    /** The single public input seam for domain events; all effects and fan-out flow inside the runtime. */
+    /**
+     * The single public input seam for domain events; all effects and fan-out flow inside the
+     * runtime. Network events are offered to the one opt-in rejoin decision first (which may call
+     * the ordinary arm path on a DISARMED instance), then delivered to the CURRENT runtime so its
+     * whitelist latch is set exactly as it is for an observer event during an armed session.
+     */
     public void dispatch(DomainEvent event) {
+        if (event instanceof NetworkFilterEvent) {
+            autoArmer.onNetworkEvent((NetworkFilterEvent) event);
+        }
         runtime.dispatch(event);
+    }
+
+    /** Leaves foreground state without stopping a service that is still watching for a rejoin. */
+    private void leaveForeground() {
+        if (foregrounded) {
+            stopForeground(Service.STOP_FOREGROUND_REMOVE);
+            foregrounded = false;
+        }
     }
 
     /**
@@ -469,10 +520,7 @@ public final class LifelogForegroundService extends Service {
             if (wifiObserver != null) {
                 wifiObserver.setActive(false);
             }
-            if (foregrounded) {
-                stopForeground(Service.STOP_FOREGROUND_REMOVE);
-                foregrounded = false;
-            }
+            leaveForeground();
             super.onDestroy();
         }
     }

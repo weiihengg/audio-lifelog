@@ -211,9 +211,11 @@ public final class SettingsActivity extends Activity {
         repository.save(updated);
         applyAutoArmAvailability();
         // Only Wi-Fi edits need to reach a live session. Initial render callbacks and unrelated
-        // controls still persist normally but do not start/signal the background service.
+        // controls still persist normally but do not start/signal the background service. The
+        // rejoin opt-in is part of that half: a toggle-only save must update a running service.
         if (current.wifiFilterEnabled() != updated.wifiFilterEnabled()
-                || !current.allowedSsids().equals(updated.allowedSsids())) {
+                || !current.allowedSsids().equals(updated.allowedSsids())
+                || current.wifiAutoArmOnRejoin() != updated.wifiAutoArmOnRejoin()) {
             notifySettingsChanged();
         }
     }
