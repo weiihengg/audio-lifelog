@@ -16,6 +16,9 @@ import android.widget.TextView;
 
 import com.audio.lifelog.R;
 import com.audio.lifelog.audiocapture.RecordingStore;
+import com.audio.lifelog.audiocapture.SessionContext;
+import com.audio.lifelog.sync.SharedPreferencesSyncStateStore;
+import com.audio.lifelog.sync.SyncRecord;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -52,6 +55,11 @@ public class AuditDashboardActivityTest {
                 assertTrue(file.delete());
             }
         }
+        // The transfer state is durable SharedPreferences; clear it so each row starts PENDING.
+        RuntimeEnvironment.getApplication()
+                .getSharedPreferences("lifelog_sync_state", android.content.Context.MODE_PRIVATE)
+                .edit().clear().commit();
+        TestActivity.command = null;
     }
 
     private Activity launch() {
@@ -98,6 +106,25 @@ public class AuditDashboardActivityTest {
         assertTrue(row, row.contains("4096 B"));
         assertTrue(row, row.contains("opus/ogg"));
         assertEquals(View.GONE, activity.findViewById(R.id.empty_state).getVisibility());
+    }
+
+    @Test
+    public void prunedSession_rowSaysAudioPrunedAndNeverClaimsPlayback() throws Exception {
+        DashboardFixtures.pruned(store, "ses-pruned", 1);
+
+        Activity activity = launch();
+        ListView list = activity.findViewById(R.id.session_list);
+
+        assertEquals(1, list.getAdapter().getCount());
+        String row = rowContaining(list, "ses-pruned");
+        assertTrue(row, row.contains("Audio pruned"));
+        assertTrue(row, row.contains("audio pruned"));
+        assertFalse(row, row.contains("4096 B"));
+        list.performItemClick(list.getAdapter().getView(0, null, list), 0,
+                list.getAdapter().getItemId(0));
+        activity.findViewById(R.id.play_button).performClick();
+        assertTrue(((TextView) activity.findViewById(R.id.dashboard_status)).getText().toString()
+                .contains("pruned"));
     }
 
     @Test
@@ -169,5 +196,108 @@ public class AuditDashboardActivityTest {
 
         assertTrue(session.partFile().isFile());
         assertTrue(session.metadataFile().isFile());
+    }
+
+    @Test
+    public void eachRowShowsTheRecordedBadgeAndMissingRecordIsPending() throws Exception {
+        SharedPreferencesSyncStateStore state =
+                new SharedPreferencesSyncStateStore(RuntimeEnvironment.getApplication());
+        DashboardFixtures.finalized(store, "ses-pending", 1, 60, 512, true);
+        DashboardFixtures.finalized(store, "ses-synced", 1, 60, 512, true);
+        DashboardFixtures.finalized(store, "ses-failed", 1, 60, 512, true);
+        state.put(SyncRecord.synced("ses-synced", 1, "digest", 10L));
+        state.put(SyncRecord.failed("ses-failed", 1, "TIMEOUT", 11L));
+
+        Activity activity = launch();
+        ListView list = activity.findViewById(R.id.session_list);
+        String pending = rowContaining(list, "ses-pending");
+        String synced = rowContaining(list, "ses-synced");
+        String failed = rowContaining(list, "ses-failed");
+
+        assertTrue(pending, pending.contains("Pending"));
+        assertTrue(synced, synced.contains("Synced"));
+        assertTrue(failed, failed.contains("Failed"));
+        android.view.View badge = viewContaining(list, "ses-pending")
+                .findViewById(R.id.row_sync_badge);
+        assertEquals("Sync status: Pending", badge.getContentDescription().toString());
+    }
+
+    @Test
+    public void selectedSessionShowsCapturedContextOrAnHonestNotCapturedLabel() throws Exception {
+        DashboardFixtures.finalizedWithContext(store, "ses-ctx", 1,
+                SessionContext.of("Studio_5G", "FACE_UP", "3 percent over 4 hours"));
+        Activity activity = launch();
+        ListView list = activity.findViewById(R.id.session_list);
+        list.performItemClick(list.getAdapter().getView(0, null, list), 0,
+                list.getAdapter().getItemId(0));
+        String captured = ((TextView) activity.findViewById(R.id.selected_context))
+                .getText().toString();
+        assertTrue(captured, captured.contains("Studio_5G"));
+        assertTrue(captured, captured.contains("FACE_UP"));
+        assertTrue(captured, captured.contains("3 percent over 4 hours"));
+
+        DashboardFixtures.finalized(store, "ses-plain", 2, 60, 512, true);
+        activity = launch();
+        list = activity.findViewById(R.id.session_list);
+        android.view.View plainRow = viewContaining(list, "ses-plain");
+        list.performItemClick(plainRow, positionOf(list, "ses-plain"),
+                list.getAdapter().getItemId(positionOf(list, "ses-plain")));
+        String missing = ((TextView) activity.findViewById(R.id.selected_context))
+                .getText().toString();
+        assertTrue(missing, missing.contains("Not captured"));
+        assertFalse(missing, missing.contains("Studio_5G"));
+    }
+
+    @Test
+    public void syncNowButton_startsTheInjectedCommandAndRefreshesTheBadgeInPlace() throws Exception {
+        DashboardFixtures.finalized(store, "ses-9", 1, 60, 512, true);
+        TestActivity.command = onResult -> {
+            new SharedPreferencesSyncStateStore(RuntimeEnvironment.getApplication())
+                    .put(SyncRecord.synced("ses-9", 1, "digest", 12L));
+            onResult.run();
+        };
+
+        Activity activity = Robolectric.buildActivity(TestActivity.class).setup().get();
+        ListView list = activity.findViewById(R.id.session_list);
+        assertTrue(textOf(list.getAdapter().getView(0, null, list)).contains("Pending"));
+
+        activity.findViewById(R.id.sync_now_button).performClick();
+
+        assertTrue(textOf(list.getAdapter().getView(0, null, list)).contains("Synced"));
+        assertTrue(((TextView) activity.findViewById(R.id.dashboard_status)).getText().toString()
+                .contains("complete"));
+    }
+
+    private static String rowContaining(ListView list, String sessionId) {
+        return textOf(viewContaining(list, sessionId));
+    }
+
+    private static android.view.View viewContaining(ListView list, String sessionId) {
+        for (int i = 0; i < list.getAdapter().getCount(); i++) {
+            android.view.View row = list.getAdapter().getView(i, null, list);
+            if (textOf(row).contains(sessionId)) {
+                return row;
+            }
+        }
+        throw new AssertionError("no row for " + sessionId);
+    }
+
+    private static int positionOf(ListView list, String sessionId) {
+        for (int i = 0; i < list.getAdapter().getCount(); i++) {
+            if (textOf(list.getAdapter().getView(i, null, list)).contains(sessionId)) {
+                return i;
+            }
+        }
+        throw new AssertionError("no row for " + sessionId);
+    }
+
+    /** A protected factory is the screen's only injected seam; production wiring is unchanged. */
+    public static final class TestActivity extends AuditDashboardActivity {
+        static SyncNowCommand command;
+
+        @Override
+        protected SyncNowCommand createSyncNowCommand() {
+            return command;
+        }
     }
 }

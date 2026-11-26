@@ -35,6 +35,19 @@
         android:layout_marginTop="8dp"
         android:text="@string/select_prompt" />
 
+    <TextView
+        android:id="@+id/selected_context"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp" />
+
+    <Button
+        android:id="@+id/sync_now_button"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/sync_now" />
+
     <SeekBar
         android:id="@+id/scrub_seek"
         android:layout_width="match_parent"
