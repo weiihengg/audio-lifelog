@@ -82,9 +82,11 @@ public final class SyncCoordinator {
                 if (!response.verified()) {
                     return fail(job, "UNVERIFIED_RESPONSE", now);
                 }
-                if (!audioDigest.equalsIgnoreCase(
-                        response.sha256() == null ? "" : response.sha256())) {
+                if (!echoMatches(audioDigest, response.sha256())) {
                     return fail(job, "DIGEST_MISMATCH", now);
+                }
+                if (!echoMatches(metadataDigest, response.metadataSha256())) {
+                    return fail(job, "METADATA_DIGEST_MISMATCH", now);
                 }
                 store.put(SyncRecord.synced(job.sessionId(), job.partNumber(), audioDigest, now));
                 return SyncStatus.SYNCED;
@@ -101,6 +103,10 @@ public final class SyncCoordinator {
             }
         }
         return fail(job, "EXHAUSTED", now);
+    }
+
+    private static boolean echoMatches(String computedDigest, String echoedDigest) {
+        return computedDigest.equalsIgnoreCase(echoedDigest == null ? "" : echoedDigest);
     }
 
     private boolean pauseBeforeNextAttempt(int completedAttempt) {

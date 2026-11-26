@@ -32,6 +32,8 @@ import java.util.Map;
 public class SyncCoordinatorTest {
     private static final String AUDIO_SHA = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     private static final String METADATA_SHA = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a";
+    private static final String CHANGED_AUDIO_SHA = "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589";
+    private static final String CHANGED_METADATA_SHA = "5041bf1f713df204784353e82f6a4a535931cb64f1f4b4a5aeaffcb720918b22";
 
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
@@ -55,8 +57,8 @@ public class SyncCoordinatorTest {
     }
 
     @Test
-    public void verifiedResponseWithMatchingDigest_marksSessionSyncedAndRecordsTheDigest() {
-        transport.script(verified(AUDIO_SHA));
+    public void verifiedResponseWithBothMatchingDigests_marksSessionSyncedAndRecordsTheDigest() {
+        transport.script(verified(AUDIO_SHA, METADATA_SHA));
         SyncJob job = new SyncJob("session-1", 2, audio, metadata, null);
 
         SyncStatus status = coordinator.sync(job, configuredSettings());
@@ -67,13 +69,16 @@ public class SyncCoordinatorTest {
         assertNotNull(record);
         assertEquals(SyncStatus.SYNCED, record.status());
         assertEquals(AUDIO_SHA, record.audioSha256());
+        assertEquals("the request carries both on-disk digests", AUDIO_SHA,
+                transport.lastRequest().audioSha256());
+        assertEquals(METADATA_SHA, transport.lastRequest().metadataSha256());
         assertEquals(Instant.parse("2026-11-24T12:00:00Z").toEpochMilli(),
                 record.updatedAtMillis());
     }
 
     @Test
     public void perFileDigestsAndSettings_reachTheTransportRequest() throws Exception {
-        transport.script(verified(AUDIO_SHA));
+        transport.script(verified(AUDIO_SHA, METADATA_SHA));
 
         coordinator.sync(new SyncJob("session-1", 2, audio, metadata, null), configuredSettings());
 
@@ -91,6 +96,46 @@ public class SyncCoordinatorTest {
         assertEquals("{}", new String(java.nio.file.Files.readAllBytes(metadata.toPath()),
                 StandardCharsets.UTF_8));
         assertEquals(METADATA_SHA, FileSha256.hex(metadata));
+    }
+
+    @Test
+    public void verifiedResponseWithWrongMetadataDigest_neverMarksSessionSynced() {
+        transport.script(verified(AUDIO_SHA,
+                "0000000000000000000000000000000000000000000000000000000000000000"));
+
+        SyncStatus status = coordinator.sync(new SyncJob("session-1", 1, audio, metadata, null),
+                configuredSettings());
+
+        assertEquals(SyncStatus.FAILED, status);
+        assertEquals("METADATA_DIGEST_MISMATCH", store.get("session-1", 1).detail());
+        assertNotSynced("session-1", 1);
+        assertEquals("a rejected response is not retryable", 1, transport.attempts());
+    }
+
+    @Test
+    public void verifiedResponseWithoutMetadataDigest_neverMarksSessionSynced() {
+        transport.script(verified(AUDIO_SHA, null));
+
+        SyncStatus status = coordinator.sync(new SyncJob("session-1", 1, audio, metadata, null),
+                configuredSettings());
+
+        assertEquals(SyncStatus.FAILED, status);
+        assertEquals("METADATA_DIGEST_MISMATCH", store.get("session-1", 1).detail());
+        assertNotSynced("session-1", 1);
+    }
+
+    @Test
+    public void requestDigestsFollowTheOnDiskBytesOfBothFiles() throws Exception {
+        transport.script(verified(CHANGED_AUDIO_SHA, CHANGED_METADATA_SHA));
+        write(audio, "abcd");
+        write(metadata, "{\"x\":1}");
+
+        SyncStatus status = coordinator.sync(new SyncJob("session-1", 1, audio, metadata, null),
+                configuredSettings());
+
+        assertEquals("digests are read from the files at send time", SyncStatus.SYNCED, status);
+        assertEquals(CHANGED_AUDIO_SHA, transport.lastRequest().audioSha256());
+        assertEquals(CHANGED_METADATA_SHA, transport.lastRequest().metadataSha256());
     }
 
     @Test
@@ -113,7 +158,7 @@ public class SyncCoordinatorTest {
 
     @Test
     public void timeoutThenSuccess_marksSyncedAfterTwoAttempts() {
-        transport.script(new TransportTimeoutException("read timed out"), verified(AUDIO_SHA));
+        transport.script(new TransportTimeoutException("read timed out"), verified(AUDIO_SHA, METADATA_SHA));
 
         SyncStatus status = coordinator.sync(new SyncJob("session-1", 1, audio, metadata, null),
                 configuredSettings());
@@ -138,7 +183,7 @@ public class SyncCoordinatorTest {
 
     @Test
     public void server5xxThenVerified_marksSynced() {
-        transport.script(UploadResponse.httpError(500), verified(AUDIO_SHA));
+        transport.script(UploadResponse.httpError(500), verified(AUDIO_SHA, METADATA_SHA));
 
         SyncStatus status = coordinator.sync(new SyncJob("session-1", 1, audio, metadata, null),
                 configuredSettings());
@@ -162,7 +207,8 @@ public class SyncCoordinatorTest {
 
     @Test
     public void http200WithMismatchedDigest_marksFailedNeverSynced() {
-        transport.script(verified("0000000000000000000000000000000000000000000000000000000000000000"));
+        transport.script(verified("0000000000000000000000000000000000000000000000000000000000000000",
+                METADATA_SHA));
 
         SyncStatus status = coordinator.sync(new SyncJob("session-1", 1, audio, metadata, null),
                 configuredSettings());
@@ -174,7 +220,7 @@ public class SyncCoordinatorTest {
 
     @Test
     public void http200WithoutVerifiedStatus_marksFailed() {
-        transport.script(UploadResponse.of(200, "queued", AUDIO_SHA));
+        transport.script(UploadResponse.of(200, "queued", AUDIO_SHA, METADATA_SHA));
 
         SyncStatus status = coordinator.sync(new SyncJob("session-1", 1, audio, metadata, null),
                 configuredSettings());
@@ -185,7 +231,7 @@ public class SyncCoordinatorTest {
 
     @Test
     public void emptyToken_failsClosedBeforeAnyTransportCall() {
-        transport.script(verified(AUDIO_SHA));
+        transport.script(verified(AUDIO_SHA, METADATA_SHA));
         Settings noToken = Settings.defaults().toBuilder()
                 .workstation(WorkstationAddress.manual("192.168.1.20", 8765))
                 .build();
@@ -200,7 +246,7 @@ public class SyncCoordinatorTest {
 
     @Test
     public void autoMdnsWithoutDiscoveredTarget_failsClosed() {
-        transport.script(verified(AUDIO_SHA));
+        transport.script(verified(AUDIO_SHA, METADATA_SHA));
         Settings automatic = Settings.defaults().toBuilder()
                 .preSharedToken("local-secret").build();
 
@@ -214,7 +260,7 @@ public class SyncCoordinatorTest {
 
     @Test
     public void discoveredTargetIsUsedWhenSettingsAreAutomatic() {
-        transport.script(verified(AUDIO_SHA));
+        transport.script(verified(AUDIO_SHA, METADATA_SHA));
         Settings automatic = Settings.defaults().toBuilder()
                 .preSharedToken("local-secret").build();
 
@@ -227,7 +273,7 @@ public class SyncCoordinatorTest {
 
     @Test
     public void manualOverrideTakesPrecedenceOverDiscoveredTarget() {
-        transport.script(verified(AUDIO_SHA));
+        transport.script(verified(AUDIO_SHA, METADATA_SHA));
 
         coordinator.sync(new SyncJob("session-1", 1, audio, metadata,
                 SyncTarget.of("192.168.1.99", 9000)), configuredSettings());
@@ -238,7 +284,7 @@ public class SyncCoordinatorTest {
 
     @Test
     public void missingMetadataFile_failsClosedWithoutTransportCall() {
-        transport.script(verified(AUDIO_SHA));
+        transport.script(verified(AUDIO_SHA, METADATA_SHA));
 
         SyncStatus status = coordinator.sync(
                 new SyncJob("session-1", 1, audio, new File(folder.getRoot(), "absent.json"), null),
@@ -264,7 +310,8 @@ public class SyncCoordinatorTest {
     @Test
     public void failuresNeverOverwriteAnEarlierSyncedRecordWithSuccess() {
         store.put(SyncRecord.synced("session-1", 1, AUDIO_SHA, 1L));
-        transport.script(verified("0000000000000000000000000000000000000000000000000000000000000000"));
+        transport.script(verified("0000000000000000000000000000000000000000000000000000000000000000",
+                METADATA_SHA));
 
         coordinator.sync(new SyncJob("session-1", 1, audio, metadata, null), configuredSettings());
 
@@ -282,14 +329,23 @@ public class SyncCoordinatorTest {
 
     private File write(String name, String content) throws Exception {
         File file = folder.newFile(name);
-        try (FileOutputStream out = new FileOutputStream(file)) {
-            out.write(content.getBytes(StandardCharsets.UTF_8));
-        }
+        write(file, content);
         return file;
     }
 
-    private static UploadResponse verified(String digest) {
-        return UploadResponse.of(200, "verified", digest);
+    private void write(File file, String content) throws Exception {
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write(content.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private void assertNotSynced(String sessionId, int part) {
+        assertEquals("a wrong or missing companion digest must never mark a session synced",
+                SyncStatus.FAILED, store.get(sessionId, part).status());
+    }
+
+    private static UploadResponse verified(String audioDigest, String metadataDigest) {
+        return UploadResponse.of(200, "verified", audioDigest, metadataDigest);
     }
 
     private static final class FakeTransport implements SyncTransport {

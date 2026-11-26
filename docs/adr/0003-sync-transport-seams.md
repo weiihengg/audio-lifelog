@@ -63,3 +63,15 @@ a Sync Now button, badges and pruning; they need stable public seams and durable
 - The companion JSON digest is sent but not yet verified by the receiver; a human must decide
   whether to extend the receiver's header contract.
 - Adding a second transport or state store is a new implementation of an existing interface.
+
+## Superseding note — v0.0.3 ticket 09 (phone dual-digest gate)
+
+Decisions 4 and 5 above remain the v0.0.2 record and are not rewritten here. Ticket 09 of the
+v0.0.3 spec extends the phone gate: the coordinator now requires the verified response to echo
+**both** the audio digest and the companion digest (`metadata_sha256` in the response JSON) before
+it writes `SYNCED`; a wrong or missing companion echo writes `FAILED` with
+`METADATA_DIGEST_MISMATCH`. The request headers are unchanged. The old audio-only receiver
+contract and the verbatim source conflict are recorded in
+`.scratch/audio-lifelog-v003/build-summaries/09-dual-digest-conflict-decision.md`. The receiver
+itself is v0.0.3 ticket 10 and is deliberately not changed here; until it lands, a v0.0.2 receiver
+cannot satisfy the new phone gate.

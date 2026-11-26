@@ -159,7 +159,7 @@ public final class HttpSyncTransport implements SyncTransport {
 
     private static UploadResponse parseResponse(int statusCode, String json) {
         return UploadResponse.of(statusCode, stringField(json, "status"),
-                stringField(json, "sha256"));
+                stringField(json, "sha256"), stringField(json, "metadata_sha256"));
     }
 
     private static String stringField(String json, String key) {

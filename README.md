@@ -619,10 +619,13 @@ the single-digest-versus-per-file-checksum ambiguity is recorded in
 seam. `HttpSyncTransport` is the one production adapter: a multipart POST to
 `/api/v1/sessions/upload` with `X-Lifelog-Token`, `X-Lifelog-SHA256` (audio),
 `X-Lifelog-Metadata-SHA256` (companion JSON) and `X-Lifelog-Session-ID`. Only a 200 response with
-`{"status":"verified","sha256":"<computed audio digest>"}` can move a part to `SYNCED`; a
-mismatched digest, any other response, a timeout or a 5xx after the bounded retry budget marks it
-`FAILED`. The state is persisted per finalized part by `SharedPreferencesSyncStateStore` so the
-badge and pruning tickets can read it after a process restart.
+`{"status":"verified","sha256":"<computed audio digest>","metadata_sha256":"<computed metadata digest>"}`
+can move a part to `SYNCED`. A wrong or missing companion digest, a mismatched audio digest, any
+other response, a timeout or a 5xx after the bounded retry budget marks it `FAILED`. The receiver
+must echo both digests (v0.0.3 ticket 10); against the older v0.0.2 receiver the phone now fails
+closed rather than claiming a verified metadata transfer. The state is persisted per finalized
+part by `SharedPreferencesSyncStateStore` so the badge and pruning tickets can read it after a
+process restart.
 
 `SyncCoordinator` owns target resolution, per-file SHA-256, bounded retry (three attempts, linear
 backoff, timeout and 5xx only) and state mutation. It takes the whole `Settings` record: the
