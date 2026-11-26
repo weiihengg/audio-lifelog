@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """AUD-002-05 / AUD-003-10 tests for the workstation ingestion receiver.
 
-Public seams under test (no internals mocked):
+Public seams under test (real production logic; no private methods mocked):
   1. The HTTP upload contract (token, audio and companion digests, session
      headers, status, body) observed through Starlette's TestClient.
   2. Staging as a filesystem effect: only doubly-verified bytes reach the
@@ -10,6 +10,9 @@ Public seams under test (no internals mocked):
      of the real subprocess adapter through an injected process callable.
   4. mDNS registration through the injectable ServiceRegistrar at startup, and
      through an injected zeroconf module inside the production registrar.
+  5. The module-level atomic-write boundary (`ingestion_server._write_atomic`)
+     is substituted with a failing callable for the documented partial-stage
+     audit; the request still flows through the real app and real filesystem.
 
 Run with:  /usr/bin/python3 -m unittest discover -s tests -v
 """
@@ -83,7 +86,8 @@ class ReceiverTestCase(unittest.TestCase):
 
     def upload(self, *, token=TOKEN, digest=DIGEST, session="session-1",
                audio=AUDIO, metadata=METADATA, include_metadata=True,
-               metadata_digest=METADATA_DIGEST, include_metadata_digest=True):
+               metadata_digest=METADATA_DIGEST, include_metadata_digest=True,
+               raise_server_exceptions=True):
         headers = {"X-Lifelog-SHA256": digest, "X-Lifelog-Session-ID": session}
         if token is not None:
             headers["X-Lifelog-Token"] = token
@@ -92,7 +96,7 @@ class ReceiverTestCase(unittest.TestCase):
         files = {"audio": ("part01.opus", audio, "audio/ogg")}
         if include_metadata:
             files["metadata"] = ("part01.json", metadata, "application/json")
-        with TestClient(self.app) as client:
+        with TestClient(self.app, raise_server_exceptions=raise_server_exceptions) as client:
             return client.post(UPLOAD_PATH, headers=headers, files=files)
 
     def assert_no_staged_session(self):
@@ -455,6 +459,109 @@ class CliTest(unittest.TestCase):
                 code = ing.main([])
         self.assertNotEqual(code, 0)
         run.assert_not_called()
+
+
+class StagingFailurePathTest(ReceiverTestCase):
+    """The documented non-atomic staging residual is observable and is never a 200."""
+
+    def test_metadata_write_failure_after_audio_rename_is_not_200_and_leaves_partial_state(self):
+        # Simulate the known filesystem-error window: the companion write fails
+        # after the audio has already been renamed into the session directory.
+        with mock.patch.object(ing, "_write_atomic", side_effect=OSError("disk full")):
+            response = self.upload(raise_server_exceptions=False)
+
+        self.assertNotEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 500)
+        staged = self.base / "staging" / "session-1"
+        self.assertEqual((staged / "part01.opus").read_bytes(), AUDIO)
+        self.assertFalse((staged / "part01.json").exists())
+        self.assertEqual(list((self.base / "staging").glob(".incoming-*")), [])
+        self.assertEqual(self.runner.calls, [])
+
+
+class WireContractOwnerTest(ReceiverTestCase):
+    """Response field names and request header names live in one owner."""
+
+    def test_response_keys_come_from_the_contract_owner(self):
+        renamed = ing.Contract(
+            status_field="state",
+            digest_field="audio_sha",
+            metadata_digest_field="companion_sha",
+        )
+        with mock.patch.object(ing, "CONTRACT", renamed):
+            response = self.upload()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {
+            "state": "verified",
+            "audio_sha": DIGEST,
+            "companion_sha": METADATA_DIGEST,
+        })
+        self.assertNotIn("metadata_sha256", response.json())
+
+    def test_request_header_names_come_from_the_contract_owner(self):
+        renamed = ing.Contract(
+            token_header="X-Renamed-Token",
+            digest_header="X-Renamed-Audio-Digest",
+            metadata_digest_header="X-Renamed-Metadata-Digest",
+            session_header="X-Renamed-Session",
+        )
+        headers = {
+            renamed.token_header: TOKEN,
+            renamed.digest_header: DIGEST,
+            renamed.metadata_digest_header: METADATA_DIGEST,
+            renamed.session_header: "session-1",
+        }
+        files = {
+            "audio": ("part01.opus", AUDIO, "audio/ogg"),
+            "metadata": ("part01.json", METADATA, "application/json"),
+        }
+        with mock.patch.object(ing, "CONTRACT", renamed):
+            with TestClient(self.app) as client:
+                response = client.post(UPLOAD_PATH, headers=headers, files=files)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["sha256"], DIGEST)
+        self.assertEqual(response.json()["metadata_sha256"], METADATA_DIGEST)
+
+
+class DigestHeaderHelperTest(ReceiverTestCase):
+    """Both digest checks in the handler pass through the shared helper."""
+
+    def test_both_digests_use_the_helper_comparison_through_the_handler(self):
+        real_matches = ing.DigestHeader.matches
+        observed = []
+
+        def spy(self, actual):
+            # Observe the public helper while the real comparison still runs.
+            observed.append((self.value, actual))
+            return real_matches(self, actual)
+
+        with mock.patch.object(ing.DigestHeader, "matches", spy):
+            response = self.upload()
+        self.assertEqual(response.status_code, 200)
+        self.assertCountEqual(observed, [
+            (METADATA_DIGEST, METADATA_DIGEST),
+            (DIGEST, DIGEST),
+        ])
+
+    def test_helper_constructs_both_digests_and_normalises_uppercase_hex(self):
+        real_init = ing.DigestHeader.__init__
+        constructed = []
+
+        def recording_init(self, value, **kwargs):
+            # Observe the hex-validating constructor while it still runs for real.
+            constructed.append(value)
+            real_init(self, value, **kwargs)
+
+        with mock.patch.object(ing.DigestHeader, "__init__", recording_init):
+            response = self.upload(
+                digest=DIGEST.upper(), metadata_digest=METADATA_DIGEST.upper()
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertCountEqual(constructed, [DIGEST.upper(), METADATA_DIGEST.upper()])
+        # The 200 proves the handler compared against lowercase hexdigests, so
+        # the normalisation came from the helper, not from the handler.
+        self.assertEqual(response.json()["sha256"], DIGEST)
+        self.assertEqual(response.json()["metadata_sha256"], METADATA_DIGEST)
 
 
 if __name__ == "__main__":

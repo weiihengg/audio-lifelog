@@ -3,6 +3,7 @@
 **Status:** Accepted
 **Scope:** `ingestion_server.py` (AUD-002-05), its tests and `requirements-ingestion.txt`.
 No Android, Gradle or state-model code is involved.
+**Superseded by:** v0.0.3 ticket 10 (dual-digest receiver) — see the "Superseding note — v0.0.3 ticket 10" section below; decision 2 is kept here as the v0.0.2 historical record, not rewritten.
 
 ## Context
 

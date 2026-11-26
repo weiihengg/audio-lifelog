@@ -46,17 +46,32 @@ import uvicorn
 
 SERVICE_TYPE = "_lifelog._tcp.local."
 UPLOAD_PATH = "/api/v1/sessions/upload"
-TOKEN_HEADER = "X-Lifelog-Token"
-DIGEST_HEADER = "X-Lifelog-SHA256"
-METADATA_DIGEST_HEADER = "X-Lifelog-Metadata-SHA256"
-SESSION_HEADER = "X-Lifelog-Session-ID"
 DEFAULT_PORT = 8765
 DEFAULT_STAGING = Path.home() / "Lifelog" / "Ingestion" / "Staging"
 DEFAULT_TRANSCRIPTS = Path.home() / "Lifelog" / "Transcripts"
 VERIFIER_PATH = Path(__file__).resolve().parent / "verify_audio.py"
 
+
+@dataclass(frozen=True)
+class Contract:
+    """Sole owner of the wire names: request headers and response fields.
+
+    A future rename is one edit here. Tests rebind ``CONTRACT`` to prove that
+    the handler reads every name from this object, not from a literal branch.
+    """
+
+    token_header: str = "X-Lifelog-Token"
+    digest_header: str = "X-Lifelog-SHA256"
+    metadata_digest_header: str = "X-Lifelog-Metadata-SHA256"
+    session_header: str = "X-Lifelog-Session-ID"
+    status_field: str = "status"
+    digest_field: str = "sha256"
+    metadata_digest_field: str = "metadata_sha256"
+
+
+CONTRACT = Contract()
+
 _SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-_SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
 _AUDIO_SUFFIXES = {".opus", ".m4a"}
 _CHUNK_SIZE = 1024 * 1024
 
@@ -289,28 +304,49 @@ class ZeroconfRegistrar:
 
 
 def _check_token(request: Request, config: ReceiverConfig) -> None:
-    received = request.headers.get(TOKEN_HEADER, "")
+    received = request.headers.get(CONTRACT.token_header, "")
     if not received or not hmac.compare_digest(received, config.token):
         raise HTTPException(status_code=401, detail="invalid pre-shared token")
 
 
-def _upload_headers(request: Request) -> tuple[str, str, str]:
-    session_id = request.headers.get(SESSION_HEADER, "")
+class DigestHeader:
+    """One declared digest: validate wire hex, normalise it, compare in constant time.
+
+    Both the audio and the companion header pass through this single helper, so a
+    third digest needs no duplicated hex-format check or comparison logic.
+    """
+
+    _HEX = re.compile(r"^[0-9a-fA-F]{64}$")
+
+    def __init__(self, value: str, *, missing_detail: str, invalid_detail: str) -> None:
+        if not value:
+            raise HTTPException(status_code=400, detail=missing_detail)
+        if not self._HEX.fullmatch(value):
+            raise HTTPException(status_code=400, detail=invalid_detail)
+        # hexdigest() emits lowercase; normalise uppercase wire hex once here.
+        self.value = value.lower()
+
+    def matches(self, actual_hexdigest: str) -> bool:
+        return hmac.compare_digest(actual_hexdigest, self.value)
+
+
+def _upload_headers(request: Request) -> tuple[str, DigestHeader, DigestHeader]:
+    session_id = request.headers.get(CONTRACT.session_header, "")
     if not _valid_session_id(session_id):
         raise HTTPException(status_code=400, detail="invalid session id")
-    digest = request.headers.get(DIGEST_HEADER, "")
-    if not _SHA256.fullmatch(digest):
-        raise HTTPException(status_code=400, detail="invalid SHA-256 digest")
-    metadata_digest = request.headers.get(METADATA_DIGEST_HEADER, "")
-    if not metadata_digest:
-        raise HTTPException(
-            status_code=400, detail=f"missing {METADATA_DIGEST_HEADER} header"
-        )
-    if not _SHA256.fullmatch(metadata_digest):
-        raise HTTPException(status_code=400, detail="invalid metadata SHA-256 digest")
-    # Hex is case-insensitive at the wire; hexdigest() emits lowercase, so
-    # normalise before the constant-time comparison below.
-    return session_id, digest.lower(), metadata_digest.lower()
+    # A missing audio digest keeps v0.0.2's single "invalid SHA-256 digest" 400;
+    # a missing companion digest keeps its own explicit header-name 400.
+    audio_digest = DigestHeader(
+        request.headers.get(CONTRACT.digest_header, ""),
+        missing_detail="invalid SHA-256 digest",
+        invalid_detail="invalid SHA-256 digest",
+    )
+    metadata_digest = DigestHeader(
+        request.headers.get(CONTRACT.metadata_digest_header, ""),
+        missing_detail=f"missing {CONTRACT.metadata_digest_header} header",
+        invalid_detail="invalid metadata SHA-256 digest",
+    )
+    return session_id, audio_digest, metadata_digest
 
 
 def _validated_parts(form: Any) -> tuple[UploadFile, UploadFile, str, str]:
@@ -366,7 +402,7 @@ def create_app(
         metadata_bytes = await metadata.read()
         _validate_metadata(metadata_bytes)
         actual_metadata_digest = hashlib.sha256(metadata_bytes).hexdigest()
-        if not hmac.compare_digest(actual_metadata_digest, declared_metadata_digest):
+        if not declared_metadata_digest.matches(actual_metadata_digest):
             raise HTTPException(status_code=400, detail="metadata SHA-256 digest mismatch")
 
         # Stream the audio into a same-filesystem temporary file in the staging
@@ -375,7 +411,7 @@ def create_app(
         # success. The temporary file is removed by _temporary_in on mismatch.
         with _temporary_in(config.staging_dir, ".incoming-") as (descriptor, temporary):
             actual_digest = await _hash_upload(descriptor, audio)
-            if not hmac.compare_digest(actual_digest, declared_digest):
+            if not declared_digest.matches(actual_digest):
                 raise HTTPException(status_code=400, detail="SHA-256 digest mismatch")
             session_dir = config.staging_dir / session_id
             session_dir.mkdir(parents=True, exist_ok=True)
@@ -389,9 +425,9 @@ def create_app(
             print(f"ingestion: transcription dispatch failed: {exc}", file=sys.stderr)
 
         return {
-            "status": "verified",
-            "sha256": actual_digest,
-            "metadata_sha256": actual_metadata_digest,
+            CONTRACT.status_field: "verified",
+            CONTRACT.digest_field: actual_digest,
+            CONTRACT.metadata_digest_field: actual_metadata_digest,
         }
 
     return app
