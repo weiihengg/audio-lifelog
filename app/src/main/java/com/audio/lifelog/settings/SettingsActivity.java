@@ -275,7 +275,13 @@ public final class SettingsActivity extends Activity {
         }
     }
 
-    /** Installer results never change recording state; only RESULT_OK marks an update installed. */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Finishes an accepted handoff after the permission screen; a plain launch has none.
+        LaunchUpdateCheck.retryPendingInstall(this);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);

@@ -43,7 +43,7 @@ public final class FileSystemVerifiedApkStore implements VerifiedApkStore {
         File meta = new File(directory, META_FILE);
         replace(new File(directory, APK_FILE + ".tmp"), apk, payload);
         replace(new File(directory, META_FILE + ".tmp"), meta,
-                (versionCode + "|" + apkName).getBytes(StandardCharsets.UTF_8));
+                metaValue(versionCode, apkName).getBytes(StandardCharsets.UTF_8));
     }
 
     @Override
@@ -55,7 +55,7 @@ public final class FileSystemVerifiedApkStore implements VerifiedApkStore {
         if (!meta.isFile()) {
             return null;
         }
-        String expected = result.remoteVersionCode() + "|" + result.apkName();
+        String expected = metaValue(result.remoteVersionCode(), result.apkName());
         try {
             String actual = new String(Files.readAllBytes(meta.toPath()), StandardCharsets.UTF_8)
                     .trim();
@@ -67,6 +67,10 @@ public final class FileSystemVerifiedApkStore implements VerifiedApkStore {
         }
         File apk = new File(directory, APK_FILE);
         return apk.isFile() && apk.length() > 0 ? apk : null;
+    }
+
+    private static String metaValue(int versionCode, String apkName) {
+        return versionCode + "|" + apkName;
     }
 
     private static void replace(File temporary, File target, byte[] content) throws IOException {

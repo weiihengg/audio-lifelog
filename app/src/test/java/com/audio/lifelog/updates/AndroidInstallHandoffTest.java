@@ -18,9 +18,7 @@ import android.os.ParcelFileDescriptor;
 import com.audio.lifelog.R;
 
 import org.junit.Before;
-import org.junit.Rule;
 import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
@@ -44,9 +42,6 @@ import java.util.Properties;
 @Config(sdk = 34)
 @ConscryptMode(ConscryptMode.Mode.OFF) // this aarch64 host has no Conscrypt JNI build
 public class AndroidInstallHandoffTest {
-    @Rule
-    public TemporaryFolder folder = new TemporaryFolder();
-
     private Activity activity;
 
     @Before
@@ -56,8 +51,7 @@ public class AndroidInstallHandoffTest {
 
     @Test
     public void launcher_emitsARealInstallIntentWithContentUriAndReadGrant() {
-        File apk = new File(folder.getRoot(), "verified.apk");
-        new ActivityInstallIntentLauncher(activity).launch(InstallIntentSpec.verifiedUpdate(apk));
+        new ActivityInstallIntentLauncher(activity).launch(InstallIntentSpec.verifiedUpdate());
 
         Intent started = shadowOf(activity).getNextStartedActivity();
         assertNotNull("the installer request must be emitted", started);
@@ -65,7 +59,7 @@ public class AndroidInstallHandoffTest {
         assertNotNull(started.getData());
         assertEquals(InstallUris.VERIFIED_APK_URI, started.getData().toString());
         assertEquals("content", started.getData().getScheme());
-        assertEquals("application/vnd.android.package-archive", started.getType());
+        assertEquals(InstallUris.APK_MIME, started.getType());
         assertTrue("the installer needs a read grant on the content URI",
                 (started.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0);
         assertTrue((started.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) != 0);

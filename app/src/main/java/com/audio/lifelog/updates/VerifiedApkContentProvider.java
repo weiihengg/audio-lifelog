@@ -39,8 +39,7 @@ public final class VerifiedApkContentProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        return InstallUris.VERIFIED_APK_URI.equals(uri.toString())
-                ? "application/vnd.android.package-archive" : null;
+        return InstallUris.VERIFIED_APK_URI.equals(uri.toString()) ? InstallUris.APK_MIME : null;
     }
 
     @Override

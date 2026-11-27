@@ -10,7 +10,9 @@ import java.util.Map;
 /**
  * The update-check seam. Parses the release and manifest documents, compares version codes as
  * integers and verifies the APK digest before an update may be offered. It knows nothing about
- * sockets, Android UI or install permission: all I/O goes through {@link ReleaseFeed}.
+ * sockets, Android UI or install permission: all release-dialogue/network I/O goes through
+ * {@link ReleaseFeed}. The only other I/O is persisting bytes that already passed the digest check,
+ * through the injected {@link VerifiedApkStore} (a no-op for pure logic tests).
  */
 public class UpdateChecker {
     private final ReleaseContract contract;

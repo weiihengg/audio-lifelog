@@ -26,8 +26,6 @@ import org.robolectric.shadows.ShadowAlertDialog;
 
 import java.io.File;
 import java.nio.file.Files;
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * ROBOLECTRIC FRAMEWORK OBSERVATION — JVM only, NOT device evidence. Real SettingsActivity widgets
@@ -41,24 +39,18 @@ public class InstallOfferUiTest {
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
 
-    private static final class Launcher implements InstallIntentLauncher {
-        final List<InstallIntentSpec> emitted = new ArrayList<>();
-
-        @Override
-        public void launch(InstallIntentSpec spec) {
-            emitted.add(spec);
-        }
-    }
-
     private static final class GrantedGate implements InstallPermissionGate {
+        boolean granted = true;
+        int requests;
+
         @Override
         public boolean canRequestInstalls() {
-            return true;
+            return granted;
         }
 
         @Override
         public void requestInstallPermission() {
-            throw new AssertionError("a granted permission must not be requested again");
+            requests++;
         }
     }
 
@@ -103,7 +95,7 @@ public class InstallOfferUiTest {
         LaunchUpdateCheck.setBackgroundExecutorForTests(Runnable::run);
         File apk = folder.newFile("verified.apk");
         Files.write(apk.toPath(), apkBytes);
-        Launcher launcher = new Launcher();
+        RecordingInstallLauncher launcher = new RecordingInstallLauncher();
         LaunchUpdateCheck.setInstallHandoffForTests(
                 new ApkInstallHandoff(new FixedStore(apk), new GrantedGate(), launcher));
 
@@ -111,7 +103,7 @@ public class InstallOfferUiTest {
         ((Button) activity.findViewById(R.id.check_updates_button)).performClick();
         shadowOf(android.os.Looper.getMainLooper()).idle();
 
-        assertEquals("checking for updates must not emit an install", 0, launcher.emitted.size());
+        assertEquals("checking for updates must not emit an install", 0, launcher.emitted().size());
         AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
         assertNotNull("a verified update is offered", dialog);
         Button install = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
@@ -122,15 +114,14 @@ public class InstallOfferUiTest {
         // accept seam the button is wired to and observe the handoff, without claiming a UI click.
         LaunchUpdateCheck.acceptVerifiedUpdate(activity,
                 CheckResult.available(999, "lifelog-release.apk"));
-        assertEquals("only an accepted verified result hands off", 1, launcher.emitted.size());
-        assertTrue(launcher.emitted.get(0).grantReadUriPermission());
+        assertEquals("only an accepted verified result hands off", 1, launcher.emitted().size());
     }
 
     @Test
     public void aDisabledFeatureCannotHandOffEvenWhenGivenAVerifiedResult() throws Exception {
         File apk = folder.newFile("verified.apk");
         Files.write(apk.toPath(), ReleaseFixtures.apk());
-        Launcher launcher = new Launcher();
+        RecordingInstallLauncher launcher = new RecordingInstallLauncher();
         LaunchUpdateCheck.setInstallHandoffForTests(
                 new ApkInstallHandoff(new FixedStore(apk), new GrantedGate(), launcher));
         System.setProperty(LaunchUpdateCheck.PROPERTY_DISABLE, "true");
@@ -139,7 +130,32 @@ public class InstallOfferUiTest {
                 Robolectric.buildActivity(Activity.class).create().get(),
                 CheckResult.available(999, "lifelog-release.apk"));
 
-        assertTrue("a disabled feature never reaches the installer", launcher.emitted.isEmpty());
+        assertTrue("a disabled feature never reaches the installer", launcher.emitted().isEmpty());
+    }
+
+    @Test
+    public void acceptedHandoffResumesAfterThePermissionIsGranted() throws Exception {
+        File apk = folder.newFile("verified.apk");
+        Files.write(apk.toPath(), ReleaseFixtures.apk());
+        RecordingInstallLauncher launcher = new RecordingInstallLauncher();
+        GrantedGate gate = new GrantedGate();
+        gate.granted = false;
+        LaunchUpdateCheck.setInstallHandoffForTests(
+                new ApkInstallHandoff(new FixedStore(apk), gate, launcher));
+        Activity activity = Robolectric.buildActivity(SettingsActivity.class).create().get();
+
+        LaunchUpdateCheck.acceptVerifiedUpdate(activity,
+                CheckResult.available(999, "lifelog-release.apk"));
+        assertEquals("the install permission is requested only at this accept", 1, gate.requests);
+        assertTrue("no install before the grant", launcher.emitted().isEmpty());
+
+        gate.granted = true;
+        LaunchUpdateCheck.retryPendingInstall(activity);
+        assertEquals("the accepted handoff completes after the grant", 1, launcher.emitted().size());
+        assertEquals("the settings screen is not reopened", 1, gate.requests);
+
+        LaunchUpdateCheck.retryPendingInstall(activity);
+        assertEquals("a completed handoff is not repeated", 1, launcher.emitted().size());
     }
 
     @Test

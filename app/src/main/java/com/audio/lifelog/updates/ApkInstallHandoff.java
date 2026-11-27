@@ -41,12 +41,17 @@ public final class ApkInstallHandoff {
             permissionGate.requestInstallPermission();
             return HandoffOutcome.PERMISSION_REQUESTED;
         }
-        launcher.launch(InstallIntentSpec.verifiedUpdate(apk));
+        launcher.launch(InstallIntentSpec.verifiedUpdate());
         return HandoffOutcome.HANDED_OFF;
     }
 
     public void onInstallFinished(InstallResult result) {
         this.lastResult = Objects.requireNonNull(result, "result");
+    }
+
+    /** Read only for a pending accepted handoff; never at launch or during a check. */
+    public boolean permissionGranted() {
+        return permissionGate.canRequestInstalls();
     }
 
     /** True only after the installer reported a successful install. */

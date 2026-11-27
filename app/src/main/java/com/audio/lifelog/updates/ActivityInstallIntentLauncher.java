@@ -18,13 +18,8 @@ public final class ActivityInstallIntentLauncher implements InstallIntentLaunche
     @Override
     public void launch(InstallIntentSpec spec) {
         Intent intent = new Intent(spec.action())
-                .setDataAndType(Uri.parse(spec.contentUri()), spec.mimeType());
-        if (spec.grantReadUriPermission()) {
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        }
-        if (spec.newTask()) {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        }
+                .setDataAndType(Uri.parse(spec.contentUri()), spec.mimeType())
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
         if (context instanceof Activity) {
             // For-result so the Activity can report a cancel or failure without marking installed.
             ((Activity) context).startActivityForResult(intent, LaunchUpdateCheck.REQUEST_INSTALL);

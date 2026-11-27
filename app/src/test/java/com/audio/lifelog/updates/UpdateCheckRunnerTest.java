@@ -77,6 +77,7 @@ public class UpdateCheckRunnerTest {
 
         ui.pending.run();
         assertEquals(1, sink.shows);
+        assertEquals("a verified result is offered, not just shown", 1, sink.offers);
     }
 
     @Test

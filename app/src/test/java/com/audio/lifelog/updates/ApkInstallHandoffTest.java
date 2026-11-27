@@ -3,7 +3,6 @@ package com.audio.lifelog.updates;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Rule;
@@ -11,8 +10,6 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import java.io.File;
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * Pure JVM tests at the public install-handoff seam. Fakes observe exactly what the handoff emits;
@@ -43,15 +40,6 @@ public class ApkInstallHandoffTest {
         }
     }
 
-    private static final class Launcher implements InstallIntentLauncher {
-        final List<InstallIntentSpec> emitted = new ArrayList<>();
-
-        @Override
-        public void launch(InstallIntentSpec spec) {
-            emitted.add(spec);
-        }
-    }
-
     private static final class Store implements VerifiedApkStore {
         File file;
 
@@ -75,18 +63,18 @@ public class ApkInstallHandoffTest {
     @Test
     public void nothingIsTouchedBeforeAnAcceptIsHandedToThisSeam() {
         Gate gate = new Gate();
-        Launcher launcher = new Launcher();
+        RecordingInstallLauncher launcher = new RecordingInstallLauncher();
         new ApkInstallHandoff(new Store(), gate, launcher);
         assertEquals("no permission check at launch or during the update check", 0, gate.canCalls);
         assertEquals("no permission request at launch or during the update check", 0,
                 gate.requestCalls);
-        assertTrue(launcher.emitted.isEmpty());
+        assertTrue(launcher.emitted().isEmpty());
     }
 
     @Test
     public void unverifiedResult_neverTouchesPermissionOrLauncher() throws Exception {
         Gate gate = new Gate();
-        Launcher launcher = new Launcher();
+        RecordingInstallLauncher launcher = new RecordingInstallLauncher();
         Store store = new Store();
         store.file = apkFile();
         ApkInstallHandoff handoff = new ApkInstallHandoff(store, gate, launcher);
@@ -97,13 +85,13 @@ public class ApkInstallHandoffTest {
         assertEquals(ApkInstallHandoff.HandoffOutcome.NO_VERIFIED_UPDATE, outcome);
         assertEquals(0, gate.canCalls);
         assertEquals(0, gate.requestCalls);
-        assertTrue(launcher.emitted.isEmpty());
+        assertTrue(launcher.emitted().isEmpty());
     }
 
     @Test
     public void missingApk_neverTouchesPermissionOrLauncher() {
         Gate gate = new Gate();
-        Launcher launcher = new Launcher();
+        RecordingInstallLauncher launcher = new RecordingInstallLauncher();
         ApkInstallHandoff handoff = new ApkInstallHandoff(new Store(), gate, launcher);
 
         ApkInstallHandoff.HandoffOutcome outcome = handoff.handoff(AVAILABLE);
@@ -111,14 +99,14 @@ public class ApkInstallHandoffTest {
         assertEquals(ApkInstallHandoff.HandoffOutcome.APK_UNAVAILABLE, outcome);
         assertEquals(0, gate.canCalls);
         assertEquals(0, gate.requestCalls);
-        assertTrue(launcher.emitted.isEmpty());
+        assertTrue(launcher.emitted().isEmpty());
     }
 
     @Test
     public void verifiedApkWithPermission_emitsOneInstallRequestWithTheFileGrant()
             throws Exception {
         Gate gate = new Gate();
-        Launcher launcher = new Launcher();
+        RecordingInstallLauncher launcher = new RecordingInstallLauncher();
         Store store = new Store();
         store.file = apkFile();
         ApkInstallHandoff handoff = new ApkInstallHandoff(store, gate, launcher);
@@ -128,15 +116,12 @@ public class ApkInstallHandoffTest {
         assertEquals(ApkInstallHandoff.HandoffOutcome.HANDED_OFF, outcome);
         assertEquals("the permission is checked only at the install moment", 1, gate.canCalls);
         assertEquals("an already-granted permission is not requested again", 0, gate.requestCalls);
-        assertEquals(1, launcher.emitted.size());
-        InstallIntentSpec spec = launcher.emitted.get(0);
+        assertEquals(1, launcher.emitted().size());
+        InstallIntentSpec spec = launcher.emitted().get(0);
         assertEquals("android.intent.action.INSTALL_PACKAGE", spec.action());
         assertEquals("content://com.audio.lifelog.verified-apk/update.apk", spec.contentUri());
-        assertEquals("application/vnd.android.package-archive", spec.mimeType());
-        assertTrue("the installer needs a read grant on the content URI",
-                spec.grantReadUriPermission());
-        assertTrue("the installer is launched from outside the app task", spec.newTask());
-        assertSame("the exact verified file is handed over", store.file, spec.apkFile());
+        assertEquals(InstallUris.APK_MIME, spec.mimeType());
+        assertEquals("one install spec for the accepted update", 1, launcher.emitted().size());
     }
 
     @Test
@@ -144,7 +129,7 @@ public class ApkInstallHandoffTest {
             throws Exception {
         Gate gate = new Gate();
         gate.granted = false;
-        Launcher launcher = new Launcher();
+        RecordingInstallLauncher launcher = new RecordingInstallLauncher();
         Store store = new Store();
         store.file = apkFile();
         ApkInstallHandoff handoff = new ApkInstallHandoff(store, gate, launcher);
@@ -156,19 +141,19 @@ public class ApkInstallHandoffTest {
         assertEquals(1, gate.canCalls);
         assertEquals("the install permission is requested at the moment of install", 1,
                 gate.requestCalls);
-        assertTrue("no install is attempted before the grant", launcher.emitted.isEmpty());
+        assertTrue("no install is attempted before the grant", launcher.emitted().isEmpty());
 
         gate.granted = true;
         assertEquals(ApkInstallHandoff.HandoffOutcome.HANDED_OFF, handoff.handoff(AVAILABLE));
         assertEquals("no second request after the grant", 1, gate.requestCalls);
-        assertEquals(1, launcher.emitted.size());
+        assertEquals(1, launcher.emitted().size());
     }
 
     @Test
     public void cancelledOrFailedHandoff_leavesTheAppUsableAndNeverMarksInstalled()
             throws Exception {
         Gate gate = new Gate();
-        Launcher launcher = new Launcher();
+        RecordingInstallLauncher launcher = new RecordingInstallLauncher();
         Store store = new Store();
         store.file = apkFile();
         ApkInstallHandoff handoff = new ApkInstallHandoff(store, gate, launcher);
@@ -183,13 +168,13 @@ public class ApkInstallHandoffTest {
         handoff.onInstallFinished(InstallResult.FAILED);
         assertFalse(handoff.installed());
         assertEquals(InstallResult.FAILED, handoff.lastInstallResult());
-        assertEquals(2, launcher.emitted.size());
+        assertEquals(2, launcher.emitted().size());
     }
 
     @Test
     public void onlyAnOkInstallResultMarksTheUpdateInstalled() throws Exception {
         Gate gate = new Gate();
-        Launcher launcher = new Launcher();
+        RecordingInstallLauncher launcher = new RecordingInstallLauncher();
         Store store = new Store();
         store.file = apkFile();
         ApkInstallHandoff handoff = new ApkInstallHandoff(store, gate, launcher);

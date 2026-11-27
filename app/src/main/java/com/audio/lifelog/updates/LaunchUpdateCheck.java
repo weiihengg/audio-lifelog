@@ -46,6 +46,7 @@ public final class LaunchUpdateCheck {
     private static Executor backgroundExecutor = DEFAULT_BACKGROUND;
     private static ApkInstallHandoff installHandoffOverride;
     private static ApkInstallHandoff lastInstallHandoff;
+    private static CheckResult pendingInstall;
 
     private LaunchUpdateCheck() {
     }
@@ -74,6 +75,7 @@ public final class LaunchUpdateCheck {
         backgroundExecutor = DEFAULT_BACKGROUND;
         installHandoffOverride = null;
         lastInstallHandoff = null;
+        pendingInstall = null;
     }
 
     public static UpdateCheckRunner newRunner(Context context) {
@@ -108,7 +110,29 @@ public final class LaunchUpdateCheck {
         ApkInstallHandoff handoff = installHandoffOverride != null
                 ? installHandoffOverride : createInstallHandoff(context);
         lastInstallHandoff = handoff;
-        handoff.handoff(result);
+        ApkInstallHandoff.HandoffOutcome outcome = handoff.handoff(result);
+        // The permission screen leaves and returns to the app; keep the accepted result so the
+        // Activity's resume hook can finish the same handoff without asking twice.
+        pendingInstall = outcome == ApkInstallHandoff.HandoffOutcome.PERMISSION_REQUESTED
+                ? result : null;
+    }
+
+    /** Completes an accepted handoff after the user returns from the permission screen. */
+    public static void retryPendingInstall(Context context) {
+        if (!updateChecksEnabled() || pendingInstall == null) {
+            return;
+        }
+        ApkInstallHandoff handoff = installHandoffOverride != null
+                ? installHandoffOverride : createInstallHandoff(context);
+        lastInstallHandoff = handoff;
+        if (!handoff.permissionGranted()) {
+            // Declined or not yet granted: do not re-open the settings screen on every resume.
+            return;
+        }
+        if (handoff.handoff(pendingInstall)
+                == ApkInstallHandoff.HandoffOutcome.HANDED_OFF) {
+            pendingInstall = null;
+        }
     }
 
     /** Called by the Activity after the system installer returns. */
