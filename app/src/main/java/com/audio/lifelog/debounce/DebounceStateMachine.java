@@ -39,6 +39,8 @@ public final class DebounceStateMachine {
     private long recordedSeconds;
     private int pauseCount;
     private long suspendedAtSecond;
+    /** True only while the open suspension was caused by audio focus, not a lift/transit guard. */
+    private boolean focusSuspended;
     private boolean faceDown;
     private boolean faceUp;
     private boolean covered;
@@ -214,11 +216,15 @@ public final class DebounceStateMachine {
                 // still looks flat (bag, cupholder, pocket). A repeated event while already
                 // suspended only refreshes the classification; it must not restart the window.
                 if (nowInTransit && state == State.RECORDING) {
-                    suspendRecording(recording);
+                    suspendRecording(recording, false);
                 }
                 inTransit = nowInTransit;
             }
             // With the guard off the whole branch is inert: no state change, no effect emitted.
+        } else if (event instanceof AudioFocusEvent) {
+            // Focus uses exactly the pause/resume/finalize paths a lift uses. The runtime applies
+            // the debounce tick first, so a gain arriving after expiry sees an idle machine.
+            onAudioFocus((AudioFocusEvent) event, recording);
         } else if (event instanceof NetworkFilterEvent) {
             if (wifiFilterEnabled) {
                 NetworkFilterEvent network = (NetworkFilterEvent) event;
@@ -230,7 +236,7 @@ public final class DebounceStateMachine {
                     // app disarms, an active session follows the same PAUSE/finalize window as a
                     // lift. A session already suspended stays suspended until the window expires.
                     if (state == State.RECORDING) {
-                        suspendRecording(recording);
+                        suspendRecording(recording, false);
                     } else if (state == State.IDLE) {
                         recording.enter(State.DISARMED);
                         clearSession();
@@ -252,7 +258,30 @@ public final class DebounceStateMachine {
         if (placementConfirmed) {
             evaluateTrigger(recording);
         } else if (absenceIsLift && state == State.RECORDING) {
-            suspendRecording(recording);
+            suspendRecording(recording, false);
+        }
+    }
+
+    /**
+     * Focus loss is a suspension of the same session; focus gain is the replacement that resumes
+     * it. Only a focus-caused suspension may be resumed by a gain: a phone lifted off the desk or
+     * a trip must still satisfy its own guards before a session can continue.
+     */
+    private void onAudioFocus(AudioFocusEvent focus, Recording recording) {
+        switch (focus) {
+            case LOSS_TRANSIENT:
+            case LOSS:
+                if (state == State.RECORDING) {
+                    suspendRecording(recording, true);
+                }
+                break;
+            case GAIN:
+                if (state == State.SUSPENDED && focusSuspended) {
+                    resumeRecording(recording);
+                }
+                break;
+            default:
+                throw new AssertionError(focus);
         }
     }
 
@@ -287,18 +316,21 @@ public final class DebounceStateMachine {
         return faceDown && covered && still;
     }
 
-    private void suspendRecording(Recording recording) {
+    private void suspendRecording(Recording recording, boolean fromFocus) {
         recordedSeconds += nowSeconds - segmentStartSecond;
         pauseCount++;
         suspendedAtSecond = nowSeconds;
-        // A lifted phone is neither covered nor still on a desk: require a fresh three-way
-        // trigger before resuming, so a stale flag cannot resume the session by itself.
+        focusSuspended = fromFocus;
+        // A suspension invalidates the posture latch: neither a lift nor a focus loss leaves a
+        // fresh three-way trigger, so a stale flag cannot resume the session by itself. A focus
+        // gain resumes through the dedicated focusSuspended flag instead of that latch.
         clearTrigger();
         recording.enter(State.SUSPENDED);
         recording.emit(new Effect.RecorderCommandEmitted(RecorderCommand.PAUSE, currentSessionId));
     }
 
     private void resumeRecording(Recording recording) {
+        focusSuspended = false;
         segmentStartSecond = nowSeconds;
         recording.enter(State.RECORDING);
         recording.emit(new Effect.RecorderCommandEmitted(RecorderCommand.RESUME, currentSessionId));
@@ -349,6 +381,7 @@ public final class DebounceStateMachine {
     private void clearSession() {
         currentSessionId = null;
         clearTrigger();
+        focusSuspended = false;
         pauseCount = 0;
         recordedSeconds = 0;
     }

@@ -127,6 +127,20 @@ public class ServiceLifecycleIntegrationTest {
     }
 
     @Test
+    public void focusAdapter_isRegisteredOnlyWhileArmed() {
+        LifelogForegroundService service = startArmed();
+
+        assertTrue("the production adapter requests focus on arm",
+                service.isAudioFocusListenerRegistered());
+
+        Intent disarm = new Intent(app, LifelogForegroundService.class)
+                .setAction(LifelogForegroundService.ACTION_DISARM);
+        service.onStartCommand(disarm, 0, 2);
+
+        assertFalse("focus is abandoned on disarm", service.isAudioFocusListenerRegistered());
+    }
+
+    @Test
     public void absencePastThirtySecondsWithInjectedEvents_finalizesExactlyOnce() {
         LifelogForegroundService service = startArmed();
         baseNanos = SystemClock.elapsedRealtimeNanos() + 1_000_000_000L;

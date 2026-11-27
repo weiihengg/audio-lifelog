@@ -191,14 +191,44 @@ in emission order, then `onClockTick()` is pumped once per event so the audio mo
 chunk-limit rotation and metadata poll obligations are settled in one place. The limit comes from
 the single stored `Settings` record (30 min default, 60 min, Off); a rotation closes the current
 part, opens the next under the same session id, and emits one `CHUNK_ROTATED` event through the
-shared `TriggerEventStore` append seam. All three command entry points
-return `void`: a consumed domain `Transition` never crosses the external seam for a caller to
-re-read. `LifelogForegroundService` is the only production constructor: it supplies the Android
+shared `TriggerEventStore` append seam. The behaviour-only command entry points
+return `void` (the focus entry point returns only a derived outcome for the event record): a
+consumed domain `Transition` never crosses the external seam for a caller to re-read.
+`LifelogForegroundService` is the only production constructor: it supplies the Android
 sensor sampler, `RecordingStore`, `SystemRecordingClock`, `AndroidMediaRecorderBackend`,
 `AndroidEncoderCapability`, `AndroidVibratorOutput`, and the one shared event store whose append
 seam is wired to the recorder's rotation sink. `SensorListenerController` keeps its
 registration boundary and forwards raw `SensorEvent`s to the sampler; there is still no listener
 while DISARMED.
+
+## Audio focus lifecycle (v0.0.3 ticket 05)
+
+The production entry point is `focus/AndroidAudioFocusListener`: the service registers it on arm
+and abandons it on disarm/teardown. It maps the platform's gain, transient-loss and loss constants
+onto the three `debounce/AudioFocusEvent` values and forwards every callback to one
+`AudioFocusManager`. The manager reads two injected time sources — an `EventClock` for the UTC
+event stamp and elapsed-realtime domain seconds matching the runtime's `TimerTick` base — calls the
+runtime's single `dispatchFocus` seam, and appends one `INTERRUPTION` entry (kind, injected
+timestamp and outcome) through the same shared `TriggerEventStore` used by rotation. The runtime
+applies a `TimerTick` from those domain seconds BEFORE the focus event, so debounce expiry is
+decided by the existing timer branch and a gain arriving after the window sees an idle session.
+Focus loss routes through the existing PAUSE/suspend path; gain inside the window routes through the
+existing RESUME path for
+the same session and part. A gain never resumes a suspension caused by a lift or a trip. No
+second timer, recorder, state machine or pause/resume/finalize rule is introduced.
+
+Critique 04 concern 4 proposed an interruption-aware rotation hook. None was added: the coordinator
+already returns early from `onClockTick()` while paused and excludes suspended time from
+`partActiveMillis`, so a focus pause suppresses rotation without a new policy seam. This decision
+is recorded in `.scratch/audio-lifelog-v003/evidence/05-seams-agreed.md` and, with both sources
+quoted verbatim, in `.scratch/audio-lifelog-v003/build-summaries/05-rotation-hook-decision.md`.
+
+`integration/AudioFocusLifecycleTest` is JVM-only evidence with an injected clock, a fake recorder
+writer and a real event store: it observes the command order, part files, companion JSON and the
+timestamped store entries. `ServiceLifecycleIntegrationTest` adds one Robolectric framework
+observation that the production focus adapter is registered on arm and abandoned on disarm; it
+does not claim a real `AudioManager` grant, callback, phone call, audio codec, device or emulator.
+No new Robolectric class or `@ConscryptMode` annotation was added.
 
 Critique handovers settled here:
 
@@ -276,9 +306,10 @@ baseline while they are still active:
 4. **Read-only observation accessors** — `AndroidMediaPlayerControl.mediaPlayer()` exposes a
    `ShadowMediaPlayer` handle (`getPendingSeek`, `getDataSource`), and
    `LifelogForegroundService.isActivityProducerActive()` / `isWifiObserverActive()` expose whether
-   the optional on-device producers are registered. None is used in production to make a decision.
-   Remove these accessors when playback and producer observations can be made against a real device
-   or when the test suite supplies its own local doubles.
+   the optional on-device producers are registered, and `isAudioFocusListenerRegistered()` exposes
+   focus registration. None is used in production to make a decision.
+   Remove these accessors when playback and producer/focus observations can be made against a real
+   device or when the test suite supplies its own local doubles.
 
 **Device test path (do this before making any real-framework claim):** install the assembled APK
 on a device/emulator with a real `MediaRecorder`, real sensors, a real vibrator and a real
