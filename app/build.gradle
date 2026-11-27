@@ -2,10 +2,12 @@ plugins {
     id 'com.android.application'
 }
 
-// v0.0.3 ticket 14: checked-in baseline versionCode. CI reads this value and
-// supplies a higher, deterministic override derived from github.run_number, so
-// every published build installs over the last without uninstalling.
-def defaultVersionCode = 1
+// v0.0.3 ticket 14: checked-in baseline versionCode. CI reads this value via
+// release_contract.read_baseline_version_code and supplies a higher,
+// deterministic override derived from github.run_number, so every published
+// build installs over the last without uninstalling.
+// CI versionCode baseline; see .github/workflows/ci-release.yml
+def defaultVersionCode = 1  // owned here; consumed by release_contract.py
 def effectiveVersionCode = project.hasProperty('lifelogVersionCode')
         ? project.property('lifelogVersionCode').toInteger()
         : defaultVersionCode
