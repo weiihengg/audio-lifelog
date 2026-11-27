@@ -1,14 +1,18 @@
-# Audio Lifelog v0.0.3 - ticket 13: CI test gating only.
-# This workflow gates the build on both test suites and preserves the debug APK
-# as an artifact. Ticket 14 extends this same file with signing and the rolling
-# `latest-main` release; no secret values or publish steps belong here yet.
-name: CI test gating
+# Audio Lifelog v0.0.3 - ticket 14: signed APK + rolling `latest-main` release.
+# Extends ticket 13's test gate in this one file (spec Decision 5). The
+# `test-gate` job is unchanged; a separate `release` job `needs` it, runs only
+# on a push to main, and gates every step on success(). A failing or skipped
+# test run therefore cannot publish. Only references to the four repository
+# Secrets appear here; no secret value, keystore binary, password or alias is
+# ever committed.
+name: CI test gating and rolling release
 
 on:
   push:
     branches:
       - main
   # Every PR is gated regardless of its base branch (including integration/*).
+  # Release steps never run on pull_request events.
   pull_request:
 
 permissions:
@@ -47,7 +51,7 @@ jobs:
         run: python3 -m unittest discover -s tests -v
 
       # Any failing step above fails the job, so success() is false here and
-      # the artifact is not produced. Ticket 14 must gate publish steps likewise.
+      # the artifact is not produced. The release job below also needs this job.
       - name: Upload debug APK artifact
         if: success()
         uses: actions/upload-artifact@v4
@@ -55,3 +59,127 @@ jobs:
           name: lifelog-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+  release:
+    name: Sign and publish rolling latest-main release
+    # Structural gate: a failed or skipped test-gate means this job never runs.
+    needs: test-gate
+    if: success() && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        if: success()
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        if: success()
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Fail early and loudly: a missing secret must never produce a partial
+      # release. Every later step is gated on success(), so none of them run
+      # after this one fails.
+      - name: Verify required release secrets are configured
+        if: success()
+        env:
+          LIFELOG_KEYSTORE_BASE64: ${{ secrets.LIFELOG_KEYSTORE_BASE64 }}
+          LIFELOG_KEYSTORE_PASSWORD: ${{ secrets.LIFELOG_KEYSTORE_PASSWORD }}
+          LIFELOG_KEY_ALIAS: ${{ secrets.LIFELOG_KEY_ALIAS }}
+          LIFELOG_KEY_PASSWORD: ${{ secrets.LIFELOG_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -n "$LIFELOG_KEYSTORE_BASE64" ] || missing="$missing LIFELOG_KEYSTORE_BASE64"
+          [ -n "$LIFELOG_KEYSTORE_PASSWORD" ] || missing="$missing LIFELOG_KEYSTORE_PASSWORD"
+          [ -n "$LIFELOG_KEY_ALIAS" ] || missing="$missing LIFELOG_KEY_ALIAS"
+          [ -n "$LIFELOG_KEY_PASSWORD" ] || missing="$missing LIFELOG_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing required repository Secrets:$missing. Add them under Settings > Secrets and variables > Actions, then re-run this workflow. No partial release was published."
+            exit 1
+          fi
+          echo "All four release secrets are configured."
+
+      # The keystore lives only in runner temp, outside the repository. It is
+      # decoded from base64 and never written to any tracked path.
+      - name: Decode signing keystore to runner temp
+        if: success()
+        env:
+          LIFELOG_KEYSTORE_BASE64: ${{ secrets.LIFELOG_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$LIFELOG_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/lifelog-release.jks"
+          chmod 600 "$RUNNER_TEMP/lifelog-release.jks"
+          echo "Keystore decoded outside the repository; nothing was committed."
+
+      # Deterministic and always above the checked-in baseline: baseline (1) +
+      # github.run_number. Re-running the same run number yields the same code;
+      # every later run yields a strictly higher one.
+      - name: Compute deterministic versionCode
+        if: success()
+        id: version
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          current=$(grep -m1 -oE 'defaultVersionCode = [0-9]+' app/build.gradle | grep -oE '[0-9]+')
+          if [ -z "$current" ]; then
+            echo "::error::Unable to read defaultVersionCode from app/build.gradle"
+            exit 1
+          fi
+          code=$((current + RUN_NUMBER))
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "versionCode $code = local baseline $current + run number $RUN_NUMBER"
+
+      - name: Build signed release APK
+        if: success()
+        env:
+          LIFELOG_KEYSTORE_PASSWORD: ${{ secrets.LIFELOG_KEYSTORE_PASSWORD }}
+          LIFELOG_KEY_ALIAS: ${{ secrets.LIFELOG_KEY_ALIAS }}
+          LIFELOG_KEY_PASSWORD: ${{ secrets.LIFELOG_KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease --console=plain \
+            -PlifelogVersionCode=${{ steps.version.outputs.code }} \
+            -PlifelogKeystorePath="$RUNNER_TEMP/lifelog-release.jks"
+
+      # Stage under build/ (gitignored) with a stable asset name. version.json
+      # is the fingerprint manifest published alongside the signed APK.
+      - name: Generate version.json with APK SHA-256
+        if: success()
+        run: |
+          mkdir -p build/release
+          cp app/build/outputs/apk/release/app-release.apk build/release/lifelog-release.apk
+          python3 - build/release "${{ steps.version.outputs.code }}" <<'PY'
+          import hashlib
+          import json
+          import os
+          import sys
+
+          out_dir, code = sys.argv[1], int(sys.argv[2])
+          apk = os.path.join(out_dir, "lifelog-release.apk")
+          with open(apk, "rb") as handle:
+              digest = hashlib.sha256(handle.read()).hexdigest()
+          manifest = {
+              "versionCode": code,
+              "apkSha256": digest,
+              "apkName": "lifelog-release.apk",
+          }
+          with open(os.path.join(out_dir, "version.json"), "w", encoding="utf-8") as handle:
+              json.dump(manifest, handle, indent=2)
+              handle.write("\n")
+          print("APK SHA-256:", digest)
+          PY
+
+      # Rolling release: the latest-main tag is reused and its assets replaced.
+      # No GITHUB_TOKEN reference is needed; the action defaults to github.token.
+      - name: Publish rolling latest-main release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-main
+          name: latest-main
+          target_commitish: main
+          overwrite_files: true
+          files: |
+            build/release/lifelog-release.apk
+            build/release/version.json
