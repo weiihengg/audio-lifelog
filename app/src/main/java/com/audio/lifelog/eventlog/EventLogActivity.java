@@ -34,6 +34,8 @@ public final class EventLogActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_event_log);
 
+        // The same shared owner the service uses: forApp caches one store per app context, so
+        // viewing an append and producing one cannot involve two rewriting instances.
         store = TriggerEventStore.forApp(this);
         long days = TriggerEventStore.DEFAULT_MAX_AGE_MILLIS / (24L * 60 * 60 * 1000);
         formatter = new EventLogFormatter(TriggerEventStore.DEFAULT_MAX_ENTRIES, days);

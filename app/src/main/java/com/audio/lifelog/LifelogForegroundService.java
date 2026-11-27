@@ -28,6 +28,7 @@ import com.audio.lifelog.debounce.DebounceStateMachine;
 import com.audio.lifelog.debounce.DomainEvent;
 import com.audio.lifelog.debounce.SessionMetadata;
 import com.audio.lifelog.debounce.State;
+import com.audio.lifelog.events.TriggerEventStore;
 import com.audio.lifelog.haptics.AndroidVibratorOutput;
 import com.audio.lifelog.haptics.HapticCuePlayer;
 import com.audio.lifelog.haptics.VibratorOutput;
@@ -48,7 +49,9 @@ import com.audio.lifelog.wifi.WifiNetworkObserver;
  * paths call its one {@code finalizeOpenSession} method instead of spelling out a tick/disarm
  * sequence, and the one sink registered at construction performs the entire state-change fan-out
  * (listener gating plus notification refresh) for every command and every sensor batch. The
- * service only maps platform inputs and builds Android outputs.
+ * service only maps platform inputs and builds Android outputs. One shared
+ * {@link TriggerEventStore} owns every append; the recorder reaches it only through the rotation
+ * seam, so no second log instance can clobber an entry.
  *
  * <p><strong>Cancellation:</strong> teardown and tile disarm share that finalize path; domain
  * idempotence prevents a second STOP or metadata write. <strong>Threading:</strong> sensor
@@ -71,6 +74,8 @@ public final class LifelogForegroundService extends Service {
 
     private SettingsRepository settings;
     private LifelogRuntime runtime;
+    /** The one shared event owner; the first producer is the coordinator's chunk rotation. */
+    private TriggerEventStore eventStore;
     private SensorListenerController sensors;
     private PostureSensorSampler sampler;
     private ActivityRecognitionProducer activityProducer;
@@ -86,6 +91,7 @@ public final class LifelogForegroundService extends Service {
         sensors = new SensorListenerController(this, this::onPostureEvent);
 
         settings = new SharedPreferencesSettingsRepository(this);
+        eventStore = TriggerEventStore.forApp(this);
         // The one state-change fan-out: the runtime calls this after every command and every
         // sensor batch, so listener gating and notification state can never drift apart.
         runtime = newRuntime();
@@ -119,15 +125,16 @@ public final class LifelogForegroundService extends Service {
             wifiObserver = null;
         }
         RecordingStore store = new RecordingStore(getFilesDir());
-        // The context producer is built from the SAME stored record that builds the trigger below:
-        // its desk-trigger mode is the orientation the recorder actually enforces. The platform
-        // half reads the SSID through the existing Wi-Fi reader and charging state from Android;
-        // it never requests a permission, so the filter-off hard gate cannot be breached here.
+        // The chunk limit and desk-trigger mode come from the one stored Settings record; the
+        // same shared event owner is the sole producer seam for rotations across every runtime
+        // this service builds, and the platform half reads SSID/charging without requesting any
+        // permission.
         AudioCaptureCoordinator audio = new AudioCaptureCoordinator(store,
                 new AndroidMediaRecorderBackend(),
                 RecorderConfigurationPolicy.configure(new AndroidEncoderCapability()),
                 new SystemRecordingClock(), current.deskTriggerMode(),
-                new AndroidContextTagSource(this));
+                new AndroidContextTagSource(this), current.chunkDuration(),
+                eventStore::recordChunkRotated);
         return new LifelogRuntime(current, new DebounceStateMachine(current),
                 sampler, audio,
                 new HapticCuePlayer(vibratorOutput()),

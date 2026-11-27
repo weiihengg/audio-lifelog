@@ -187,12 +187,16 @@ remains an open item for AUD-001-07.
 The single live wiring point is `integration/LifelogRuntime`: it owns one `DebounceStateMachine`,
 builds one `SensorFusionAdapter` over the injected `SensorEventSource`, and applies each
 `Transition` to the injected `AudioCaptureCoordinator` and `HapticCuePlayer`. Effects are applied
-in emission order, then `onClockTick()` is pumped once per event so the audio module's 60-minute
-rollover and metadata poll obligations are settled in one place. All three command entry points
+in emission order, then `onClockTick()` is pumped once per event so the audio module's configured
+chunk-limit rotation and metadata poll obligations are settled in one place. The limit comes from
+the single stored `Settings` record (30 min default, 60 min, Off); a rotation closes the current
+part, opens the next under the same session id, and emits one `CHUNK_ROTATED` event through the
+shared `TriggerEventStore` append seam. All three command entry points
 return `void`: a consumed domain `Transition` never crosses the external seam for a caller to
 re-read. `LifelogForegroundService` is the only production constructor: it supplies the Android
 sensor sampler, `RecordingStore`, `SystemRecordingClock`, `AndroidMediaRecorderBackend`,
-`AndroidEncoderCapability` and `AndroidVibratorOutput`. `SensorListenerController` keeps its
+`AndroidEncoderCapability`, `AndroidVibratorOutput`, and the one shared event store whose append
+seam is wired to the recorder's rotation sink. `SensorListenerController` keeps its
 registration boundary and forwards raw `SensorEvent`s to the sampler; there is still no listener
 while DISARMED.
 

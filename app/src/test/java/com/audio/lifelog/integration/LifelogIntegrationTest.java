@@ -18,6 +18,7 @@ import com.audio.lifelog.debounce.TimerTick;
 import com.audio.lifelog.haptics.HapticCuePlayer;
 import com.audio.lifelog.settings.DeskTriggerMode;
 import com.audio.lifelog.sensorfusion.SensorReading;
+import com.audio.lifelog.settings.Settings;
 import com.audio.lifelog.testing.PartFileName;
 
 import org.junit.Before;
@@ -70,7 +71,8 @@ public class LifelogIntegrationTest {
         runtime = new LifelogRuntime(new DebounceStateMachine(), source,
                 new AudioCaptureCoordinator(store, backend,
                         RecorderConfigurationPolicy.configure(new FixedEncoderCapability(true)),
-                        clock, DeskTriggerMode.FACE_DOWN_ONLY, FakeContextTagSource.unavailable()),
+                        clock, DeskTriggerMode.FACE_DOWN_ONLY, FakeContextTagSource.unavailable(),
+                        Settings.defaults().chunkDuration(), (session, part) -> { }),
                 new HapticCuePlayer(vibrator), observedStates::add);
         runtime.dispatch(ArmEvent.ARM);
         runtime.dispatch(TimerTick.at(0));
