@@ -12,6 +12,13 @@ import java.io.IOException;
 public interface VerifiedApkStore {
     void save(int versionCode, String apkName, byte[] bytes) throws IOException;
 
+    /**
+     * @return the single cached APK {@link File}, or null when it is absent or empty. This is the
+     *         layout-owning seam: callers that only serve bytes use this; installers must instead
+     *         use {@link #verifiedFile(CheckResult)}, which also matches the verified result.
+     */
+    File cachedApkFile();
+
     /** @return the verified file, or null when it is absent, empty or does not match the result. */
     File verifiedFile(CheckResult result);
 
@@ -19,6 +26,11 @@ public interface VerifiedApkStore {
     VerifiedApkStore NO_OP = new VerifiedApkStore() {
         @Override
         public void save(int versionCode, String apkName, byte[] bytes) {
+        }
+
+        @Override
+        public File cachedApkFile() {
+            return null;
         }
 
         @Override

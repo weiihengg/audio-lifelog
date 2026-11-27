@@ -49,6 +49,11 @@ public class ApkInstallHandoffTest {
         }
 
         @Override
+        public File cachedApkFile() {
+            return file;
+        }
+
+        @Override
         public File verifiedFile(CheckResult result) {
             return file;
         }

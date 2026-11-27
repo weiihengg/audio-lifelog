@@ -42,11 +42,8 @@ public final class LaunchUpdateCheck {
     private static final Function<Context, ReleaseFeed> DEFAULT_FEED_FACTORY =
             LaunchUpdateCheck::productionFeed;
 
-    private static Function<Context, ReleaseFeed> feedFactory = DEFAULT_FEED_FACTORY;
-    private static Executor backgroundExecutor = DEFAULT_BACKGROUND;
-    private static ApkInstallHandoff installHandoffOverride;
-    private static ApkInstallHandoff lastInstallHandoff;
-    private static CheckResult pendingInstall;
+    // One owner for all mutable check/install state. resetForTests swaps this single reference.
+    private static UpdateFlow flow = new UpdateFlow();
 
     private LaunchUpdateCheck() {
     }
@@ -57,36 +54,31 @@ public final class LaunchUpdateCheck {
 
     /** Test seam at the HTTP transport boundary, not at an Activity collaborator. */
     public static void setFeedFactoryForTests(Function<Context, ReleaseFeed> factory) {
-        feedFactory = factory == null ? DEFAULT_FEED_FACTORY : factory;
+        flow.setFeedFactory(factory);
     }
 
     public static void setBackgroundExecutorForTests(Executor executor) {
-        backgroundExecutor = executor == null ? DEFAULT_BACKGROUND : executor;
+        flow.setBackgroundExecutor(executor);
     }
 
     /** Test seam at the install boundary; never touched by a launch or check. */
     public static void setInstallHandoffForTests(ApkInstallHandoff handoff) {
-        installHandoffOverride = handoff;
-        lastInstallHandoff = handoff;
+        flow.setInstallHandoffOverride(handoff);
     }
 
     public static void resetForTests() {
-        feedFactory = DEFAULT_FEED_FACTORY;
-        backgroundExecutor = DEFAULT_BACKGROUND;
-        installHandoffOverride = null;
-        lastInstallHandoff = null;
-        pendingInstall = null;
+        flow = new UpdateFlow();
     }
 
     public static UpdateCheckRunner newRunner(Context context) {
         Objects.requireNonNull(context, "context");
         ReleaseContract contract = readContract(context);
         UpdateChecker checker = new UpdateChecker(contract, installedVersionCode(context),
-                feedFactory.apply(context),
+                flow.feedFactory().apply(context),
                 new FileSystemVerifiedApkStore(context.getCacheDir()));
         UpdateMessageSink sink = new AlertDialogUpdateMessageSink(context,
                 result -> acceptVerifiedUpdate(context, result));
-        return new UpdateCheckRunner(checker, sink, backgroundExecutor,
+        return new UpdateCheckRunner(checker, sink, flow.backgroundExecutor(),
                 context.getMainExecutor());
     }
 
@@ -104,49 +96,28 @@ public final class LaunchUpdateCheck {
 
     /** The only path from an accepted update to the install handoff. */
     public static void acceptVerifiedUpdate(Context context, CheckResult result) {
-        if (!updateChecksEnabled()) {
+        if (!updateChecksEnabled() || flow.hasActiveInstall()) {
             return;
         }
-        ApkInstallHandoff handoff = installHandoffOverride != null
-                ? installHandoffOverride : createInstallHandoff(context);
-        lastInstallHandoff = handoff;
-        ApkInstallHandoff.HandoffOutcome outcome = handoff.handoff(result);
-        // The permission screen leaves and returns to the app; keep the accepted result so the
-        // Activity's resume hook can finish the same handoff without asking twice.
-        pendingInstall = outcome == ApkInstallHandoff.HandoffOutcome.PERMISSION_REQUESTED
-                ? result : null;
+        // A pending accept or an install already handed to the OS owns the flow until the
+        // installer reports back; a later accept cannot replace it or divert its result.
+        flow.accept(context, result);
     }
 
-    /** Completes an accepted handoff after the user returns from the permission screen. */
+    /**
+     * Completes an accepted handoff after the user returns from the permission screen. The
+     * Activity-facing context argument is retained for callers; the pending handoff owns its own
+     * context-bound adapters and is resumed as-is.
+     */
     public static void retryPendingInstall(Context context) {
-        if (!updateChecksEnabled() || pendingInstall == null) {
-            return;
-        }
-        ApkInstallHandoff handoff = installHandoffOverride != null
-                ? installHandoffOverride : createInstallHandoff(context);
-        lastInstallHandoff = handoff;
-        if (!handoff.permissionGranted()) {
-            // Declined or not yet granted: do not re-open the settings screen on every resume.
-            return;
-        }
-        if (handoff.handoff(pendingInstall)
-                == ApkInstallHandoff.HandoffOutcome.HANDED_OFF) {
-            pendingInstall = null;
+        if (updateChecksEnabled()) {
+            flow.retryPending();
         }
     }
 
     /** Called by the Activity after the system installer returns. */
     public static void reportInstallResult(int resultCode) {
-        if (lastInstallHandoff == null) {
-            return;
-        }
-        if (resultCode == Activity.RESULT_OK) {
-            lastInstallHandoff.onInstallFinished(InstallResult.INSTALLED);
-        } else if (resultCode == Activity.RESULT_CANCELED) {
-            lastInstallHandoff.onInstallFinished(InstallResult.CANCELLED);
-        } else {
-            lastInstallHandoff.onInstallFinished(InstallResult.FAILED);
-        }
+        flow.reportInstallResult(resultCode);
     }
 
     private static ApkInstallHandoff createInstallHandoff(Context context) {
@@ -188,6 +159,104 @@ public final class LaunchUpdateCheck {
                     new String(buffer.toByteArray(), StandardCharsets.UTF_8));
         } catch (IOException e) {
             throw new IllegalStateException("bundled " + CONTRACT_ASSET + " is missing", e);
+        }
+    }
+
+    /**
+     * One owner for the mutable update-flow state. A pending install keeps its handoff and result
+     * together, so a later accept or a changed test override cannot resume the wrong flow. No
+     * launch or check path touches the install half of this state.
+     */
+    private static final class UpdateFlow {
+        private Function<Context, ReleaseFeed> feedFactory = DEFAULT_FEED_FACTORY;
+        private Executor backgroundExecutor = DEFAULT_BACKGROUND;
+        private ApkInstallHandoff handoffOverride;
+        private ApkInstallHandoff lastHandoff;
+        private PendingInstall pending;
+        private boolean awaitingInstallResult;
+
+        void setFeedFactory(Function<Context, ReleaseFeed> factory) {
+            feedFactory = factory == null ? DEFAULT_FEED_FACTORY : factory;
+        }
+
+        Function<Context, ReleaseFeed> feedFactory() {
+            return feedFactory;
+        }
+
+        void setBackgroundExecutor(Executor executor) {
+            backgroundExecutor = executor == null ? DEFAULT_BACKGROUND : executor;
+        }
+
+        Executor backgroundExecutor() {
+            return backgroundExecutor;
+        }
+
+        void setInstallHandoffOverride(ApkInstallHandoff handoff) {
+            handoffOverride = handoff;
+            // Keep the result owner anchored while an accepted install is still active.
+            if (!hasActiveInstall()) {
+                lastHandoff = handoff;
+            }
+        }
+
+        boolean hasActiveInstall() {
+            return pending != null || awaitingInstallResult;
+        }
+
+        void accept(Context context, CheckResult result) {
+            ApkInstallHandoff handoff = activeHandoff(context);
+            ApkInstallHandoff.HandoffOutcome outcome = handoff.handoff(result);
+            pending = outcome == ApkInstallHandoff.HandoffOutcome.PERMISSION_REQUESTED
+                    ? new PendingInstall(handoff, result) : null;
+            awaitingInstallResult = outcome == ApkInstallHandoff.HandoffOutcome.HANDED_OFF;
+        }
+
+        void retryPending() {
+            if (pending == null) {
+                return;
+            }
+            PendingInstall accepted = pending;
+            lastHandoff = accepted.handoff;
+            if (!accepted.handoff.permissionGranted()) {
+                // Declined or not yet granted: do not re-open the settings screen on every resume.
+                return;
+            }
+            if (accepted.handoff.handoff(accepted.result)
+                    == ApkInstallHandoff.HandoffOutcome.HANDED_OFF) {
+                pending = null;
+                awaitingInstallResult = true;
+            }
+        }
+
+        void reportInstallResult(int resultCode) {
+            awaitingInstallResult = false;
+            if (lastHandoff == null) {
+                return;
+            }
+            if (resultCode == Activity.RESULT_OK) {
+                lastHandoff.onInstallFinished(InstallResult.INSTALLED);
+            } else if (resultCode == Activity.RESULT_CANCELED) {
+                lastHandoff.onInstallFinished(InstallResult.CANCELLED);
+            } else {
+                lastHandoff.onInstallFinished(InstallResult.FAILED);
+            }
+        }
+
+        private ApkInstallHandoff activeHandoff(Context context) {
+            ApkInstallHandoff handoff = handoffOverride != null
+                    ? handoffOverride : createInstallHandoff(context);
+            lastHandoff = handoff;
+            return handoff;
+        }
+
+        private static final class PendingInstall {
+            private final ApkInstallHandoff handoff;
+            private final CheckResult result;
+
+            PendingInstall(ApkInstallHandoff handoff, CheckResult result) {
+                this.handoff = handoff;
+                this.result = result;
+            }
         }
     }
 }

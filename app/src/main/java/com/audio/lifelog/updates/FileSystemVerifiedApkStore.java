@@ -19,11 +19,40 @@ public final class FileSystemVerifiedApkStore implements VerifiedApkStore {
     static final String APK_FILE = "verified.apk";
     static final String META_FILE = "verified.meta";
 
-    private final File directory;
+    /**
+     * The names that make up the cache layout. Production uses {@link #DEFAULT}; an alternate
+     * layout can be supplied for a layout-change test without teaching any other class the paths.
+     */
+    static final class Layout {
+        static final Layout DEFAULT = new Layout(DIRECTORY, APK_FILE, META_FILE);
+
+        private final String directory;
+        private final String apk;
+        private final String meta;
+
+        Layout(String directory, String apk, String meta) {
+            this.directory = directory;
+            this.apk = apk;
+            this.meta = meta;
+        }
+    }
+
+    private final File apkFile;
+    private final File metaFile;
+    private final File apkTemporary;
+    private final File metaTemporary;
 
     public FileSystemVerifiedApkStore(File parentDirectory) {
-        this.directory = new File(Objects.requireNonNull(parentDirectory, "parentDirectory"),
-                DIRECTORY);
+        this(parentDirectory, Layout.DEFAULT);
+    }
+
+    FileSystemVerifiedApkStore(File parentDirectory, Layout layout) {
+        File directory = new File(Objects.requireNonNull(parentDirectory, "parentDirectory"),
+                layout.directory);
+        this.apkFile = new File(directory, layout.apk);
+        this.metaFile = new File(directory, layout.meta);
+        this.apkTemporary = new File(directory, layout.apk + ".tmp");
+        this.metaTemporary = new File(directory, layout.meta + ".tmp");
     }
 
     @Override
@@ -35,15 +64,18 @@ public final class FileSystemVerifiedApkStore implements VerifiedApkStore {
                 || apkName.contains("\\") || apkName.contains("..")) {
             throw new IllegalArgumentException("unsafe APK name");
         }
-        if (!directory.isDirectory() && !directory.mkdirs()) {
+        if (!apkFile.getParentFile().isDirectory() && !apkFile.getParentFile().mkdirs()) {
             throw new IOException("cannot create the verified update directory");
         }
         byte[] payload = bytes.clone();
-        File apk = new File(directory, APK_FILE);
-        File meta = new File(directory, META_FILE);
-        replace(new File(directory, APK_FILE + ".tmp"), apk, payload);
-        replace(new File(directory, META_FILE + ".tmp"), meta,
+        replace(apkTemporary, apkFile, payload);
+        replace(metaTemporary, metaFile,
                 metaValue(versionCode, apkName).getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Override
+    public File cachedApkFile() {
+        return apkFile.isFile() && apkFile.length() > 0 ? apkFile : null;
     }
 
     @Override
@@ -51,13 +83,12 @@ public final class FileSystemVerifiedApkStore implements VerifiedApkStore {
         if (result == null || !result.installMayBeOffered() || result.apkName() == null) {
             return null;
         }
-        File meta = new File(directory, META_FILE);
-        if (!meta.isFile()) {
+        if (!metaFile.isFile()) {
             return null;
         }
         String expected = metaValue(result.remoteVersionCode(), result.apkName());
         try {
-            String actual = new String(Files.readAllBytes(meta.toPath()), StandardCharsets.UTF_8)
+            String actual = new String(Files.readAllBytes(metaFile.toPath()), StandardCharsets.UTF_8)
                     .trim();
             if (!expected.equals(actual)) {
                 return null;
@@ -65,8 +96,7 @@ public final class FileSystemVerifiedApkStore implements VerifiedApkStore {
         } catch (IOException e) {
             return null;
         }
-        File apk = new File(directory, APK_FILE);
-        return apk.isFile() && apk.length() > 0 ? apk : null;
+        return cachedApkFile();
     }
 
     private static String metaValue(int versionCode, String apkName) {

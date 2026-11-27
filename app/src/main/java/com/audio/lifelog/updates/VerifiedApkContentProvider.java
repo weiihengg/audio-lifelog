@@ -17,21 +17,41 @@ import java.util.Objects;
  * The grant is emitted only after ApkInstallHandoff has matched the file to a verified result.
  */
 public final class VerifiedApkContentProvider extends ContentProvider {
+    private VerifiedApkStore store;
+
     @Override
     public boolean onCreate() {
         return true;
     }
 
+    /**
+     * Test seam at the cached-file boundary: the provider asks this store for its APK instead of
+     * reconstructing the store's cache layout. Production uses the app-private cache store.
+     */
+    public void setVerifiedApkStoreForTests(VerifiedApkStore store) {
+        this.store = store;
+    }
+
+    /** Pairs with the test seam so an injected store cannot leak into another test. */
+    public void resetForTests() {
+        store = null;
+    }
+
+    private VerifiedApkStore store() {
+        if (store == null) {
+            Context context = Objects.requireNonNull(getContext(), "provider has no context");
+            store = new FileSystemVerifiedApkStore(context.getCacheDir());
+        }
+        return store;
+    }
+
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        Context context = Objects.requireNonNull(getContext(), "provider has no context");
         if (!InstallUris.VERIFIED_APK_URI.equals(uri.toString()) || !"r".equals(mode)) {
             throw new FileNotFoundException("not a readable verified APK URI: " + uri);
         }
-        File apk = new File(context.getCacheDir(),
-                FileSystemVerifiedApkStore.DIRECTORY + File.separator
-                        + FileSystemVerifiedApkStore.APK_FILE);
-        if (!apk.isFile() || apk.length() == 0) {
+        File apk = store().cachedApkFile();
+        if (apk == null) {
             throw new FileNotFoundException("no verified APK is cached");
         }
         return ParcelFileDescriptor.open(apk, ParcelFileDescriptor.MODE_READ_ONLY);

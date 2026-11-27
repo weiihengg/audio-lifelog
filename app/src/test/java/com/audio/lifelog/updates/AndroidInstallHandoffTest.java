@@ -17,8 +17,11 @@ import android.os.ParcelFileDescriptor;
 
 import com.audio.lifelog.R;
 
+import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
@@ -42,11 +45,22 @@ import java.util.Properties;
 @Config(sdk = 34)
 @ConscryptMode(ConscryptMode.Mode.OFF) // this aarch64 host has no Conscrypt JNI build
 public class AndroidInstallHandoffTest {
+    @Rule
+    public TemporaryFolder folder = new TemporaryFolder();
+
     private Activity activity;
+    private VerifiedApkContentProvider provider;
 
     @Before
     public void setUp() {
         activity = Robolectric.buildActivity(Activity.class).create().get();
+    }
+
+    @After
+    public void tearDown() {
+        if (provider != null) {
+            provider.resetForTests();
+        }
     }
 
     @Test
@@ -74,7 +88,7 @@ public class AndroidInstallHandoffTest {
         byte[] apk = ReleaseFixtures.apk();
         store.save(42, "lifelog-release.apk", apk);
 
-        VerifiedApkContentProvider provider = new VerifiedApkContentProvider();
+        provider = new VerifiedApkContentProvider();
         provider.attachInfo(RuntimeEnvironment.getApplication(), null);
         ParcelFileDescriptor descriptor = provider.openFile(
                 Uri.parse(InstallUris.VERIFIED_APK_URI), "r");
@@ -99,6 +113,47 @@ public class AndroidInstallHandoffTest {
         } catch (FileNotFoundException expected) {
             assertTrue(expected.getMessage().contains("not a readable verified APK URI"));
         }
+    }
+
+    @Test
+    public void providerFollowsTheStoreWhenTheCachedApkLayoutChanges() throws Exception {
+        // The provider must ask the store for its file, not rebuild cacheDir/updates/verified.apk.
+        // A store with a changed layout (version subdirectory, different file names) is the one
+        // source of truth for both the store and the provider. Framework observation, not a device.
+        File root = folder.getRoot();
+        FileSystemVerifiedApkStore.Layout changedLayout = new FileSystemVerifiedApkStore.Layout(
+                "updates/v2", "release.apk", "release.meta");
+        FileSystemVerifiedApkStore store = new FileSystemVerifiedApkStore(root, changedLayout);
+        byte[] apk = "layout-v2-verified-bytes".getBytes(StandardCharsets.UTF_8);
+        CheckResult result = CheckResult.available(43, "lifelog-release.apk");
+        store.save(43, "lifelog-release.apk", apk);
+
+        File cached = store.verifiedFile(result);
+        assertNotNull(cached);
+        assertEquals(new File(root, "updates/v2/release.apk").getAbsolutePath(),
+                cached.getAbsolutePath());
+        assertFalse("the old default layout is not used by the changed store",
+                new File(root, "updates/verified.apk").isFile());
+        assertEquals("the store owns one file for both resolution paths",
+                cached.getAbsolutePath(), store.cachedApkFile().getAbsolutePath());
+
+        provider = new VerifiedApkContentProvider();
+        provider.attachInfo(RuntimeEnvironment.getApplication(), null);
+        provider.setVerifiedApkStoreForTests(store);
+        ParcelFileDescriptor descriptor = provider.openFile(
+                Uri.parse(InstallUris.VERIFIED_APK_URI), "r");
+        byte[] served;
+        try (InputStream input = new java.io.FileInputStream(descriptor.getFileDescriptor())) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[256];
+            int read;
+            while ((read = input.read(chunk)) != -1) {
+                out.write(chunk, 0, read);
+            }
+            served = out.toByteArray();
+        }
+        assertArrayEquals("the provider serves the file the store resolved, not an old layout",
+                apk, served);
     }
 
     @Test

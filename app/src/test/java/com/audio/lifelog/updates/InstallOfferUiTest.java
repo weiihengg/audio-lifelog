@@ -25,6 +25,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.shadows.ShadowAlertDialog;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
 /**
@@ -64,6 +65,11 @@ public class InstallOfferUiTest {
         @Override
         public void save(int versionCode, String apkName, byte[] bytes) {
             throw new UnsupportedOperationException("the handoff never re-verifies");
+        }
+
+        @Override
+        public File cachedApkFile() {
+            return apk;
         }
 
         @Override
@@ -156,6 +162,76 @@ public class InstallOfferUiTest {
 
         LaunchUpdateCheck.retryPendingInstall(activity);
         assertEquals("a completed handoff is not repeated", 1, launcher.emitted().size());
+    }
+
+    @Test
+    public void aSecondAcceptCannotClobberThePendingFirstHandoff() throws Exception {
+        File firstApk = folder.newFile("first-verified.apk");
+        Files.write(firstApk.toPath(), ReleaseFixtures.apk());
+        File secondApk = folder.newFile("second-verified.apk");
+        Files.write(secondApk.toPath(), "a-later-update".getBytes(StandardCharsets.UTF_8));
+        RecordingInstallLauncher firstLauncher = new RecordingInstallLauncher();
+        RecordingInstallLauncher secondLauncher = new RecordingInstallLauncher();
+        GrantedGate firstGate = new GrantedGate();
+        firstGate.granted = false;
+        ApkInstallHandoff first = new ApkInstallHandoff(
+                new FixedStore(firstApk), firstGate, firstLauncher);
+        ApkInstallHandoff second = new ApkInstallHandoff(
+                new FixedStore(secondApk), new GrantedGate(), secondLauncher);
+        LaunchUpdateCheck.setInstallHandoffForTests(first);
+        Activity activity = Robolectric.buildActivity(Activity.class).create().get();
+
+        LaunchUpdateCheck.acceptVerifiedUpdate(activity,
+                CheckResult.available(999, "first-release.apk"));
+        assertEquals("the first accept waits for the permission screen", 1, firstGate.requests);
+        assertTrue(firstLauncher.emitted().isEmpty());
+
+        // A second accept arrives while the first handoff is still pending permission.
+        LaunchUpdateCheck.setInstallHandoffForTests(second);
+        LaunchUpdateCheck.acceptVerifiedUpdate(activity,
+                CheckResult.available(1000, "second-release.apk"));
+        assertTrue("the second handoff must not start while one is pending",
+                secondLauncher.emitted().isEmpty());
+
+        firstGate.granted = true;
+        LaunchUpdateCheck.retryPendingInstall(activity);
+        assertEquals("the pending first handoff still resumes", 1, firstLauncher.emitted().size());
+        assertTrue("a later accept cannot emit a second install", secondLauncher.emitted().isEmpty());
+
+        LaunchUpdateCheck.reportInstallResult(Activity.RESULT_OK);
+        assertTrue("the installer result belongs to the pending first handoff", first.installed());
+        assertFalse("a handoff that never started cannot be marked installed", second.installed());
+    }
+
+    @Test
+    public void aSecondAcceptAfterHandoffCannotDivertTheInstallerResult() throws Exception {
+        File firstApk = folder.newFile("first-handoff.apk");
+        Files.write(firstApk.toPath(), ReleaseFixtures.apk());
+        File secondApk = folder.newFile("later-handoff.apk");
+        Files.write(secondApk.toPath(), "later-update".getBytes(StandardCharsets.UTF_8));
+        RecordingInstallLauncher firstLauncher = new RecordingInstallLauncher();
+        RecordingInstallLauncher secondLauncher = new RecordingInstallLauncher();
+        ApkInstallHandoff first = new ApkInstallHandoff(
+                new FixedStore(firstApk), new GrantedGate(), firstLauncher);
+        ApkInstallHandoff second = new ApkInstallHandoff(
+                new FixedStore(secondApk), new GrantedGate(), secondLauncher);
+        LaunchUpdateCheck.setInstallHandoffForTests(first);
+        Activity activity = Robolectric.buildActivity(Activity.class).create().get();
+
+        LaunchUpdateCheck.acceptVerifiedUpdate(activity,
+                CheckResult.available(999, "first-release.apk"));
+        assertEquals("the first accepted update was handed to the installer", 1,
+                firstLauncher.emitted().size());
+
+        LaunchUpdateCheck.setInstallHandoffForTests(second);
+        LaunchUpdateCheck.acceptVerifiedUpdate(activity,
+                CheckResult.available(1000, "second-release.apk"));
+        assertTrue("an install already in flight owns the flow until the result",
+                secondLauncher.emitted().isEmpty());
+
+        LaunchUpdateCheck.reportInstallResult(Activity.RESULT_OK);
+        assertTrue("the result stays with the handoff that emitted the install", first.installed());
+        assertFalse("a later accept cannot take over the installer result", second.installed());
     }
 
     @Test
