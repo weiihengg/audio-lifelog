@@ -1,0 +1,5 @@
+Ticket 07 TDD RED — cycle 1 (restore decision seam)
+Command: ./gradlew testDebugUnitTest --tests com.audio.lifelog.ArmedStateRestorerTest --offline --console=plain
+Result: FAIL — :app:compileDebugUnitTestJavaWithJavac, 10 errors, cannot find symbol
+ArmedStateStore / ArmedStateRestorer (the production seam does not exist yet).
+Expected: compile-red before any production code is written.

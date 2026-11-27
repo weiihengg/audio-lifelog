@@ -63,6 +63,12 @@ import com.audio.lifelog.wifi.WifiNetworkObserver;
  * seam, so no second log instance can clobber an entry. The Android focus adapter maps platform
  * focus constants to the same runtime input a test uses; it owns no timer, pause or resume rule.
  *
+ * <p><strong>Restart:</strong> a START_STICKY redelivery (null intent) enters the one public
+ * {@code restoreAfterRestart()} seam. The single {@link ArmedStateStore} flag is the only persisted
+ * armed state; {@link ArmedStateRestorer} reads it, checks the two mandatory permissions through a
+ * read-only probe, appends the outcome to the one {@link TriggerEventStore} and calls the ordinary
+ * arm path. No service field duplicates the flag. Boot restoration is a separate ticket (08).
+ *
  * <p><strong>Cancellation:</strong> teardown and tile disarm share that finalize path; domain
  * idempotence prevents a second STOP or metadata write. <strong>Threading:</strong> sensor
  * callbacks and command intents both enter {@link LifelogRuntime}'s synchronized boundary, so
@@ -84,6 +90,10 @@ public final class LifelogForegroundService extends Service {
 
     private SettingsRepository settings;
     private LifelogRuntime runtime;
+    /** The one durable armed flag; no service field duplicates it. */
+    private ArmedStateStore armedState;
+    /** The one sticky-restart decision; its re-arm callback is the ordinary arm path below. */
+    private ArmedStateRestorer restorer;
     /** The one shared event owner; the first producer is the coordinator's chunk rotation. */
     private TriggerEventStore eventStore;
     /** The platform focus adapter; the manager it holds is the one focus input boundary. */
@@ -106,6 +116,7 @@ public final class LifelogForegroundService extends Service {
 
         settings = new SharedPreferencesSettingsRepository(this);
         eventStore = TriggerEventStore.forApp(this);
+        armedState = new SharedPreferencesArmedStateStore(this);
         // The one state-change fan-out: the runtime calls this after every command and every
         // sensor batch, so listener gating and notification state can never drift apart.
         runtime = newRuntime();
@@ -127,6 +138,20 @@ public final class LifelogForegroundService extends Service {
                     sampler::nowSeconds, eventStore::recordInterruption, this::dispatchFocusEvent);
             callListener = new AndroidCallStateListener(telephony, callManager);
         }
+        // The one restart owner. Its read-only permission probe cannot request anything; its
+        // re-arm callback is the SAME path ACTION_ARM uses, so listeners and the foreground notice
+        // are established by one owner exactly once.
+        restorer = new ArmedStateRestorer(armedState, new ArmedStateRestorer.Permissions() {
+            @Override
+            public boolean recordAudioGranted() {
+                return PermissionChecks.hasRecordAudio(LifelogForegroundService.this);
+            }
+
+            @Override
+            public boolean postNotificationsGranted() {
+                return PermissionChecks.hasPostNotifications(LifelogForegroundService.this);
+            }
+        }, eventStore, this::armIfNeeded);
     }
 
     /**
@@ -171,6 +196,9 @@ public final class LifelogForegroundService extends Service {
                 sampler, audio,
                 new HapticCuePlayer(vibratorOutput()),
                 state -> {
+                    // The stored flag is the single source of truth for a restart. The store
+                    // de-duplicates itself, so no second "is armed" boolean exists in this class.
+                    armedState.setArmed(state != State.DISARMED);
                     sensors.setArmed(state != State.DISARMED);
                     if (activityProducer != null) {
                         activityProducer.setActive(state != State.DISARMED);
@@ -199,7 +227,14 @@ public final class LifelogForegroundService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        String action = intent == null ? ACTION_ARM : intent.getAction();
+        if (intent == null) {
+            // START_STICKY redelivery after an OS kill: there is no user action and no UI. The
+            // persisted flag decides whether this service arms again.
+            ArmedStateRestorer.Outcome outcome = restoreAfterRestart();
+            return outcome == ArmedStateRestorer.Outcome.RESTORED
+                    ? START_STICKY : START_NOT_STICKY;
+        }
+        String action = intent.getAction();
         if (ACTION_SETTINGS_CHANGED.equals(action)) {
             // A saved change reaches an already-running session without an arm/disarm cycle. The
             // repository remains the owner; the runtime copies only its Wi-Fi policy (keeping the
@@ -235,12 +270,41 @@ public final class LifelogForegroundService extends Service {
             return START_NOT_STICKY;
         }
 
-        // A new session starts with the whole record currently stored in Settings, even if the
-        // service object survived the previous session (START_STICKY). The repository is the only
-        // owner; the domain receives the immutable snapshot once per arm.
-        if (runtime.state() == State.DISARMED) {
-            runtime = newRuntime();
+        return armIfNeeded() != ArmedStateRestorer.RearmResult.REFUSED
+                ? START_STICKY : START_NOT_STICKY;
+    }
+
+    /**
+     * Public restart seam. The START_STICKY null-intent branch above calls this same method, so a
+     * test injecting a restart exercises the production path. The outcome is a derived result, not
+     * a second state copy; the flag store remains the only persisted owner. A refused restore also
+     * disarms a live instance whose flag was flipped out of band, so public state and flag agree.
+     */
+    public ArmedStateRestorer.Outcome restoreAfterRestart() {
+        ArmedStateRestorer.Outcome outcome = restorer.restore();
+        if (outcome != ArmedStateRestorer.Outcome.RESTORED) {
+            if (runtime.state() != State.DISARMED) {
+                runtime.finalizeOpenSession(sampler.nowSeconds());
+            }
+            unregisterObservers();
+            // Consistent with every other "do not arm" path in this service.
+            stopSelf();
         }
+        return outcome;
+    }
+
+    /**
+     * The one arm path, shared by an explicit ARM command and a restored restart. Sensor listeners,
+     * focus/call observers and the foreground notice are therefore established by one owner. An
+     * already-armed instance is left untouched, so a repeated restart callback cannot double-wire.
+     */
+    private ArmedStateRestorer.RearmResult armIfNeeded() {
+        if (runtime.state() != State.DISARMED) {
+            return ArmedStateRestorer.RearmResult.ALREADY_ARMED;
+        }
+        // A new session starts with the whole record currently stored in Settings, even if the
+        // service object survived the previous session. The repository is the only owner.
+        runtime = newRuntime();
         runtime.dispatch(ArmEvent.ARM);
         registerFocus();
         registerCall();
@@ -252,11 +316,13 @@ public final class LifelogForegroundService extends Service {
             } catch (SecurityException e) {
                 unregisterObservers();
                 sensors.setArmed(false);
+                // Keep the durable flag consistent with the fact that no notice was established.
+                armedState.setArmed(false);
                 stopSelf();
-                return START_NOT_STICKY;
+                return ArmedStateRestorer.RearmResult.REFUSED;
             }
         }
-        return START_STICKY;
+        return ArmedStateRestorer.RearmResult.ARMED;
     }
 
     /** The single public input seam for domain events; all effects and fan-out flow inside the runtime. */

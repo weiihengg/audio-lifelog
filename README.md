@@ -256,6 +256,37 @@ no dangerous permission and no prompt, so on a real device the observer is best-
 existing audio-focus path still covers call-driven focus loss). This is flagged as a known gap,
 not a device claim.
 
+## Armed-state restore on service restart (v0.0.3 ticket 07)
+
+`SharedPreferencesArmedStateStore` is the only owner of the durable `armed` flag. The service
+writes it from the one state-change sink (the store de-duplicates in place), so no service field
+holds a second copy. A START_STICKY redelivery arrives with a null intent and enters the public
+`LifelogForegroundService.restoreAfterRestart()` seam; an explicit ARM command still uses the same
+`armIfNeeded()` path, so a restart cannot establish listeners or the foreground notice twice.
+
+`ArmedStateRestorer` owns the one decision: it reads the persisted flag, checks the same two
+permissions the ordinary arm path requires (`RECORD_AUDIO` and `POST_NOTIFICATIONS`) through a
+read-only probe, appends exactly one outcome entry to the shared `TriggerEventStore`, and calls the
+ordinary arm path only when the flag is armed and both grants remain. A revoked grant leaves the
+service disarmed, records the permission name in the event `details`, and requests nothing. The
+outcome uses ticket 02's existing `STATE_TRANSITION` kind with the reason in free text, matching
+the ticket 05/06 precedent; no event-schema change was needed. Boot restoration (`BOOT_COMPLETED`)
+is ticket 08 and is deliberately absent.
+
+`ArmedStateRestorerTest` (8 pure JVM tests) drives the production coordinator with an injected flag
+store and real event store. `ServiceLifecycleIntegrationTest` adds seven Robolectric observations of
+framework state — registration count in `ShadowSensorManager`, notice identity/size in
+`ShadowNotificationManager`, the service's public accessors and the shared event store — including
+a repeated restart callback that re-posts nothing. These are JVM/Robolectric observations, not
+device or emulator evidence: no real process kill, boot or OS permission dialog is claimed.
+No new Robolectric class or `@ConscryptMode` annotation was added.
+
+The task-6 carry-over is a recorded human decision, not a silent behaviour choice: call state is
+not persisted on detach, and the two named options (restore-call vs inert-on-reboot) plus the linked
+`READ_PHONE_STATE` gap are quoted verbatim in
+`.scratch/audio-lifelog-v003/build-summaries/07-call-state-carry-over.md`. This ticket restores only
+the armed flag; it adds no call persistence and no boot receiver.
+
 Critique handovers settled here:
 
 - **Finalize / state fan-out have one owner.** `LifelogRuntime.finalizeOpenSession(nowSeconds)`
