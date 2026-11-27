@@ -275,6 +275,15 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    /** Installer results never change recording state; only RESULT_OK marks an update installed. */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == LaunchUpdateCheck.REQUEST_INSTALL) {
+            LaunchUpdateCheck.reportInstallResult(resultCode);
+        }
+    }
+
     /**
      * The single permission check for this screen. Keeping it in one method prevents the render,
      * persist and enable paths from drifting about what "the guard is effective" means.

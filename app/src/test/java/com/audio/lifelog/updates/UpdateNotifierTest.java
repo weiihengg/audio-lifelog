@@ -22,9 +22,17 @@ public class UpdateNotifierTest {
     private static final class Recorder implements UpdateMessageSink {
         final List<String> titles = new ArrayList<>();
         final List<String> messages = new ArrayList<>();
+        final List<CheckResult> offers = new ArrayList<>();
 
         @Override
         public void show(String title, String message) {
+            titles.add(title);
+            messages.add(message);
+        }
+
+        @Override
+        public void offerInstall(CheckResult result, String title, String message) {
+            offers.add(result);
             titles.add(title);
             messages.add(message);
         }
@@ -108,5 +116,24 @@ public class UpdateNotifierTest {
                 CheckResult.available(42, "lifelog-release.apk"), true);
         String combined = sink.titles.get(0) + " " + sink.messages.get(0);
         assertTrue(!combined.toLowerCase().contains("permission"));
+    }
+
+    @Test
+    public void onlyAVerifiedResultOffersAnInstall_andCarriesThatExactResult() {
+        CheckResult verified = CheckResult.available(42, "lifelog-release.apk");
+        Recorder sink = new Recorder();
+        new UpdateNotifier(sink).notify(verified, false);
+        assertEquals(1, sink.offers.size());
+        assertEquals("installMayBeOffered", verified.installMayBeOffered(),
+                sink.offers.get(0).installMayBeOffered());
+        assertEquals(42, sink.offers.get(0).remoteVersionCode());
+        assertTrue(sink.messages.get(0).toLowerCase().contains("verified"));
+
+        Recorder other = new Recorder();
+        new UpdateNotifier(other).notify(CheckResult.rejected(DIGEST_MISMATCH, 42,
+                "lifelog-release.apk"), true);
+        new UpdateNotifier(other).notify(CheckResult.noUpdate(41), true);
+        new UpdateNotifier(other).notify(CheckResult.error(TRANSPORT_ERROR, "offline"), true);
+        assertTrue("no unverified result may offer an install", other.offers.isEmpty());
     }
 }

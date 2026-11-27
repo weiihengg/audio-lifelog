@@ -77,6 +77,11 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == LaunchUpdateCheck.REQUEST_INSTALL) {
+            // A cancel or failure leaves every recording feature intact and never marks installed.
+            LaunchUpdateCheck.reportInstallResult(resultCode);
+            return;
+        }
         if (requestCode != REQUEST_BATTERY_EXEMPTION) {
             return;
         }

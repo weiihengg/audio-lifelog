@@ -1,5 +1,6 @@
 package com.audio.lifelog.updates;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -17,14 +18,17 @@ import java.util.concurrent.Executors;
 import java.util.function.Function;
 
 /**
- * Production composition root for the update check. Reads the bundled release contract, builds
- * the configured GitHub endpoint and runs one check on a background executor, delivering any
- * message on the main executor. The {@code lifelog.updateCheck.disabled} JVM property lets unit
- * tests switch off both entry points; tests that do exercise the UI path inject a controlled
- * {@link ReleaseFeed} and a direct executor through the public seams below.
+ * Production composition root for the update flow. Reads the bundled release contract, builds the
+ * configured GitHub endpoint and runs one check on a background executor, delivering any message
+ * on the main executor. The install permission and install intent are reached only from
+ * {@link #acceptVerifiedUpdate(Context, CheckResult)}, never from a launch or check path. The
+ * {@code lifelog.updateCheck.disabled} JVM property switches off both entry points and the
+ * handoff; tests inject controlled seams instead of making live requests or installs.
  */
 public final class LaunchUpdateCheck {
     public static final String PROPERTY_DISABLE = "lifelog.updateCheck.disabled";
+    /** Distinct from MainActivity's onboarding and battery request codes. */
+    public static final int REQUEST_INSTALL = 16;
     private static final String API_BASE_URL = "https://api.github.com";
     private static final String REPOSITORY_SLUG = "weiihengg/audio-lifelog";
     private static final String CONTRACT_ASSET = "release-contract.json";
@@ -40,6 +44,8 @@ public final class LaunchUpdateCheck {
 
     private static Function<Context, ReleaseFeed> feedFactory = DEFAULT_FEED_FACTORY;
     private static Executor backgroundExecutor = DEFAULT_BACKGROUND;
+    private static ApkInstallHandoff installHandoffOverride;
+    private static ApkInstallHandoff lastInstallHandoff;
 
     private LaunchUpdateCheck() {
     }
@@ -57,18 +63,29 @@ public final class LaunchUpdateCheck {
         backgroundExecutor = executor == null ? DEFAULT_BACKGROUND : executor;
     }
 
+    /** Test seam at the install boundary; never touched by a launch or check. */
+    public static void setInstallHandoffForTests(ApkInstallHandoff handoff) {
+        installHandoffOverride = handoff;
+        lastInstallHandoff = handoff;
+    }
+
     public static void resetForTests() {
         feedFactory = DEFAULT_FEED_FACTORY;
         backgroundExecutor = DEFAULT_BACKGROUND;
+        installHandoffOverride = null;
+        lastInstallHandoff = null;
     }
 
     public static UpdateCheckRunner newRunner(Context context) {
         Objects.requireNonNull(context, "context");
         ReleaseContract contract = readContract(context);
         UpdateChecker checker = new UpdateChecker(contract, installedVersionCode(context),
-                feedFactory.apply(context));
-        return new UpdateCheckRunner(checker, new AlertDialogUpdateMessageSink(context),
-                backgroundExecutor, context.getMainExecutor());
+                feedFactory.apply(context),
+                new FileSystemVerifiedApkStore(context.getCacheDir()));
+        UpdateMessageSink sink = new AlertDialogUpdateMessageSink(context,
+                result -> acceptVerifiedUpdate(context, result));
+        return new UpdateCheckRunner(checker, sink, backgroundExecutor,
+                context.getMainExecutor());
     }
 
     /** Silent launch path: off the main thread, and not started at all when the setting is off. */
@@ -81,6 +98,38 @@ public final class LaunchUpdateCheck {
             return;
         }
         newRunner(context).check(false);
+    }
+
+    /** The only path from an accepted update to the install handoff. */
+    public static void acceptVerifiedUpdate(Context context, CheckResult result) {
+        if (!updateChecksEnabled()) {
+            return;
+        }
+        ApkInstallHandoff handoff = installHandoffOverride != null
+                ? installHandoffOverride : createInstallHandoff(context);
+        lastInstallHandoff = handoff;
+        handoff.handoff(result);
+    }
+
+    /** Called by the Activity after the system installer returns. */
+    public static void reportInstallResult(int resultCode) {
+        if (lastInstallHandoff == null) {
+            return;
+        }
+        if (resultCode == Activity.RESULT_OK) {
+            lastInstallHandoff.onInstallFinished(InstallResult.INSTALLED);
+        } else if (resultCode == Activity.RESULT_CANCELED) {
+            lastInstallHandoff.onInstallFinished(InstallResult.CANCELLED);
+        } else {
+            lastInstallHandoff.onInstallFinished(InstallResult.FAILED);
+        }
+    }
+
+    private static ApkInstallHandoff createInstallHandoff(Context context) {
+        return new ApkInstallHandoff(
+                new FileSystemVerifiedApkStore(context.getCacheDir()),
+                new AndroidInstallPermissionGate(context),
+                new ActivityInstallIntentLauncher(context));
     }
 
     private static ReleaseFeed productionFeed(Context context) {

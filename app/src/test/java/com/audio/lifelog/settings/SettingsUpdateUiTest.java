@@ -106,7 +106,8 @@ public class SettingsUpdateUiTest {
                 message.toString().contains("999"));
         org.robolectric.shadows.ShadowActivity.PermissionsRequest permissions =
                 shadowOf(activity).getLastRequestedPermission();
-        assertFalse("REQUEST_INSTALL_PACKAGES is not requested by ticket 15",
+        assertFalse("the check path never requests REQUEST_INSTALL_PACKAGES; it is hard-gated to "
+                + "the moment of an accepted install",
                 permissions != null && java.util.Arrays.asList(permissions.requestedPermissions)
                         .contains(Manifest.permission.REQUEST_INSTALL_PACKAGES));
     }
