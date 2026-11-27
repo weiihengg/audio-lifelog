@@ -30,6 +30,11 @@ android {
         unitTests {
             // Robolectric reads manifest/resources from the merged outputs.
             includeAndroidResources = true
+            // No unit test may make a live GitHub request. Tests exercise the UpdateChecker
+            // seam with controlled ReleaseFeed responses instead.
+            all {
+                systemProperty 'lifelog.updateCheck.disabled', 'true'
+            }
         }
     }
 }

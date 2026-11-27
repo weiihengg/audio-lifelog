@@ -33,8 +33,22 @@ public class SettingsTest {
         assertEquals(0, settings.workstation().port());
         assertEquals(RetentionPolicy.PURGE_AFTER_48_HOURS, settings.retentionPolicy());
         assertEquals(48, settings.retentionPolicy().hours());
+        assertTrue("the launch update check is on by default per spec Decision 1",
+                settings.autoCheckUpdatesOnLaunch());
         assertEquals("no secret is shipped in the default snapshot", "",
                 settings.preSharedToken());
+    }
+
+    @Test
+    public void autoCheckUpdatesOnLaunch_canBeTurnedOffWithoutTouchingOtherFields() {
+        Settings changed = Settings.defaults().toBuilder()
+                .autoCheckUpdatesOnLaunch(false)
+                .build();
+
+        assertFalse(changed.autoCheckUpdatesOnLaunch());
+        assertTrue(Settings.defaults().autoCheckUpdatesOnLaunch());
+        assertEquals(RetentionPolicy.PURGE_AFTER_48_HOURS, changed.retentionPolicy());
+        assertEquals(DebounceWindow.SECONDS_30, changed.debounceWindow());
     }
 
     /** Ticket criterion 4 ("transit guard disabled by default") wins over the spec table. */

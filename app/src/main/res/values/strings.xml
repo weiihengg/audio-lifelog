@@ -70,6 +70,9 @@
     <string name="settings_retention_manual">Manual only</string>
     <string name="settings_token_label">Local workstation pre-shared token</string>
     <string name="settings_pre_shared_token">Token shared with the ingestion receiver</string>
+    <!-- v0.0.3 self-updater: one toggle and one on-demand action, no new colours or typography. -->
+    <string name="settings_auto_update">Check for updates on launch</string>
+    <string name="check_updates">Check for Updates</string>
 
     <string-array name="desk_modes">
         <item>@string/settings_desk_mode_face_down</item>

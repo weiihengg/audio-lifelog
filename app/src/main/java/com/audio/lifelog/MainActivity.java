@@ -12,6 +12,7 @@ import android.provider.Settings;
 import android.widget.TextView;
 
 import com.audio.lifelog.permissions.BatteryPromptResponse;
+import com.audio.lifelog.updates.LaunchUpdateCheck;
 import com.audio.lifelog.permissions.FirstRunGate;
 import com.audio.lifelog.permissions.OnboardingFlagStore;
 import com.audio.lifelog.permissions.PermissionChecks;
@@ -53,6 +54,9 @@ public final class MainActivity extends Activity {
         if (!requestRequiredPermissionsIfNeeded()) {
             maybePromptBatteryOptimization();
         }
+        // Quiet launch check: off the main thread, gated by the saved setting, and disabled in
+        // unit tests so no test ever makes a live GitHub request.
+        LaunchUpdateCheck.startOnLaunch(this);
     }
 
     @Override

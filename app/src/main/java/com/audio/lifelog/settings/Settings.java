@@ -18,6 +18,7 @@ public final class Settings {
             true,
             WorkstationAddress.automatic(),
             RetentionPolicy.PURGE_AFTER_48_HOURS,
+            true,
             "");
 
     private final DeskTriggerMode deskTriggerMode;
@@ -28,13 +29,14 @@ public final class Settings {
     private final boolean nightlySyncEnabled;
     private final WorkstationAddress workstation;
     private final RetentionPolicy retentionPolicy;
+    private final boolean autoCheckUpdatesOnLaunch;
     private final String preSharedToken;
 
     private Settings(DeskTriggerMode deskTriggerMode, boolean wifiFilterEnabled,
             List<String> allowedSsids, boolean transitInhibitEnabled,
             DebounceWindow debounceWindow, boolean nightlySyncEnabled,
             WorkstationAddress workstation, RetentionPolicy retentionPolicy,
-            String preSharedToken) {
+            boolean autoCheckUpdatesOnLaunch, String preSharedToken) {
         this.deskTriggerMode = deskTriggerMode;
         this.wifiFilterEnabled = wifiFilterEnabled;
         this.allowedSsids = allowedSsids;
@@ -43,6 +45,7 @@ public final class Settings {
         this.nightlySyncEnabled = nightlySyncEnabled;
         this.workstation = workstation;
         this.retentionPolicy = retentionPolicy;
+        this.autoCheckUpdatesOnLaunch = autoCheckUpdatesOnLaunch;
         this.preSharedToken = preSharedToken;
     }
 
@@ -87,6 +90,11 @@ public final class Settings {
         return retentionPolicy;
     }
 
+    /** Launch-time GitHub check, on by default per v0.0.3 Implementation Decision 1. */
+    public boolean autoCheckUpdatesOnLaunch() {
+        return autoCheckUpdatesOnLaunch;
+    }
+
     /** Local pre-shared token; empty means sync is not configured and must fail closed. */
     public String preSharedToken() {
         return preSharedToken;
@@ -106,6 +114,7 @@ public final class Settings {
         private boolean nightlySyncEnabled;
         private WorkstationAddress workstation;
         private RetentionPolicy retentionPolicy;
+        private boolean autoCheckUpdatesOnLaunch;
         private String preSharedToken;
 
         private Builder(Settings source) {
@@ -117,6 +126,7 @@ public final class Settings {
             this.nightlySyncEnabled = source.nightlySyncEnabled;
             this.workstation = source.workstation;
             this.retentionPolicy = source.retentionPolicy;
+            this.autoCheckUpdatesOnLaunch = source.autoCheckUpdatesOnLaunch;
             this.preSharedToken = source.preSharedToken;
         }
 
@@ -160,6 +170,11 @@ public final class Settings {
             return this;
         }
 
+        public Builder autoCheckUpdatesOnLaunch(boolean value) {
+            this.autoCheckUpdatesOnLaunch = value;
+            return this;
+        }
+
         public Builder preSharedToken(String value) {
             this.preSharedToken = Objects.requireNonNull(value, "preSharedToken");
             return this;
@@ -168,7 +183,7 @@ public final class Settings {
         public Settings build() {
             return new Settings(deskTriggerMode, wifiFilterEnabled, allowedSsids,
                     transitInhibitEnabled, debounceWindow, nightlySyncEnabled, workstation,
-                    retentionPolicy, preSharedToken);
+                    retentionPolicy, autoCheckUpdatesOnLaunch, preSharedToken);
         }
     }
 }

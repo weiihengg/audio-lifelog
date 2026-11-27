@@ -194,6 +194,7 @@ public class SettingsActivityTest {
         assertEquals(expected.workstation().host(), actual.workstation().host());
         assertEquals(expected.workstation().port(), actual.workstation().port());
         assertEquals(expected.retentionPolicy(), actual.retentionPolicy());
+        assertEquals(expected.autoCheckUpdatesOnLaunch(), actual.autoCheckUpdatesOnLaunch());
         assertEquals(expected.preSharedToken(), actual.preSharedToken());
     }
 

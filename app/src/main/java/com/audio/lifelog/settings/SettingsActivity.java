@@ -19,6 +19,7 @@ import android.widget.Spinner;
 
 import com.audio.lifelog.R;
 import com.audio.lifelog.LifelogForegroundService;
+import com.audio.lifelog.updates.LaunchUpdateCheck;
 import com.audio.lifelog.permissions.PermissionChecks;
 import com.audio.lifelog.wifi.WifiSsidReader;
 
@@ -61,6 +62,7 @@ public final class SettingsActivity extends Activity {
     private EditText workstationPort;
     private Spinner retention;
     private EditText preSharedToken;
+    private CheckBox autoUpdate;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -81,6 +83,7 @@ public final class SettingsActivity extends Activity {
         workstationPort = findViewById(R.id.workstation_port_input);
         retention = findViewById(R.id.retention_spinner);
         preSharedToken = findViewById(R.id.pre_shared_token_input);
+        autoUpdate = findViewById(R.id.auto_update_toggle);
 
         render(repository.load());
         attachListeners();
@@ -99,6 +102,7 @@ public final class SettingsActivity extends Activity {
         workstationPort.setText(workstation.port() == 0 ? "" : Integer.toString(workstation.port()));
         retention.setSelection(settings.retentionPolicy().ordinal());
         preSharedToken.setText(settings.preSharedToken());
+        autoUpdate.setChecked(settings.autoCheckUpdatesOnLaunch());
     }
 
     private void attachListeners() {
@@ -134,6 +138,8 @@ public final class SettingsActivity extends Activity {
         });
         nightlySync.setOnCheckedChangeListener(onToggle);
         workstationAuto.setOnCheckedChangeListener(onToggle);
+        autoUpdate.setOnCheckedChangeListener(onToggle);
+        findViewById(R.id.check_updates_button).setOnClickListener(view -> checkForUpdates());
         debounceGroup.setOnCheckedChangeListener((group, checkedId) -> {
             if (checkedId != -1) {
                 saveFromViews();
@@ -180,6 +186,7 @@ public final class SettingsActivity extends Activity {
                 .nightlySyncEnabled(nightlySync.isChecked())
                 .debounceWindow(debounceFromCheckedId(debounceGroup.getCheckedRadioButtonId()))
                 .retentionPolicy(retentionFrom(retention.getSelectedItemPosition()))
+                .autoCheckUpdatesOnLaunch(autoUpdate.isChecked())
                 .workstation(readWorkstation(current.workstation()))
                 .preSharedToken(preSharedToken.getText().toString());
         Settings updated = builder.build();
@@ -190,6 +197,14 @@ public final class SettingsActivity extends Activity {
                 || !current.allowedSsids().equals(updated.allowedSsids())) {
             notifySettingsChanged();
         }
+    }
+
+    /** The manual path always reports its result plainly; the launch path stays silent on error. */
+    private void checkForUpdates() {
+        if (!LaunchUpdateCheck.updateChecksEnabled()) {
+            return;
+        }
+        LaunchUpdateCheck.newRunner(this).check(true);
     }
 
     /** A saved change reaches an already-armed session without an arm/disarm cycle. */

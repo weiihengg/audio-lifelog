@@ -1,0 +1,8 @@
+{
+  "versionCodeField": "versionCode",
+  "apkSha256Field": "apkSha256",
+  "apkNameField": "apkName",
+  "manifestFileName": "version.json",
+  "releaseTag": "latest-main",
+  "apkAssetName": "lifelog-release.apk"
+}
