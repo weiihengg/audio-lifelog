@@ -195,6 +195,9 @@ public class SettingsActivityTest {
         assertEquals(expected.workstation().port(), actual.workstation().port());
         assertEquals(expected.retentionPolicy(), actual.retentionPolicy());
         assertEquals(expected.preSharedToken(), actual.preSharedToken());
+        assertEquals(expected.chunkDuration(), actual.chunkDuration());
+        assertEquals(expected.wifiAutoArmOnRejoin(), actual.wifiAutoArmOnRejoin());
+        assertEquals(expected.autoCheckUpdatesOnLaunch(), actual.autoCheckUpdatesOnLaunch());
     }
 
     private static CheckBox box(Activity activity, int id) {

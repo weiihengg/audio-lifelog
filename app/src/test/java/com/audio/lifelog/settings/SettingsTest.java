@@ -35,6 +35,10 @@ public class SettingsTest {
         assertEquals(48, settings.retentionPolicy().hours());
         assertEquals("no secret is shipped in the default snapshot", "",
                 settings.preSharedToken());
+        assertEquals(ChunkDuration.DEFAULT, settings.chunkDuration());
+        assertEquals(30, settings.chunkDurationMinutes());
+        assertFalse(settings.wifiAutoArmOnRejoin());
+        assertTrue(settings.autoCheckUpdatesOnLaunch());
     }
 
     /** Ticket criterion 4 ("transit guard disabled by default") wins over the spec table. */

@@ -49,6 +49,18 @@
             android:text="@string/wifi_add_current_network" />
 
         <CheckBox
+            android:id="@+id/wifi_auto_arm_toggle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_wifi_auto_arm" />
+
+        <TextView
+            android:id="@+id/wifi_auto_arm_hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_wifi_auto_arm_hint_off" />
+
+        <CheckBox
             android:id="@+id/transit_inhibit_toggle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -83,6 +95,37 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/settings_debounce_60" />
+        </RadioGroup>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/settings_chunk_label" />
+
+        <RadioGroup
+            android:id="@+id/chunk_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <RadioButton
+                android:id="@+id/chunk_30_radio"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/settings_chunk_30" />
+
+            <RadioButton
+                android:id="@+id/chunk_60_radio"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/settings_chunk_60" />
+
+            <RadioButton
+                android:id="@+id/chunk_off_radio"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/settings_chunk_off" />
         </RadioGroup>
 
         <CheckBox
@@ -137,5 +180,17 @@
             android:layout_height="wrap_content"
             android:hint="@string/settings_pre_shared_token"
             android:inputType="textPassword" />
+
+        <CheckBox
+            android:id="@+id/auto_update_toggle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/settings_auto_update" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_auto_update_hint" />
     </LinearLayout>
 </ScrollView>
