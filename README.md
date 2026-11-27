@@ -230,6 +230,32 @@ observation that the production focus adapter is registered on arm and abandoned
 does not claim a real `AudioManager` grant, callback, phone call, audio codec, device or emulator.
 No new Robolectric class or `@ConscryptMode` annotation was added.
 
+## Call interruption lifecycle (v0.0.3 ticket 06)
+
+The platform observer is `call/AndroidCallStateListener`, a `TelephonyCallback.CallStateListener`
+registered on arm and detached on disarm/teardown. It maps `CALL_STATE_IDLE`, `RINGING` and
+`OFFHOOK` onto the three public `CallState` values and forwards them to one `CallStateManager`.
+That manager reads the same two injected clocks as the focus manager — a UTC `EventClock` for the
+event stamp and the runtime's elapsed-realtime domain seconds for the `TimerTick` — translates the
+call state into the existing `AudioFocusEvent` inputs, and calls the SAME
+`LifelogRuntime.dispatchFocus` seam. RINGING/OFFHOOK become transient loss, IDLE becomes gain;
+the existing debounce tick decides expiry, so a short call resumes the same session and part while
+a call outlasting the window finalizes once. Duplicate state callbacks are dropped by the manager
+before they can produce a second call entry; the state machine itself remains idempotent for
+focus/call interleavings. Call start, end and the derived outcome are appended to the one shared
+`TriggerEventStore` as `CALL_STARTED`/`CALL_ENDED` entries. No timer, recorder, store or
+pause/resume/finalize rule was added.
+
+`integration/CallInterruptionLifecycleTest` is JVM-only evidence with two independently injected
+clock bases, a fake recorder and the real event store: it observes commands, parts, metadata and
+timeline entries. `ServiceLifecycleIntegrationTest` adds one Robolectric observation that the
+production `TelephonyCallback` is registered on arm, delivers a shadowed call state to that store,
+and is detached on disarm. It does NOT claim a real telephony stack, SIM, permission grant, phone
+call, device or emulator. Reading call state is permission-protected on Android; this ticket adds
+no dangerous permission and no prompt, so on a real device the observer is best-effort (the
+existing audio-focus path still covers call-driven focus loss). This is flagged as a known gap,
+not a device claim.
+
 Critique handovers settled here:
 
 - **Finalize / state fan-out have one owner.** `LifelogRuntime.finalizeOpenSession(nowSeconds)`
@@ -307,9 +333,10 @@ baseline while they are still active:
    `ShadowMediaPlayer` handle (`getPendingSeek`, `getDataSource`), and
    `LifelogForegroundService.isActivityProducerActive()` / `isWifiObserverActive()` expose whether
    the optional on-device producers are registered, and `isAudioFocusListenerRegistered()` exposes
-   focus registration. None is used in production to make a decision.
-   Remove these accessors when playback and producer/focus observations can be made against a real
-   device or when the test suite supplies its own local doubles.
+   focus registration; `isCallListenerRegistered()` exposes telephony-observer registration. None
+   is used in production to make a decision.
+   Remove these accessors when playback and producer/focus/call observations can be made against a
+   real device or when the test suite supplies its own local doubles.
 
 **Device test path (do this before making any real-framework claim):** install the assembled APK
 on a device/emulator with a real `MediaRecorder`, real sensors, a real vibrator and a real
