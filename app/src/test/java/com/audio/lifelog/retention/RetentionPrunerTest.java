@@ -186,6 +186,90 @@ public class RetentionPrunerTest {
         }
     }
 
+    @Test
+    public void manualOnly_onDemandPrune_removesSyncedAudioKeepsCompanionAndReportsOne()
+            throws Exception {
+        Fixture sent = fixture("sent-manual", 1);
+        stateStore.put(SyncRecord.synced("sent-manual", 1, "digest", NOW - 2 * HOUR));
+        Settings manual = Settings.defaults().toBuilder()
+                .retentionPolicy(RetentionPolicy.MANUAL_ONLY).build();
+
+        int removed = pruner.pruneNow(manual, stateStore);
+
+        assertEquals("one tap removes the one eligible part", 1, removed);
+        assertFalse("the sent audio is gone", sent.part.isFile());
+        assertTrue("the companion survives", sent.metadata.isFile());
+        assertTrue("the pruned fact is explicit", MetadataJson.audioPruned(read(sent.metadata)));
+    }
+
+    @Test
+    public void onDemandInTimedMode_appliesTheChosenWindowNotAllSentAudio() throws Exception {
+        Fixture kept = fixture("timed-young", 1);
+        Fixture pruned = fixture("timed-old", 1);
+        stateStore.put(SyncRecord.synced("timed-young", 1, "d1", NOW - 30 * HOUR));
+        stateStore.put(SyncRecord.synced("timed-old", 1, "d2", NOW - 49 * HOUR));
+
+        int removed = pruner.pruneNow(Settings.defaults(), stateStore);
+
+        assertEquals("only the part past 48 h is removed", 1, removed);
+        assertTrue(kept.part.isFile());
+        assertFalse(pruned.part.isFile());
+        assertTrue(MetadataJson.audioPruned(read(pruned.metadata)));
+        assertFalse(MetadataJson.audioPruned(read(kept.metadata)));
+    }
+
+    @Test
+    public void onDemandNeverRemovesPendingFailedOrUnsyncedAudioEvenInManualOnly()
+            throws Exception {
+        Fixture unsynced = fixture("manual-unsynced", 1);
+        Fixture failed = fixture("manual-failed", 1);
+        Fixture pending = fixture("manual-pending", 1);
+        stateStore.put(SyncRecord.failed("manual-failed", 1, "TIMEOUT", NOW - 200 * HOUR));
+        stateStore.put(SyncRecord.pending("manual-pending", 1));
+        Settings manual = Settings.defaults().toBuilder()
+                .retentionPolicy(RetentionPolicy.MANUAL_ONLY).build();
+
+        int removed = pruner.pruneNow(manual, stateStore);
+
+        assertEquals("no sent part exists, so nothing is removed", 0, removed);
+        assertTrue(unsynced.part.isFile());
+        assertTrue(failed.part.isFile());
+        assertTrue(pending.part.isFile());
+        assertFalse(MetadataJson.audioPruned(read(unsynced.metadata)));
+        assertFalse(MetadataJson.audioPruned(read(failed.metadata)));
+        assertFalse(MetadataJson.audioPruned(read(pending.metadata)));
+    }
+
+    @Test
+    public void onDemandSecondTap_removesNothingAndLeavesTheAuditJsonUntouched() throws Exception {
+        Fixture sent = fixture("manual-twice", 1);
+        stateStore.put(SyncRecord.synced("manual-twice", 1, "digest", NOW - 2 * HOUR));
+        Settings manual = Settings.defaults().toBuilder()
+                .retentionPolicy(RetentionPolicy.MANUAL_ONLY).build();
+
+        assertEquals(1, pruner.pruneNow(manual, stateStore));
+        String afterFirst = read(sent.metadata);
+        assertEquals(1L, MetadataJson.longField(afterFirst, "part"));
+        assertEquals("manual-twice", MetadataJson.stringField(afterFirst, "sessionId"));
+
+        assertEquals("a repeat tap has no work left", 0, pruner.pruneNow(manual, stateStore));
+        assertEquals(afterFirst, read(sent.metadata));
+    }
+
+    @Test
+    public void onDemandMalformedCompanion_isSkippedBeforeAnyAudioDeletion() throws Exception {
+        Fixture part = fixture("malformed", 1);
+        String json = read(part.metadata);
+        Files.write(part.metadata.toPath(),
+                json.substring(0, json.lastIndexOf('}')).getBytes(StandardCharsets.UTF_8));
+        stateStore.put(SyncRecord.synced("malformed", 1, "digest", NOW - 2 * HOUR));
+        Settings manual = Settings.defaults().toBuilder()
+                .retentionPolicy(RetentionPolicy.MANUAL_ONLY).build();
+
+        assertEquals("an unrewritable record is not an audit fact", 0, pruner.pruneNow(manual, stateStore));
+        assertTrue("audio stays when its companion cannot be rewritten honestly", part.part.isFile());
+    }
+
     private Fixture fixture(String sessionId, int partNumber) throws Exception {
         long start = NOW - 200 * HOUR;
         File part = store.partFile(start, sessionId, partNumber, ZoneOffset.UTC);

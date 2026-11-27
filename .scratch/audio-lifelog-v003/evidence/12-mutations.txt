@@ -1,0 +1,17 @@
+# Mutation evidence — AUD-003-12
+
+Each mutation was applied to production code, one targeted test was run, then the mutation was
+reverted and the file re-checked with `grep -rn MUTATION app/src/` (clean). All runs were
+`./gradlew testDebugUnitTest --offline --console=plain --tests <one method>`.
+
+| # | Mutation | Target test | Result |
+|---|----------|-------------|--------|
+| 1 | `thresholdMillis = 0L` — ignore the chosen retention window | `RetentionPrunerTest.onDemandInTimedMode_appliesTheChosenWindowNotAllSentAudio` | FAILED |
+| 2 | treat `FAILED` sync records as eligible "sent" audio | `RetentionPrunerTest.onDemandNeverRemovesPendingFailedOrUnsyncedAudioEvenInManualOnly` | FAILED |
+| 3 | `pruneNow()` delegates to `prune()` (inherits the MANUAL_ONLY automatic gate) | `RetentionPrunerTest.manualOnly_onDemandPrune_removesSyncedAudioKeepsCompanionAndReportsOne` | FAILED |
+| 4 | never increment the removed-parts counter | `DashboardControllerTest.cleanUpNow_removesOnlySentAudioKeepsTheRowAndReportsThePrunedState` | FAILED |
+| 5 | remove the cleanup button's click listener | `AuditDashboardActivityTest.cleanupNowButton_removesOnlySentAudioAndShowsThePrunedRowHonestly` | FAILED |
+
+Cycles 1 and 4 also produced genuine compile-time RED evidence before the production seam existed
+(`pruneNow` missing; `R.id.cleanup_now_button` missing). Cycles 2 and 3 were characterization
+steps on the shared deletion routine; their sensitivity is covered by mutations 1–4.

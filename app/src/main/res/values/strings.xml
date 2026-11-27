@@ -30,6 +30,7 @@
     <string name="delete_message">The audio part and its metadata JSON will be permanently removed from app-private storage.</string>
     <string name="codec_label">Codec: </string>
     <string name="sync_now">Sync Now</string>
+    <string name="cleanup_now">Clean up synced audio now</string>
     <string name="context_not_captured">Not captured</string>
     <string name="context_network">Network</string>
     <string name="context_orientation">Orientation</string>

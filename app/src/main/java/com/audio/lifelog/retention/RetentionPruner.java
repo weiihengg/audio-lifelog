@@ -35,18 +35,41 @@ public final class RetentionPruner {
         this.store = Objects.requireNonNull(store, "store");
     }
 
+    private enum Pass {
+        AUTOMATIC, ON_DEMAND
+    }
+
     /**
-     * Prunes every eligible part. A corrupt companion is skipped, never guessed at; a failed
-     * deletion or metadata write aborts the pass so the stored fact cannot disagree with disk.
+     * The automatic pass used by offload. MANUAL_ONLY is a no-op here: it has no automatic window.
+     * A corrupt companion is skipped, never guessed at; a failed deletion or metadata write aborts
+     * the pass so the stored fact cannot disagree with disk.
+     *
+     * @return the number of parts whose audio this pass actually removed
      */
-    public void prune(Settings settings, SyncStateStore stateStore) {
+    public int prune(Settings settings, SyncStateStore stateStore) {
+        return apply(settings, stateStore, Pass.AUTOMATIC);
+    }
+
+    /**
+     * The on-demand pass used by the manual cleanup button. It is available in every mode. In a
+     * timed mode it applies the chosen window; in MANUAL_ONLY the tap itself is the rule, so every
+     * part already marked SYNCED is eligible. This is not a second deletion path — both public
+     * entries delegate to {@link #apply}, which owns the one delete-and-flag routine.
+     *
+     * @return the number of parts whose audio this pass actually removed
+     */
+    public int pruneNow(Settings settings, SyncStateStore stateStore) {
+        return apply(settings, stateStore, Pass.ON_DEMAND);
+    }
+
+    private int apply(Settings settings, SyncStateStore stateStore, Pass pass) {
         Objects.requireNonNull(settings, "settings");
         Objects.requireNonNull(stateStore, "stateStore");
         RetentionPolicy policy = settings.retentionPolicy();
-        if (policy.hours() <= 0) {
-            return; // MANUAL_ONLY
+        if (pass == Pass.AUTOMATIC && policy.hours() <= 0) {
+            return 0; // MANUAL_ONLY: no automatic pruning
         }
-        long thresholdMillis = Duration.ofHours(policy.hours()).toMillis();
+        long thresholdMillis = Duration.ofHours(Math.max(0, policy.hours())).toMillis();
         long now = clock.millis();
 
         Map<String, Long> syncedAt = new HashMap<>();
@@ -60,16 +83,21 @@ public final class RetentionPruner {
         File[] companions = store.directory().listFiles(
                 (dir, name) -> name.endsWith(".json") && new File(dir, name).isFile());
         if (companions == null) {
-            return;
+            return 0;
         }
+        int removed = 0;
         for (File metadata : companions) {
             String json;
             String sessionId;
             int partNumber;
+            String flagged;
             try {
                 json = new String(Files.readAllBytes(metadata.toPath()), StandardCharsets.UTF_8);
                 sessionId = MetadataJson.stringField(json, "sessionId");
                 partNumber = (int) MetadataJson.longField(json, "part");
+                // Work out the audit rewrite before touching audio: a malformed companion must not
+                // leave a deleted part with no honest record.
+                flagged = MetadataJson.markAudioPruned(json);
             } catch (IOException | IllegalArgumentException e) {
                 continue; // an incomplete or foreign record is not an audit fact we can act on
             }
@@ -79,10 +107,12 @@ public final class RetentionPruner {
             }
             File part = new File(store.directory(),
                     RecordingFileNaming.partFileFor(metadata.getName()));
-            if (part.isFile() && !part.delete() && part.exists()) {
-                throw new IllegalStateException("cannot prune audio: " + part);
+            if (part.isFile()) {
+                if (!part.delete() && part.exists()) {
+                    throw new IllegalStateException("cannot prune audio: " + part);
+                }
+                removed++;
             }
-            String flagged = MetadataJson.markAudioPruned(json);
             if (!flagged.equals(json)) {
                 try {
                     store.writeMetadataAtomic(part, flagged);
@@ -91,6 +121,7 @@ public final class RetentionPruner {
                 }
             }
         }
+        return removed;
     }
 
     private static String key(String sessionId, int partNumber) {

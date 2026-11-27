@@ -17,6 +17,10 @@ import android.widget.TextView;
 import com.audio.lifelog.R;
 import com.audio.lifelog.audiocapture.RecordingStore;
 import com.audio.lifelog.audiocapture.SessionContext;
+import com.audio.lifelog.retention.RetentionPruner;
+import com.audio.lifelog.settings.RetentionPolicy;
+import com.audio.lifelog.settings.Settings;
+import com.audio.lifelog.settings.SharedPreferencesSettingsRepository;
 import com.audio.lifelog.sync.SharedPreferencesSyncStateStore;
 import com.audio.lifelog.sync.SyncRecord;
 
@@ -35,6 +39,9 @@ import org.robolectric.shadows.ShadowMediaPlayer;
 import org.robolectric.shadows.util.DataSource;
 
 import java.io.File;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 
 /** JVM framework observation of the real screen wiring — not a rendering or touch claim. */
 @RunWith(RobolectricTestRunner.class)
@@ -268,6 +275,33 @@ public class AuditDashboardActivityTest {
                 .contains("complete"));
     }
 
+    @Test
+    public void cleanupNowButton_removesOnlySentAudioAndShowsThePrunedRowHonestly() throws Exception {
+        long now = Instant.parse("2026-11-26T12:00:00Z").toEpochMilli();
+        CleanupTestActivity.clock = Clock.fixed(Instant.ofEpochMilli(now), ZoneOffset.UTC);
+        TestActivity.command = onResult -> { }; // unused by this tap, but the controller owns one seam
+        new SharedPreferencesSettingsRepository(RuntimeEnvironment.getApplication()).save(
+                Settings.defaults().toBuilder()
+                        .retentionPolicy(RetentionPolicy.MANUAL_ONLY).build());
+        FinalizedSession sent = DashboardFixtures.finalized(store, "ui-sent", 1, 60, 512, true);
+        FinalizedSession pending = DashboardFixtures.finalized(store, "ui-pending", 1, 60, 512, true);
+        new SharedPreferencesSyncStateStore(RuntimeEnvironment.getApplication())
+                .put(SyncRecord.synced("ui-sent", 1, "digest", now - 3_600_000L));
+
+        Activity activity = Robolectric.buildActivity(CleanupTestActivity.class).setup().get();
+        activity.findViewById(R.id.cleanup_now_button).performClick();
+
+        assertFalse("sent audio removed by the on-screen button", sent.partFile().isFile());
+        assertTrue("unsynced audio untouched", pending.partFile().isFile());
+        assertTrue("companion retained", sent.metadataFile().isFile());
+        String status = ((TextView) activity.findViewById(R.id.dashboard_status))
+                .getText().toString();
+        assertTrue(status, status.contains("Cleanup complete"));
+        ListView list = activity.findViewById(R.id.session_list);
+        assertTrue(rowContaining(list, "ui-sent").contains("Audio pruned"));
+        assertTrue(rowContaining(list, "ui-pending").contains("Pending"));
+    }
+
     private static String rowContaining(ListView list, String sessionId) {
         return textOf(viewContaining(list, sessionId));
     }
@@ -292,12 +326,22 @@ public class AuditDashboardActivityTest {
     }
 
     /** A protected factory is the screen's only injected seam; production wiring is unchanged. */
-    public static final class TestActivity extends AuditDashboardActivity {
+    public static class TestActivity extends AuditDashboardActivity {
         static SyncNowCommand command;
 
         @Override
         protected SyncNowCommand createSyncNowCommand() {
             return command;
+        }
+    }
+
+    /** Fixed-clock seam for the cleanup button; no wall-clock wait or device needed. */
+    public static final class CleanupTestActivity extends TestActivity {
+        static Clock clock;
+
+        @Override
+        protected RetentionPruner createRetentionPruner(RecordingStore store) {
+            return new RetentionPruner(clock, store);
         }
     }
 }

@@ -19,8 +19,11 @@ import com.audio.lifelog.audiocapture.RecordingStore;
 import com.audio.lifelog.offload.WorkManagerOffloadScheduler;
 import com.audio.lifelog.offload.WorkManagerSyncNowCommand;
 import com.audio.lifelog.offload.WorkManagerWorkCompletionWatcher;
+import com.audio.lifelog.retention.RetentionPruner;
+import com.audio.lifelog.settings.SharedPreferencesSettingsRepository;
 import com.audio.lifelog.sync.SharedPreferencesSyncStateStore;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -69,7 +72,9 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
         controller = new DashboardController(store,
                 new AuditPlayer(new AndroidMediaPlayerControl(), store),
                 new SessionDeleter(store), this,
-                new SharedPreferencesSyncStateStore(this), createSyncNowCommand());
+                new SharedPreferencesSyncStateStore(this), createSyncNowCommand(),
+                createRetentionPruner(store),
+                new SharedPreferencesSettingsRepository(this));
 
         adapter = new ArrayAdapter<FinalizedSession>(this, R.layout.session_row,
                 R.id.row_details, new ArrayList<>()) {
@@ -127,6 +132,7 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
         });
         findViewById(R.id.delete_button).setOnClickListener(v -> controller.requestDelete());
         findViewById(R.id.sync_now_button).setOnClickListener(v -> controller.syncNow());
+        findViewById(R.id.cleanup_now_button).setOnClickListener(v -> controller.cleanUpNow());
 
         controller.refresh();
     }
@@ -135,6 +141,11 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
     protected SyncNowCommand createSyncNowCommand() {
         return new WorkManagerSyncNowCommand(new WorkManagerOffloadScheduler(this),
                 new WorkManagerWorkCompletionWatcher(this));
+    }
+
+    /** The one pruning module, wired with the device clock in production and a fake in tests. */
+    protected RetentionPruner createRetentionPruner(RecordingStore store) {
+        return new RetentionPruner(Clock.systemUTC(), store);
     }
 
     /** Public seam for a user scrub; the SeekBar listener is the only production caller. */
