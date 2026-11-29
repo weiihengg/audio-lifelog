@@ -48,6 +48,7 @@ To ensure high reliability, low power consumption, and realistic engineering sco
 * **NO Cloud Processing / Third-Party APIs:** Zero audio or transcriptions leave the local network. No OpenAI, Anthropic, or cloud STT APIs are used.
 * **NO Real-Time On-Phone Diarization / Transcription:** The phone does not run Whisper or complex neural networks. It acts purely as a low-power acoustic sensor and buffer.
 * **NO Call Wiretapping / System Audio Interception:** The app does not attempt to bypass Android security to record private phone calls or VOIP audio.
+* **NO Boot-Time Auto-Restore / Re-Arm After Reboot or Force-Stop:** After a device reboot (`BOOT_COMPLETED`) or force-stop, the app stays dormant/disarmed until the user explicitly opens the app or taps the Quick Settings tile. Android 14+ (API 34+) forbids a `BOOT_COMPLETED` receiver from starting a `microphone` foreground service in the background, and silent boot-time restoration is intentionally out of scope (PR #29 closed). In-session OS kills while armed remain handled by `START_STICKY` service restart.
 
 ---
 

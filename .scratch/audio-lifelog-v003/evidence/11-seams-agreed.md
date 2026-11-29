@@ -9,7 +9,7 @@ The existing `WifiNetworkObserver`, the existing `armIfNeeded()` arm path and ti
 `TriggerEventStore` are reused; no second network monitor, no new permission, no new event store.
 
 Out of scope: changing the default (off), any permission prompt, a second network callback,
-boot-time listening (ticket 08), QA/Critique scores (separate roles). No device or emulator is
+boot-time listening (explicit non-goal per `BuildPlan/INTENT.md`, PR #29 closed), QA/Critique scores (separate roles). No device or emulator is
 claimed: network events are injected at public seams and observed as JVM/Robolectric framework
 state.
 
