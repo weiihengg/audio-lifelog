@@ -48,8 +48,7 @@ public class HttpSyncTransportTest {
 
     @Test
     public void uploadSendsMultipartPartsAndTheAgreedHeaders() throws Exception {
-        opener.connection.response = ("{\"status\":\"verified\",\"sha256\":\"" + request.audioSha256()
-                + "\"}").getBytes(StandardCharsets.UTF_8);
+        opener.connection.response = verifiedJson(request.audioSha256(), request.metadataSha256());
 
         UploadResponse response = new HttpSyncTransport(opener, 5000, 5000).upload(request);
 
@@ -71,6 +70,28 @@ public class HttpSyncTransportTest {
         assertTrue(response.verified());
         assertEquals(request.audioSha256(), response.sha256());
         assertTrue("connection is always released", opener.connection.disconnected);
+    }
+
+    @Test
+    public void verifiedResponseCarriesBothDigestsFromTheReceiver() throws Exception {
+        opener.connection.response = verifiedJson(request.audioSha256(), request.metadataSha256());
+
+        UploadResponse response = new HttpSyncTransport(opener, 5000, 5000).upload(request);
+
+        assertTrue(response.verified());
+        assertEquals(request.audioSha256(), response.sha256());
+        assertEquals(request.metadataSha256(), response.metadataSha256());
+    }
+
+    @Test
+    public void verifiedResponseWithoutMetadataDigestExposesNoDigest() throws Exception {
+        opener.connection.response = ("{\"status\":\"verified\",\"sha256\":\""
+                + request.audioSha256() + "\"}").getBytes(StandardCharsets.UTF_8);
+
+        UploadResponse response = new HttpSyncTransport(opener, 5000, 5000).upload(request);
+
+        assertTrue("the adapter reports what the receiver sent", response.verified());
+        assertNull(response.metadataSha256());
     }
 
     @Test
@@ -126,8 +147,7 @@ public class HttpSyncTransportTest {
 
     @Test
     public void mdnsLocalNameKeepsTheSameUrlAndHeaderContract() throws Exception {
-        opener.connection.response = ("{\"status\":\"verified\",\"sha256\":\""
-                + request.audioSha256() + "\"}").getBytes(StandardCharsets.UTF_8);
+        opener.connection.response = verifiedJson(request.audioSha256(), request.metadataSha256());
 
         UploadResponse response = new HttpSyncTransport(opener, 5000, 5000)
                 .upload(requestWithHost("workstation.local"));
@@ -141,8 +161,7 @@ public class HttpSyncTransportTest {
 
     @Test
     public void ipv6LocalHostIsBracketedInTheUrl() throws Exception {
-        opener.connection.response = ("{\"status\":\"verified\",\"sha256\":\""
-                + request.audioSha256() + "\"}").getBytes(StandardCharsets.UTF_8);
+        opener.connection.response = verifiedJson(request.audioSha256(), request.metadataSha256());
 
         UploadResponse response = new HttpSyncTransport(opener, 5000, 5000)
                 .upload(requestWithHost("fd00::1"));
@@ -164,6 +183,12 @@ public class HttpSyncTransportTest {
                 opener.connection.headers.isEmpty());
         assertFalse("no body may be written for a non-local host",
                 opener.connection.out.size() > 0);
+    }
+
+    private byte[] verifiedJson(String audioDigest, String metadataDigest) {
+        return ("{\"status\":\"verified\",\"sha256\":\"" + audioDigest
+                + "\",\"metadata_sha256\":\"" + metadataDigest + "\"}")
+                .getBytes(StandardCharsets.UTF_8);
     }
 
     private UploadRequest requestWithHost(String host) {

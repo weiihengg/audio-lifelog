@@ -8,9 +8,11 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
 import android.widget.CheckBox;
 import android.widget.RadioGroup;
 
+import com.audio.lifelog.LifelogForegroundService;
 import com.audio.lifelog.R;
 
 import org.junit.Before;
@@ -115,6 +117,34 @@ public class SettingsAdditionsActivityTest {
         assertFalse(((CheckBox) afterRestart.findViewById(R.id.wifi_auto_arm_toggle)).isEnabled());
         assertNull("auto-arm must never request a permission of its own",
                 shadowOf(afterRestart).getLastRequestedPermission());
+    }
+
+    @Test
+    public void toggleOnlySave_notifiesTheRunningService_withoutChangingTheFilter() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
+                Manifest.permission.ACCESS_FINE_LOCATION);
+        Activity activity = Robolectric.buildActivity(SettingsActivity.class).create().get();
+        ((CheckBox) activity.findViewById(R.id.wifi_filter_toggle)).setChecked(true);
+        int before = settingsChangedCount(activity);
+        CheckBox autoArm = (CheckBox) activity.findViewById(R.id.wifi_auto_arm_toggle);
+
+        autoArm.setChecked(true);
+
+        assertTrue(repository.load().wifiAutoArmEffective());
+        assertEquals("a toggle-only save must reach the live service",
+                before + 1, settingsChangedCount(activity));
+        assertNull("auto-arm itself requests nothing",
+                shadowOf(activity).getLastRequestedPermission());
+    }
+
+    private int settingsChangedCount(Activity activity) {
+        int count = 0;
+        for (Intent started : shadowOf(activity).getAllStartedServices()) {
+            if (LifelogForegroundService.ACTION_SETTINGS_CHANGED.equals(started.getAction())) {
+                count++;
+            }
+        }
+        return count;
     }
 
     @Test

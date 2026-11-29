@@ -1,0 +1,80 @@
+Starting a Gradle Daemon, 1 busy and 1 stopped Daemons could not be reused, use --status for details
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:generateDebugResValues UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :app:processDebugMainManifest UP-TO-DATE
+> Task :app:processDebugManifest UP-TO-DATE
+> Task :app:processDebugManifestForPackage UP-TO-DATE
+> Task :app:processDebugResources UP-TO-DATE
+> Task :app:compileDebugJavaWithJavac UP-TO-DATE
+> Task :app:bundleDebugClassesToRuntimeJar UP-TO-DATE
+> Task :app:bundleDebugClassesToCompileJar UP-TO-DATE
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:javaPreCompileDebugUnitTest UP-TO-DATE
+
+> Task :app:compileDebugUnitTestJavaWithJavac
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt11/app/src/test/java/com/audio/lifelog/WifiRejoinAutoArmerTest.java:33: error: cannot find symbol
+    private WifiRejoinAutoArmer armer;
+            ^
+  symbol:   class WifiRejoinAutoArmer
+  location: class WifiRejoinAutoArmerTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt11/app/src/test/java/com/audio/lifelog/WifiRejoinAutoArmerTest.java:42: error: cannot find symbol
+        armer = new WifiRejoinAutoArmer(() -> settings, () -> state, events,
+                    ^
+  symbol:   class WifiRejoinAutoArmer
+  location: class WifiRejoinAutoArmerTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt11/app/src/test/java/com/audio/lifelog/WifiRejoinAutoArmerTest.java:64: error: package WifiRejoinAutoArmer does not exist
+        WifiRejoinAutoArmer.Outcome outcome = armer.onNetworkEvent(
+                           ^
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt11/app/src/test/java/com/audio/lifelog/WifiRejoinAutoArmerTest.java:67: error: package WifiRejoinAutoArmer does not exist
+        assertEquals(WifiRejoinAutoArmer.Outcome.NO_ATTEMPT, outcome);
+                                        ^
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt11/app/src/test/java/com/audio/lifelog/WifiRejoinAutoArmerTest.java:79: error: package WifiRejoinAutoArmer does not exist
+        WifiRejoinAutoArmer.Outcome outcome = armer.onNetworkEvent(
+                           ^
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt11/app/src/test/java/com/audio/lifelog/WifiRejoinAutoArmerTest.java:82: error: package WifiRejoinAutoArmer does not exist
+        assertEquals(WifiRejoinAutoArmer.Outcome.NO_ATTEMPT, outcome);
+                                        ^
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt11/app/src/test/java/com/audio/lifelog/WifiRejoinAutoArmerTest.java:91: error: package WifiRejoinAutoArmer does not exist
+        WifiRejoinAutoArmer.Outcome outcome = armer.onNetworkEvent(
+                           ^
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt11/app/src/test/java/com/audio/lifelog/WifiRejoinAutoArmerTest.java:94: error: package WifiRejoinAutoArmer does not exist
+        assertEquals(WifiRejoinAutoArmer.Outcome.NO_ATTEMPT, outcome);
+                                        ^
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt11/app/src/test/java/com/audio/lifelog/WifiRejoinAutoArmerTest.java:103: error: package WifiRejoinAutoArmer does not exist
+        WifiRejoinAutoArmer.Outcome outcome = armer.onNetworkEvent(
+                           ^
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt11/app/src/test/java/com/audio/lifelog/WifiRejoinAutoArmerTest.java:106: error: package WifiRejoinAutoArmer does not exist
+        assertEquals(WifiRejoinAutoArmer.Outcome.NO_ATTEMPT, outcome);
+                                        ^
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt11/app/src/test/java/com/audio/lifelog/WifiRejoinAutoArmerTest.java:116: error: package WifiRejoinAutoArmer does not exist
+        WifiRejoinAutoArmer.Outcome outcome = armer.onNetworkEvent(
+                           ^
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt11/app/src/test/java/com/audio/lifelog/WifiRejoinAutoArmerTest.java:119: error: package WifiRejoinAutoArmer does not exist
+        assertEquals(WifiRejoinAutoArmer.Outcome.NO_ATTEMPT, outcome);
+                                        ^
+12 errors
+
+> Task :app:compileDebugUnitTestJavaWithJavac FAILED
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugUnitTestJavaWithJavac'.
+> Compilation failed; see the compiler error output for details.
+
+* Try:
+> Run with --info option to get more log output.
+> Run with --scan to get full insights.
+
+BUILD FAILED in 37s
+19 actionable tasks: 1 executed, 18 up-to-date

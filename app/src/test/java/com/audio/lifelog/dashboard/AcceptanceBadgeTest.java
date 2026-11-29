@@ -50,6 +50,7 @@ public class AcceptanceBadgeTest {
         String receiptJson = AcceptanceArtifacts.read("03-receiver/verified.json");
         String receiptStatus = AcceptanceArtifacts.field(receiptJson, "responseStatus");
         String verifiedDigest = AcceptanceArtifacts.field(receiptJson, "sha256");
+        String verifiedMetadataDigest = AcceptanceArtifacts.field(receiptJson, "metadataSha256");
         assertEquals("the receiver must have verified the upload", "verified", receiptStatus);
         String sessionId = AcceptanceArtifacts.field(receiptJson, "sessionId");
         String transcript = AcceptanceArtifacts.field(receiptJson, "transcript");
@@ -92,7 +93,9 @@ public class AcceptanceBadgeTest {
         SyncCoordinator coordinator = new SyncCoordinator(request -> {
             assertEquals("the coordinator must hash the same bytes the receiver verified",
                     verifiedDigest, request.audioSha256());
-            return UploadResponse.of(200, "verified", verifiedDigest);
+            assertEquals("the coordinator must hash the same metadata bytes the receiver verified",
+                    verifiedMetadataDigest, request.metadataSha256());
+            return UploadResponse.of(200, "verified", verifiedDigest, verifiedMetadataDigest);
         }, stateStore);
         SyncStatus status = coordinator.sync(new SyncJob(sessionId, partNumber, partFile,
                 row.metadataFile(), SyncTarget.of("127.0.0.1", 8765)), settings);

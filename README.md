@@ -349,14 +349,16 @@ baseline while they are still active:
    as a codec or audio-content claim.
 2. **`@ConscryptMode(OFF)`** — on `ServiceLifecycleIntegrationTest`,
    `QuickSettingsLifecycleTest`, `RecordAudioPermissionTest`, `OnboardingDialogTest`,
-   `ForegroundNotificationTest`, `AndroidMediaRecorderAdapterTest`, `AndroidVibratorOutputTest`,
-   `AndroidMediaPlayerControlTest`, `AuditDashboardActivityTest`, `SettingsActivityTest`,
+   `ForegroundNotificationTest`, `ForegroundServiceLowMemoryTest`,
+   `AndroidMediaRecorderAdapterTest`, `AndroidVibratorOutputTest`,
+   `AndroidMediaPlayerControlTest`, `AuditDashboardActivityTest`, `EventLogActivityTest`,
+   `SettingsActivityTest`, `SettingsAdditionsActivityTest`, `SettingsAdditionsPersistenceTest`,
    `SharedPreferencesSettingsRepositoryTest`, `SettingsDebounceWiringTest`,
    `SettingsDomainWiringTest`, `TransitGuardFrameworkTest`, `ActivityRecognitionProducerTest`,
-   `AndroidContextTagSourceTest`, `WifiNetworkObserverTest`, `WifiWhitelistFrameworkTest` and
-   `SharedPreferencesSyncStateStoreTest`.
+   `AndroidContextTagSourceTest`, `WifiNetworkObserverTest`, `WifiWhitelistFrameworkTest`,
+   `WifiRejoinAutoArmFrameworkTest` and `SharedPreferencesSyncStateStoreTest`.
    This aarch64 host has no Conscrypt JNI build, so Robolectric falls back to BouncyCastle.
-   Remove all nineteen annotations when Robolectric runs on a host with a usable Conscrypt JNI
+   Remove all twenty-four annotations when Robolectric runs on a host with a usable Conscrypt JNI
    (x86_64, or an aarch64 JNI build); re-run the full suite and compare results before trusting
    TLS/provider-dependent behaviour.
 3. **`QEMU_LD_PREFIX`** — exported in the Build section above. It supplies an amd64 sysroot so
@@ -378,6 +380,44 @@ notification drawer; drive the same lifecycle with `adb` and read the artefacts 
 Robolectric shadow or `@ConscryptMode` override, so it is the baseline for latency, codec and
 haptic-perceptibility claims. The JVM numbers above are not comparable to it until switches 1
 and 2 are removed, and even then they remain framework observations, not hardware evidence.
+
+## Optional Wi-Fi rejoin auto-arm (v0.0.3 ticket 11)
+
+`Settings.wifiAutoArmOnRejoin` stays off on a fresh install and is inert unless the whitelist
+filter is on (`wifiAutoArmEffective()` is the conjunction). `SettingsActivity` offers the checkbox
+only while the filter is on and location is granted, and a toggle-only save now signals the
+running service so the opt-in is live without an arm/disarm cycle; `LifelogRuntime.applyWifiFilter`
+copies the whole Wi-Fi half of the one record. No new permission or control is introduced.
+
+`WifiRejoinAutoArmer` owns the one decision. On an emitted change-only
+`NetworkFilterEvent.connectedTo(ssid)` it attempts an arm only when the opt-in is effective and the
+app is `DISARMED`; it calls the SAME `armIfNeeded()` path an explicit ARM and a restart use, then
+delivers the event to the rebuilt runtime so the whitelist latch is set. With the toggle off, the
+filter off, a non-whitelisted SSID or an already-armed app it does nothing and writes no row. The
+existing `WifiNetworkObserver` stays registered while disarmed only when the opt-in gives the
+service a reason to watch (one callback, never two); the service stays alive without a foreground
+notice in that state, and still stops on disarm when the opt-in is off. With the opt-in off the
+v0.0.2 behaviour is unchanged: a whitelisted reconnect alone never re-arms the app.
+
+One attempt row (`DISARMED → DISARMED`, with the SSID) and one outcome row (`DISARMED → IDLE` on
+success, `DISARMED → DISARMED` with `REFUSED` on a denied foreground start) are appended to ticket
+02's one `TriggerEventStore`; a repeated event while armed invents no second row. The rows use the
+existing `STATE_TRANSITION` kind and the stable `wifi rejoin` marker, so no event-schema change is
+needed and the in-app viewer shows them as ordinary state changes with detail text.
+
+Verified on this host (JVM/Robolectric framework observations — NOT device evidence):
+`WifiRejoinAutoArmerTest` (9 pure JVM tests) drives the production decision with a real temporary
+event store and an injected re-arm callback; `WifiRejoinAutoArmFrameworkTest` (6 Robolectric tests)
+drives the real observer's `ConnectivityManager.NetworkCallback` and the service's public dispatch
+seam, observing shadowed sensor registration and foreground notices, the one callback count, the
+absence of a requested permission and the shared store. `SettingsAdditionsActivityTest` gains one
+Robolectric observation of the toggle-only live signal. No router, location fix, OS dialog or
+real process death was present.
+
+The historical spec/ticket/README disagreement on reconnect arming is recorded verbatim — both
+sides and the earlier open ruling — in
+`.scratch/audio-lifelog-v003/build-summaries/11-reconnect-arming-decision.md` and left as a human
+decision; this ticket implements only the ticket's explicit opt-in form.
 
 ## In-app audit dashboard (AUD-001-08)
 
@@ -685,18 +725,23 @@ The token is deliberately not a CLI flag, so it never appears in a process listi
 
 Upload contract: multipart `POST /api/v1/sessions/upload` with parts `audio`
 (`.opus` or `.m4a`) and `metadata` (`.json`), plus headers
-`X-Lifelog-Token`, `X-Lifelog-SHA256` (hex digest of the audio bytes) and
-`X-Lifelog-Session-ID`. A wrong token returns 401; a digest mismatch returns 400.
-Only after the digest matches are the bytes renamed into
-`<staging>/<session_id>/` and the audio handed to `verify_audio.py --json`; a
-timestamped transcript document is written under
-`<transcripts>/<session_id>-<UTC-timestamp>.json`. The success body
-is exactly `{"status": "verified", "sha256": "..."}`. A transcription backend
-failure is logged to stderr but does not turn a verified upload into a retryable
-5xx. Dispatch completes before the response; the spec's "asynchronous" wording
-and the ticket's observable-outcome wording are quoted verbatim in
+`X-Lifelog-Token`, `X-Lifelog-SHA256` (hex digest of the audio bytes),
+`X-Lifelog-Metadata-SHA256` (hex digest of the companion JSON bytes) and
+`X-Lifelog-Session-ID`. A wrong token returns 401; a missing, malformed or
+mismatched digest for either part returns 400 before any session directory is
+created, so a rejection cannot leave a partially staged session. Only after
+BOTH digests match are the bytes renamed into `<staging>/<session_id>/` and the
+audio handed to `verify_audio.py --json`; a timestamped transcript document is
+written under `<transcripts>/<session_id>-<UTC-timestamp>.json`. The success
+body echoes both verified digests:
+`{"status": "verified", "sha256": "<audio>", "metadata_sha256": "<metadata>"}`.
+A transcription backend failure is logged to stderr but does not turn a verified
+upload into a retryable 5xx. Dispatch completes before the response; the spec's
+"asynchronous" wording and the ticket's observable-outcome wording are quoted verbatim in
 `.scratch/audio-lifelog-v002/build-summaries/05-dispatch-timing-decision.md`.
-See `docs/adr/0002-ingestion-receiver-seams.md` for the seams and decisions.
+See `docs/adr/0002-ingestion-receiver-seams.md` for the seams and decisions, and
+`.scratch/audio-lifelog-v003/build-summaries/10-receiver-dual-digest-decision.md`
+for the verbatim audio-only-versus-dual-digest conflict.
 
 mDNS advertisement uses `_lifelog._tcp.local.` and is enabled by default;
 `--no-advertise` or `LIFELOG_ADVERTISE=0` disables it. `zeroconf` is declared in
@@ -707,7 +752,9 @@ the tests prove the production registration call through a fake zeroconf module.
 The service-type spelling difference between the spec's decision and User Story
 20 is recorded in `.scratch/audio-lifelog-v002/build-summaries/05-service-type-notation-decision.md`;
 the single-digest-versus-per-file-checksum ambiguity is recorded in
-`05-digest-scope-decision.md`.
+`05-digest-scope-decision.md`. Ticket 10's dual-digest receiver ruling and the
+verbatim source conflict are in
+`.scratch/audio-lifelog-v003/build-summaries/10-receiver-dual-digest-decision.md`.
 
 ## Sync transport seam (AUD-002-06)
 
@@ -716,10 +763,13 @@ the single-digest-versus-per-file-checksum ambiguity is recorded in
 seam. `HttpSyncTransport` is the one production adapter: a multipart POST to
 `/api/v1/sessions/upload` with `X-Lifelog-Token`, `X-Lifelog-SHA256` (audio),
 `X-Lifelog-Metadata-SHA256` (companion JSON) and `X-Lifelog-Session-ID`. Only a 200 response with
-`{"status":"verified","sha256":"<computed audio digest>"}` can move a part to `SYNCED`; a
-mismatched digest, any other response, a timeout or a 5xx after the bounded retry budget marks it
-`FAILED`. The state is persisted per finalized part by `SharedPreferencesSyncStateStore` so the
-badge and pruning tickets can read it after a process restart.
+`{"status":"verified","sha256":"<computed audio digest>","metadata_sha256":"<computed metadata digest>"}`
+can move a part to `SYNCED`. A wrong or missing companion digest, a mismatched audio digest, any
+other response, a timeout or a 5xx after the bounded retry budget marks it `FAILED`. The receiver
+now echoes both digests (v0.0.3 ticket 10); against the older v0.0.2 receiver the phone fails
+closed rather than claiming a verified metadata transfer. The state is persisted per finalized
+part by `SharedPreferencesSyncStateStore` so the badge and pruning tickets can read it after a
+process restart.
 
 `SyncCoordinator` owns target resolution, per-file SHA-256, bounded retry (three attempts, linear
 backoff, timeout and 5xx only) and state mutation. It takes the whole `Settings` record: the

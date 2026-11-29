@@ -11,7 +11,7 @@
   "sha256": "8282a4252d125dbd17ee72135c1f7055614a0cbf69a56775f58b2e6679a9cc54",
   "metadataSha256": "9caecd110102f98eced34328eebc45a5135868769d7083c4572010f8ffee98a3",
   "stagedAudio": "/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-wt10v2/.scratch/audio-lifelog-v002/evidence/acceptance/03-receiver/staging/acceptance-session/LIFELOG_20261122_134506_acceptance-session_part01.opus",
-  "transcript": "/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-wt10v2/.scratch/audio-lifelog-v002/evidence/acceptance/03-receiver/transcripts/acceptance-session-20261125T040426.001428Z.json",
+  "transcript": "../.scratch/audio-lifelog-v002/evidence/acceptance/03-receiver/transcripts/acceptance-session-20261125T040426.001428Z.json",
   "transcriptText": "The quick brown fox jumps over the lazy dog.",
   "phraseKeywordsFound": [
     "quick",

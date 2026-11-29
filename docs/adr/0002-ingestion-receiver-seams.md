@@ -3,6 +3,7 @@
 **Status:** Accepted
 **Scope:** `ingestion_server.py` (AUD-002-05), its tests and `requirements-ingestion.txt`.
 No Android, Gradle or state-model code is involved.
+**Superseded by:** v0.0.3 ticket 10 (dual-digest receiver) — see the "Superseding note — v0.0.3 ticket 10" section below; decision 2 is kept here as the v0.0.2 historical record, not rewritten.
 
 ## Context
 
@@ -74,3 +75,15 @@ dispatch and advertisement paths to exist in production code, not only in tests.
 - Because the digest covers audio only, a corrupted companion JSON is rejected
   by the JSON parse but not cryptographically. A per-file digest needs a new
   header contract and a human ruling.
+
+## Superseding note — v0.0.3 ticket 10 (workstation dual-digest verification)
+
+Decision 2 above remains the v0.0.2 record and is not rewritten here. Ticket 10 of the v0.0.3 spec
+requires `ingestion_server.py` to require `X-Lifelog-Metadata-SHA256`, verify the SHA-256 of the
+companion JSON bytes as well as the audio stream, reject a missing, malformed or mismatched
+companion digest with HTTP 400 before staging anything, and echo both verified digests in the 200
+response (`sha256` and `metadata_sha256`). The audio digest header, the token, session/filename
+validation, JSON-object validation, dispatch timing, non-fatal backend failure and advertisement
+decisions are unchanged. The old audio-only receiver contract and the verbatim source conflict are
+recorded in
+`.scratch/audio-lifelog-v003/build-summaries/10-receiver-dual-digest-decision.md`.
