@@ -91,16 +91,18 @@ public final class LifelogRuntime implements FocusDecisionSink {
     }
 
     /**
-     * Applies a newly saved settings record's Wi-Fi policy to this live session. The repository
-     * remains the only owner of the values; only the restriction and its saved list are copied in,
-     * while the arm-time snapshot of every other preference is kept intact so no in-flight window
-     * or posture rule changes mid-session. The domain snapshot stays exactly what is enforced.
+     * Applies a newly saved settings record's Wi-Fi policy to this live session: the master
+     * filter, its whitelist and the rejoin opt-in are the one record's Wi-Fi half. The repository
+     * remains the only owner of the values; only this half is copied in, while the arm-time
+     * snapshot of every other preference is kept intact so no in-flight window or posture rule
+     * changes mid-session. The domain snapshot stays exactly what is enforced.
      */
     public synchronized void applyWifiFilter(Settings stored) {
         Objects.requireNonNull(stored, "stored");
         Settings applied = settings.toBuilder()
                 .wifiFilterEnabled(stored.wifiFilterEnabled())
                 .allowedSsids(stored.allowedSsids())
+                .wifiAutoArmOnRejoin(stored.wifiAutoArmOnRejoin())
                 .build();
         this.settings = applied;
         machine.applyWifiFilter(applied);
