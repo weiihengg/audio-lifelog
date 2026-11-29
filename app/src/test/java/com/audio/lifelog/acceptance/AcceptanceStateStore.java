@@ -3,18 +3,17 @@ package com.audio.lifelog.acceptance;
 import com.audio.lifelog.sync.SyncRecord;
 import com.audio.lifelog.sync.SyncStateStore;
 
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * One in-memory state-store double shared by the offload and badge stages, plus the fixed
- * recording time both stages use. Both are test plumbing at the existing public store seam.
+ * One in-memory state-store double shared by acceptance stages, plus the fixed recording time
+ * alias kept for v0.0.2 compatibility. Both are test plumbing at the existing public store seam.
  */
 public final class AcceptanceStateStore implements SyncStateStore {
-    public static final long START_MILLIS = Instant.parse("2026-11-22T13:45:06Z").toEpochMilli();
+    public static final long START_MILLIS = AcceptanceArtifacts.START_MILLIS;
 
     private final Map<String, SyncRecord> records = new LinkedHashMap<>();
 
