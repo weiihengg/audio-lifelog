@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Validate every artifact of the v0.0.3 acceptance run and print its coverage + gaps.
+"""Validate every artifact of the v0.0.3 acceptance run and print coverage + device-only steps.
 
-Invoked only by scripts/acceptance-v003.sh after all stages have finished. It reads real
-artifacts (JUnit XML, unittest console output, JSON traces, staged files, transcript, APK bytes)
-and fails if any link in the chain disagrees with another. Missing v003 behaviours are not
-counted as passes: they are printed with the branch/PR that owns them and the command or human
-decision that closes them. No device, socket, router or network result is inferred.
+Invoked by scripts/acceptance-v003.sh after all stages finish. Reads real artifacts written
+during the run (JUnit XML, unittest output, JSON traces, exported event log, staged upload
+bundle, receiver receipt, Whisper transcript, synthetic update bytes, and assembled debug APK)
+and fails if any check fails or any integrated v0.0.3 behaviour is missing.
+
+No device, emulator, live LAN socket, router, GitHub download or OS installer runs here.
+Boot-time auto-restore (BOOT_COMPLETED / PR #29) is verified to be excluded as an explicit
+non-goal per BuildPlan/INTENT.md.
 """
 
 from __future__ import annotations
@@ -18,7 +21,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ARTIFACTS = Path(os.environ["LIFELOG_ACCEPTANCE_DIR"])
+DEFAULT_ARTIFACTS = ROOT / ".scratch" / "audio-lifelog-v003" / "evidence" / "acceptance"
+ARTIFACTS = Path(os.environ.get("LIFELOG_ACCEPTANCE_V003_DIR", str(DEFAULT_ARTIFACTS)))
 REPO_DIR = Path(os.environ.get("LIFELOG_REPO_DIR", str(ROOT)))
 CHECKS: list[tuple[str, bool, str]] = []
 
@@ -90,124 +94,142 @@ def marker_present(kind: str, value: str) -> bool:
         needle, relative = value.split(" :: ", 1)
         target = REPO_DIR / relative
         return target.is_file() and needle in target.read_text(encoding="utf-8", errors="replace")
+    if kind == "absent":
+        needle, relative = value.split(" :: ", 1)
+        target = REPO_DIR / relative
+        return target.is_file() and needle not in target.read_text(encoding="utf-8", errors="replace")
     raise AssertionError(kind)
 
 
-# Behaviour -> real-file markers, owning branch/PR, and the command or human decision that closes it.
-# A marker is checked against THIS tree; no behaviour is claimed from a branch name alone.
 BEHAVIOURS = [
     {
+        "name": "settings defaults (v0.0.3)",
+        "markers": [
+            ("contains", "ChunkDuration.DEFAULT :: app/src/main/java/com/audio/lifelog/settings/Settings.java"),
+            ("contains", "wifiAutoArmOnRejoin :: app/src/main/java/com/audio/lifelog/settings/Settings.java"),
+            ("contains", "autoCheckUpdatesOnLaunch :: app/src/main/java/com/audio/lifelog/settings/Settings.java"),
+        ],
+        "owner": "integration/v0.0.1 (PR #22, PR #32, PR #36)",
+    },
+    {
         "name": "long-session chunking",
-        "markers": [("file", "app/src/main/java/com/audio/lifelog/settings/ChunkDuration.java"),
-                    ("file", "app/src/main/java/com/audio/lifelog/audiocapture/ChunkRotationSink.java")],
-        "owner": "ticket/v003-04-auto-chunking (82f5c58); contained in ticket/v003-11-wifi-rejoin-auto-arm (625bec6)",
-        "close": "after Head Engineer review: git merge ticket/v003-11-wifi-rejoin-auto-arm, resolve Settings/service/manifest conflicts, rerun ./scripts/acceptance-v003.sh",
+        "markers": [
+            ("file", "app/src/main/java/com/audio/lifelog/settings/ChunkDuration.java"),
+            ("file", "app/src/main/java/com/audio/lifelog/audiocapture/ChunkRotationSink.java"),
+        ],
+        "owner": "integration/v0.0.1 (PR #25)",
     },
     {
         "name": "audio focus pause/resume",
-        "markers": [("file", "app/src/main/java/com/audio/lifelog/focus/AudioFocusManager.java"),
-                    ("file", "app/src/main/java/com/audio/lifelog/debounce/AudioFocusEvent.java")],
-        "owner": "ticket/v003-05-audio-focus (e42ff88)",
-        "close": "same reviewed merge as chunking; rerun ./scripts/acceptance-v003.sh",
+        "markers": [
+            ("file", "app/src/main/java/com/audio/lifelog/focus/AudioFocusManager.java"),
+            ("file", "app/src/main/java/com/audio/lifelog/debounce/AudioFocusEvent.java"),
+        ],
+        "owner": "integration/v0.0.1 (PR #26)",
     },
     {
         "name": "call interruption handling",
         "markers": [("file", "app/src/main/java/com/audio/lifelog/call/CallStateManager.java")],
-        "owner": "ticket/v003-06-call-interruption (95e0f30)",
-        "close": "same reviewed merge as chunking; rerun ./scripts/acceptance-v003.sh",
+        "owner": "integration/v0.0.1 (PR #27)",
     },
     {
         "name": "service restart armed-state restore",
-        "markers": [("file", "app/src/main/java/com/audio/lifelog/ArmedStateRestorer.java"),
-                    ("file", "app/src/main/java/com/audio/lifelog/ArmedStateStore.java")],
-        "owner": "ticket/v003-07-service-restart (83923f6)",
-        "close": "same reviewed merge as chunking; rerun ./scripts/acceptance-v003.sh",
+        "markers": [
+            ("file", "app/src/main/java/com/audio/lifelog/ArmedStateRestorer.java"),
+            ("file", "app/src/main/java/com/audio/lifelog/ArmedStateStore.java"),
+        ],
+        "owner": "integration/v0.0.1 (PR #28)",
     },
     {
         "name": "persistent event log and export",
-        "markers": [("file", "app/src/main/java/com/audio/lifelog/events/TriggerEventStore.java"),
-                    ("file", "app/src/main/java/com/audio/lifelog/eventlog/EventLogActivity.java")],
-        "owner": "ticket/v003-02-event-store (3064cfd), ticket/v003-03-event-viewer (23111bd)",
-        "close": "same reviewed merge as chunking; rerun ./scripts/acceptance-v003.sh",
+        "markers": [
+            ("file", "app/src/main/java/com/audio/lifelog/events/TriggerEventStore.java"),
+            ("file", "app/src/main/java/com/audio/lifelog/eventlog/EventLogActivity.java"),
+            ("file", "app/src/main/java/com/audio/lifelog/eventlog/EventLogExportWriter.java"),
+        ],
+        "owner": "integration/v0.0.1 (PR #23, PR #24)",
     },
     {
         "name": "Wi-Fi rejoin auto-arm",
         "markers": [("file", "app/src/main/java/com/audio/lifelog/WifiRejoinAutoArmer.java")],
-        "owner": "ticket/v003-11-wifi-rejoin-auto-arm (625bec6)",
-        "close": "same reviewed merge as chunking; rerun ./scripts/acceptance-v003.sh",
-    },
-    {
-        "name": "boot restore (BOOT_COMPLETED)",
-        "markers": [("contains", "BOOT_COMPLETED :: app/src/main/AndroidManifest.xml")],
-        "owner": "ticket/v003-08-boot-restore (3352cd9), PR #29 draft, ESCALATED; API 34 foreground-service restriction",
-        "close": "HUMAN DECISION: PR #29 is a draft and the platform conflict is unresolved; do not claim boot restoration until a human accepts the API 34 constraint",
+        "owner": "integration/v0.0.1 (PR #32)",
     },
     {
         "name": "receiver-side dual SHA-256 verification and SYNCED gating",
-        "markers": [("contains", "METADATA_DIGEST_HEADER :: ingestion_server.py"),
-                    ("contains", "metadataSha256() :: app/src/main/java/com/audio/lifelog/sync/SyncCoordinator.java")],
-        "owner": "ticket/v003-09-android-dual-digest (12f6019), ticket/v003-10-workstation-dual-digest (e666a7f)",
-        "close": "merge tickets 09 and 10, then rerun ./scripts/acceptance-v003.sh; this base only sends the metadata header and cross-checks the bundle bytes",
-    },
-    {
-        "name": "CI test gating and signed rolling release",
-        "markers": [("file", ".github/workflows/ci-release.yml")],
-        "owner": "ticket/v003-13-ci-gating (83dba1f), ticket/v003-14-signed-release (39dfe13)",
-        "close": "merge tickets 13 and 14 on the integration line and inspect the Actions run; no workflow exists in this base",
-    },
-    {
-        "name": "settings defaults (present subset)",
-        "markers": [("contains", "autoCheckUpdatesOnLaunch :: app/src/main/java/com/audio/lifelog/settings/Settings.java")],
-        "owner": "ticket/v003-15-release-check (5fa41e1) in this base",
-        "close": "covered here by stage 00; chunk/wifi-auto-arm defaults arrive with the reviewed merge above",
+        "markers": [
+            ("contains", "metadata_digest_header :: ingestion_server.py"),
+            ("contains", "metadataSha256() :: app/src/main/java/com/audio/lifelog/sync/SyncCoordinator.java"),
+        ],
+        "owner": "integration/v0.0.1 (PR #30, PR #31)",
     },
     {
         "name": "manual cleanup button",
         "markers": [("contains", "pruneNow :: app/src/main/java/com/audio/lifelog/retention/RetentionPruner.java")],
-        "owner": "ticket/v003-12-manual-cleanup (45910b7) in this base",
-        "close": "covered here by stage 04",
+        "owner": "integration/v0.0.1 (PR #33)",
+    },
+    {
+        "name": "CI test gating and signed rolling release",
+        "markers": [
+            ("file", ".github/workflows/ci-release.yml"),
+            ("file", "release-contract.json"),
+            ("file", "release_contract.py"),
+        ],
+        "owner": "integration/v0.0.1 (PR #34, PR #35)",
     },
     {
         "name": "update check and install handoff",
-        "markers": [("file", "app/src/main/java/com/audio/lifelog/updates/UpdateChecker.java"),
-                    ("file", "app/src/main/java/com/audio/lifelog/updates/ApkInstallHandoff.java")],
-        "owner": "ticket/v003-15-release-check (5fa41e1), ticket/v003-16-install-handoff (a215b9b) in this base",
-        "close": "covered here by stages 01 and 03; real installer remains a device-only step",
+        "markers": [
+            ("file", "app/src/main/java/com/audio/lifelog/updates/UpdateChecker.java"),
+            ("file", "app/src/main/java/com/audio/lifelog/updates/ApkInstallHandoff.java"),
+            ("file", "app/src/main/java/com/audio/lifelog/updates/VerifiedApkContentProvider.java"),
+        ],
+        "owner": "integration/v0.0.1 (PR #36, PR #37)",
     },
+]
+
+NON_GOALS = [
+    {
+        "item": "Boot-time auto-restore / re-arm after reboot or force-stop",
+        "policy": "Explicit non-goal per BuildPlan/INTENT.md (PR #29 closed; Android 14+ forbids BOOT_COMPLETED microphone foreground service launch).",
+        "markers": [
+            ("contains", "NO Boot-Time Auto-Restore :: BuildPlan/INTENT.md"),
+            ("absent", "BOOT_COMPLETED :: app/src/main/AndroidManifest.xml"),
+        ],
+    }
 ]
 
 DEVICE_ONLY = [
     {
-        "step": "Real microphone, MediaRecorder muxing and all-day multi-hour capture",
-        "close_with": "adb install -r app/build/outputs/apk/debug/app-debug.apk; grant RECORD_AUDIO and POST_NOTIFICATIONS; place the phone face-down for a multi-hour session; adb shell run-as com.audio.lifelog ls -lR files/lifelog_recordings/ and compare part counts/durations",
+        "step": "Real microphone, MediaRecorder muxing and all-day multi-hour chunk rotation",
+        "close_with": "adb install -r app/build/outputs/apk/debug/app-debug.apk; grant RECORD_AUDIO and POST_NOTIFICATIONS; leave face-down across chunk limits; inspect adb shell run-as com.audio.lifelog ls -lR files/lifelog_recordings/",
     },
     {
         "step": "Real sensors, posture flips, haptic cues and notification drawer",
-        "close_with": "adb shell dumpsys sensorservice; flip/lift the phone in a lit room; observe vibration and adb shell dumpsys notification --noredact com.audio.lifelog",
+        "close_with": "adb shell dumpsys sensorservice; flip/lift the phone in a lit room; inspect vibration and adb shell dumpsys notification --noredact com.audio.lifelog",
     },
     {
-        "step": "Real incoming phone call / audio focus interruption (behaviour not in this base)",
-        "close_with": "after merging ticket/v003-05-audio-focus and ticket/v003-06-call-interruption: place a real call during capture, then inspect the on-device event log for SUSPENDED/RESUMED or FINALIZED",
+        "step": "Real incoming phone call / audio focus interruption and on-device event log",
+        "close_with": "place a real phone call or play conflicting audio during capture, then open Event Log and inspect exported timeline",
     },
     {
-        "step": "Real service kill and device reboot restoration (behaviour not in this base)",
-        "close_with": "after merging ticket/v003-07-service-restart: adb shell am kill com.audio.lifelog while armed and confirm re-arm; boot restore stays a human decision until PR #29 is accepted",
+        "step": "Real in-session service kill restoration (after explicit manual arming)",
+        "close_with": "adb shell am kill com.audio.lifelog while armed and confirm service restarts armed; after reboot/force-stop the app stays dormant until user launch by design (INTENT.md)",
     },
     {
-        "step": "Real Wi-Fi rejoin auto-arm and runtime permission dialogs (behaviour not in this base)",
-        "close_with": "after merging ticket/v003-11-wifi-rejoin-auto-arm: adb shell dumpsys wifi | grep -i SSID; enable the toggle, accept the OS dialogs, leave/rejoin the whitelisted SSID and inspect shared_prefs/settings.xml",
+        "step": "Real Wi-Fi rejoin auto-arm and runtime permission dialogs",
+        "close_with": "adb shell dumpsys wifi | grep -i SSID; enable whitelist + rejoin auto-arm in Settings, leave and rejoin whitelisted SSID",
     },
     {
-        "step": "Live phone-to-workstation transfer, receiver metadata-digest header and mDNS (full dual digest not in this base)",
-        "close_with": "after merging tickets 09 and 10: run LIFELOG_TOKEN=<local-secret> /usr/bin/python3 ingestion_server.py on the LAN, set the phone host/port manually, tap Sync Now, then compare both digests in ~/Lifelog/Transcripts and the dashboard badge",
+        "step": "Live phone-to-workstation transfer with dual digests and mDNS discovery",
+        "close_with": "run LIFELOG_TOKEN=<local-secret> /usr/bin/python3 ingestion_server.py on the LAN, tap Sync Now on phone, and verify ~/Lifelog/Transcripts and the dashboard badge",
     },
     {
-        "step": "Real GitHub release download, OS install permission grant and in-place install",
-        "close_with": "on a device with the signed release: open the app with autoCheckUpdatesOnLaunch on, accept the verified update, approve ACTION_MANAGE_UNKNOWN_APP_SOURCES, and confirm getPackageInfo versionCode rises without uninstalling",
+        "step": "Real GitHub release download, unknown-app-sources permission grant and in-place install",
+        "close_with": "install a signed release build with lower versionCode, launch with autoCheckUpdatesOnLaunch on, accept update and approve OS install permission",
     },
     {
-        "step": "CI publish of a signed APK and rolling latest-main release (not in this base)",
-        "close_with": "after merging tickets 13 and 14: push to main, inspect the Actions test gate then the latest-main release assets and verify apkSha256 against the downloaded APK",
+        "step": "CI publish of a signed APK and rolling latest-main release on push to main",
+        "close_with": "push to main and verify Actions test-gate then release job assets (lifelog-release.apk + version.json)",
     },
 ]
 
@@ -225,6 +247,9 @@ def main() -> int:
           and defaults.get("workstationAutoMdns") is True
           and defaults.get("retentionHours") == 48
           and defaults.get("preSharedTokenEmpty") is True
+          and defaults.get("chunkMinutes") == 30
+          and defaults.get("wifiAutoArmOnRejoin") is False
+          and defaults.get("wifiAutoArmEffective") is False
           and defaults.get("autoCheckUpdatesOnLaunch") is True)
     check("dependency set has no cloud/telemetry/proprietary entry",
           dependencies.get("bannedMatches") == "")
@@ -234,6 +259,18 @@ def main() -> int:
           guard.get("commands") == ["START", "PAUSE", "STOP"]
           and guard.get("metadataWrites") == 1
           and guard.get("recordedSeconds") == 4)
+
+    lifecycle = load_json("01-guards/v003-lifecycle.json")
+    exported_path = Path(str(lifecycle.get("exportedPath", "")))
+    check("v0.0.3 joined lifecycle exercised chunking, focus, call, restart, Wi-Fi auto-arm and export",
+          lifecycle.get("stage") == "01-v003-lifecycle"
+          and lifecycle.get("rotatedPartCount") == 2
+          and lifecycle.get("chunkRotatedEvents") == 1
+          and lifecycle.get("interruptionEvents") == 4
+          and lifecycle.get("serviceRestartOutcome") == "RESTORED"
+          and lifecycle.get("wifiDefaultOutcome") == "NO_ATTEMPT"
+          and lifecycle.get("wifiOptInOutcome") == "ARMED"
+          and exported_path.is_file())
 
     offload = load_json("02-offload.json")
     request = load_json("02-upload-bundle/request.json")
@@ -246,16 +283,17 @@ def main() -> int:
           and offload.get("failed") == 1
           and offload.get("recordedStatus") == "FAILED")
     audio_digest = request.get("audioSha256", "")
+    metadata_digest = request.get("metadataSha256", "")
     check("offload and upload bundle carry the same audio digest",
           bool(audio_digest) and offload.get("audioSha256") == audio_digest)
     check("offload and upload bundle carry the same metadata digest",
-          bool(request.get("metadataSha256"))
-          and offload.get("metadataSha256") == request.get("metadataSha256"))
-    check("receiver verified the JVM bundle's exact digest",
-          receiver.get("status") == "verified" and receiver.get("sha256") == audio_digest)
-    check("metadata fingerprint cross-checked from the bundle bytes",
-          receiver.get("metadataDigestCheckedFromBundle") is True
-          and receiver.get("metadataSha256") == request.get("metadataSha256"))
+          bool(metadata_digest) and offload.get("metadataSha256") == metadata_digest)
+    check("receiver verified BOTH audio and metadata digests over HTTP headers",
+          receiver.get("status") == "verified"
+          and receiver.get("sha256") == audio_digest
+          and receiver.get("metadataSha256") == metadata_digest
+          and receiver.get("metadataDigestVerifiedOnReceiver") is True
+          and receiver.get("metadataBadDigestStatusCode") == 400)
     transcript = Path(str(receiver.get("transcript", "")))
     check("timestamped transcript document exists", transcript.is_file(), str(transcript))
     if transcript.is_file():
@@ -264,11 +302,12 @@ def main() -> int:
         check("transcript contains real spoken words", bool(text.strip()), text)
         check("receiver transcript is bound to the verified digest",
               document.get("sha256") == audio_digest)
-    check("badge text bound to receiver-backed digest (transition seeded by the join fixture, "
-          "not an observed production receipt transition)",
+    check("dashboard badge transition Pending -> Synced observed from dual-digest SyncCoordinator receipt",
           badge.get("badgeBefore") == "Pending" and badge.get("badgeAfter") == "Synced"
-          and badge.get("transitionObservedFromReceipt") is False
-          and badge.get("receiverSha256") == audio_digest)
+          and badge.get("transitionObservedFromReceipt") is True
+          and badge.get("metadataMismatchRejected") is True
+          and badge.get("receiverSha256") == audio_digest
+          and badge.get("receiverMetadataSha256") == metadata_digest)
     check("manual cleanup removed only the SYNCED part once",
           cleanup.get("automaticRemoved") == 0
           and cleanup.get("onDemandRemoved") == 1
@@ -277,6 +316,7 @@ def main() -> int:
           and cleanup.get("failedAudioRetained") is True
           and cleanup.get("companionRetained") is True
           and cleanup.get("companionAudioPruned") == "true"
+          and cleanup.get("badgeAfterCleanup") == "Audio pruned"
           and cleanup.get("repeatedTapRemoved") == 0)
     check("update check offered only a digest-verified newer version",
           update.get("checkStatus") == "UPDATE_AVAILABLE"
@@ -318,27 +358,27 @@ def main() -> int:
     present, gaps = [], []
     for behaviour in BEHAVIOURS:
         covered = all(marker_present(kind, value) for kind, value in behaviour["markers"])
-        # Boot restore stays a human gate even if a manifest marker lands: PR #29 is a draft and
-        # the API 34 foreground-service conflict is unresolved.
-        if behaviour["name"].startswith("boot restore"):
-            covered = False
         (present if covered else gaps).append({
             "behaviour": behaviour["name"],
             "owner": behaviour["owner"],
-            "close": behaviour["close"],
         })
-    check("at least three present behaviours are exercised by real artifacts", len(present) >= 3)
+    check("all integrated v0.0.3 behaviours are present with zero gaps",
+          len(gaps) == 0, f"missing={[g['behaviour'] for g in gaps]}")
+
+    for rule in NON_GOALS:
+        ok = all(marker_present(kind, value) for kind, value in rule["markers"])
+        check(f"non-goal enforced: {rule['item']}", ok, rule["policy"])
 
     report = {
         "ticket": "17-v003-acceptance-harness",
         "command": "./scripts/acceptance-v003.sh",
         "pass": all(ok for _, ok, _ in CHECKS),
-        "base": "a215b9b (ticket/v003-16-install-handoff tip)",
+        "base": "integration/v0.0.1 (including PRs #22-#28, #30-#37; PR #29 closed as non-goal)",
         "stages": [
             "00 zero-bloat defaults and dependency set",
-            "01 joined JVM scenario (guards, bundle, release check, install handoff)",
-            "02 real receiver verification, transcript and APK digest cross-check",
-            "03 receiver receipt -> badge -> manual cleanup",
+            "01 joined JVM scenario (guards, chunking, focus, call, restart, Wi-Fi auto-arm, event log/export, bundle, release check, install handoff)",
+            "02 real dual-digest receiver verification, transcript and APK digest cross-check",
+            "03 receiver receipt -> SyncCoordinator -> DashboardController badge -> manual cleanup",
             "full Gradle gate (clean test + APK)",
             "full Python unittest suite",
         ],
@@ -354,6 +394,7 @@ def main() -> int:
             "defaults": "00-defaults.json",
             "dependencies": "00-dependencies.json",
             "guardTrace": "01-guards/face-down.json",
+            "v003LifecycleTrace": "01-guards/v003-lifecycle.json",
             "uploadBundle": "02-upload-bundle/{part01.opus,part01.json,request.json}",
             "receiverReceipt": "03-receiver/verified.json",
             "transcript": str(transcript),
@@ -363,15 +404,16 @@ def main() -> int:
         },
         "fingerprints": {
             "audioSha256": audio_digest,
-            "metadataSha256": request.get("metadataSha256", ""),
+            "metadataSha256": metadata_digest,
             "apkSha256": update.get("apkSha256", ""),
-            "crossCheckedAt": ["sender bundle", "in-process receiver", "transcript", "Python APK check"],
+            "crossCheckedAt": ["sender bundle", "in-process receiver", "transcript", "SyncCoordinator", "Python APK check"],
         },
         "evidenceBoundary": ("JVM/Robolectric observations and an in-process ASGI receiver with "
                              "real whisper inference over a committed fixture; no device, live "
                              "socket, router, GitHub download or installer was used."),
         "present": present,
         "gaps": gaps,
+        "nonGoals": [{"item": n["item"], "policy": n["policy"]} for n in NON_GOALS],
         "deviceOnly": DEVICE_ONLY,
         "checks": [{"name": name, "passed": ok, "detail": detail}
                    for name, ok, detail in CHECKS],
@@ -384,18 +426,19 @@ def main() -> int:
     print(f"  junit:  {junit['suites']} suites / {junit['tests']} tests / "
           f"{junit['failures']} failures / {junit['errors']} errors / {junit['skipped']} skipped")
     print(f"  python: {python_suite['tests']} tests")
-    print(f"  chain:  bundle {audio_digest[:12]}... -> receiver -> transcript -> "
-          f"badge Synced -> cleanup 1 -> install handoff")
+    print(f"  chain:  bundle {audio_digest[:12]}... + {metadata_digest[:12]}... -> receiver -> "
+          f"transcript -> SyncCoordinator -> badge Synced -> cleanup -> Audio pruned -> install handoff")
     print(f"  apk:    {apk_bytes} bytes")
     print(f"  report: {target}")
-    print(f"PRESENT IN THIS BASE ({len(present)}):")
+    print(f"PRESENT IN THIS BASE ({len(present)}/{len(BEHAVIOURS)}):")
     for item in present:
         print(f"  + {item['behaviour']} [{item['owner']}]")
-    print(f"GAPS — NOT IN THIS BASE ({len(gaps)}):")
+    print(f"GAPS ({len(gaps)}):")
     for item in gaps:
-        print(f"  - {item['behaviour']}")
-        print(f"    owner: {item['owner']}")
-        print(f"    close: {item['close']}")
+        print(f"  - {item['behaviour']} [{item['owner']}]")
+    print("EXPLICIT NON-GOALS (BuildPlan/INTENT.md):")
+    for item in NON_GOALS:
+        print(f"  * {item['item']}: {item['policy']}")
     print("DEVICE-ONLY (never fabricated here):")
     for gap in DEVICE_ONLY:
         print(f"  - {gap['step']}")

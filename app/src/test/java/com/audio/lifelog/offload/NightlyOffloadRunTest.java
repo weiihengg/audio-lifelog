@@ -15,6 +15,7 @@ import com.audio.lifelog.retention.RetentionPruner;
 import com.audio.lifelog.settings.RetentionPolicy;
 import com.audio.lifelog.settings.Settings;
 import com.audio.lifelog.settings.WorkstationAddress;
+import com.audio.lifelog.sync.FileSha256;
 import com.audio.lifelog.sync.RetryPolicy;
 import com.audio.lifelog.sync.Sleeper;
 import com.audio.lifelog.sync.SyncCoordinator;
@@ -82,8 +83,9 @@ public class NightlyOffloadRunTest {
 
     @Test
     public void nightlySyncDisabled_uploadsNothingAndNeverDiscovers() {
-        transport.script(verified());
-        List<FinalizedSession> sessions = List.of(finalized("session-1", 1));
+        FinalizedSession part = finalized("session-1", 1);
+        transport.script(verified(part));
+        List<FinalizedSession> sessions = List.of(part);
 
         OffloadOutcome outcome = run.run(settings(false, false), sessions,
                 stateStore, resolver, coordinator);
@@ -96,8 +98,9 @@ public class NightlyOffloadRunTest {
 
     @Test
     public void manualRun_overridesOnlyTheNightlyGateAndStillNeedsVerifiedTransfer() {
-        transport.script(verified());
-        List<FinalizedSession> sessions = List.of(finalized("session-1", 1));
+        FinalizedSession part = finalized("session-1", 1);
+        transport.script(verified(part));
+        List<FinalizedSession> sessions = List.of(part);
 
         OffloadOutcome outcome = run.run(settings(false, false), sessions,
                 stateStore, resolver, coordinator, true);
@@ -111,9 +114,10 @@ public class NightlyOffloadRunTest {
 
     @Test
     public void manualRun_skipsAlreadySyncedPartsLikeTheNightlyRun() {
-        transport.script(verified());
+        FinalizedSession part = finalized("session-1", 1);
+        transport.script(verified(part));
         stateStore.put(SyncRecord.synced("session-1", 1, AUDIO_SHA, 10L));
-        List<FinalizedSession> sessions = List.of(finalized("session-1", 1));
+        List<FinalizedSession> sessions = List.of(part);
 
         OffloadOutcome outcome = run.run(settings(false, false), sessions,
                 stateStore, resolver, coordinator, true);
@@ -127,9 +131,10 @@ public class NightlyOffloadRunTest {
 
     @Test
     public void noUnsyncedParts_uploadsNothingAndNeverDiscovers() {
-        transport.script(verified());
+        FinalizedSession part = finalized("session-1", 1);
+        transport.script(verified(part));
         stateStore.put(SyncRecord.synced("session-1", 1, AUDIO_SHA, 10L));
-        List<FinalizedSession> sessions = List.of(finalized("session-1", 1));
+        List<FinalizedSession> sessions = List.of(part);
 
         OffloadOutcome outcome = run.run(settings(true, false), sessions,
                 stateStore, resolver, coordinator);
@@ -142,11 +147,13 @@ public class NightlyOffloadRunTest {
 
     @Test
     public void alreadySyncedSkipped_pendingAndFailedUploadedThenVerified() throws Exception {
-        transport.script(verified(), verified());
+        FinalizedSession p1 = finalized("session-1", 1);
+        FinalizedSession p2 = finalized("session-1", 2);
+        FinalizedSession p3 = finalized("session-1", 3);
+        transport.script(verified(p2), verified(p3));
         stateStore.put(SyncRecord.synced("session-1", 1, "old-digest", 10L));
         stateStore.put(SyncRecord.failed("session-1", 3, "TIMEOUT", 11L));
-        List<FinalizedSession> sessions = List.of(
-                finalized("session-1", 1), finalized("session-1", 2), finalized("session-1", 3));
+        List<FinalizedSession> sessions = List.of(p1, p2, p3);
 
         OffloadOutcome outcome = run.run(settings(true, false), sessions,
                 stateStore, resolver, coordinator);
@@ -167,9 +174,10 @@ public class NightlyOffloadRunTest {
 
     @Test
     public void manualOverride_winsOverDiscoveryAndIsNeverQueried() {
-        transport.script(verified());
+        FinalizedSession part = finalized("session-1", 1);
+        transport.script(verified(part));
         resolver.result = SyncTarget.of("192.168.1.99", 9000);
-        List<FinalizedSession> sessions = List.of(finalized("session-1", 1));
+        List<FinalizedSession> sessions = List.of(part);
 
         OffloadOutcome outcome = run.run(settings(true, false), sessions,
                 stateStore, resolver, coordinator);
@@ -182,9 +190,10 @@ public class NightlyOffloadRunTest {
 
     @Test
     public void automaticMode_usesDiscoveredTarget() {
-        transport.script(verified());
+        FinalizedSession part = finalized("session-1", 1);
+        transport.script(verified(part));
         resolver.result = SyncTarget.of("192.168.1.99", 9000);
-        List<FinalizedSession> sessions = List.of(finalized("session-1", 1));
+        List<FinalizedSession> sessions = List.of(part);
 
         OffloadOutcome outcome = run.run(settings(true, true), sessions,
                 stateStore, resolver, coordinator);
@@ -197,8 +206,9 @@ public class NightlyOffloadRunTest {
 
     @Test
     public void unresolvedAutomaticTarget_failsClosedWithoutAnyUpload() {
-        transport.script(verified());
-        List<FinalizedSession> sessions = List.of(finalized("session-1", 1));
+        FinalizedSession part = finalized("session-1", 1);
+        transport.script(verified(part));
+        List<FinalizedSession> sessions = List.of(part);
 
         OffloadOutcome outcome = run.run(settings(true, true), sessions,
                 stateStore, resolver, coordinator);
@@ -232,9 +242,11 @@ public class NightlyOffloadRunTest {
 
     @Test
     public void verifiedResponseWithMismatchedDigest_neverMarksSynced() {
+        FinalizedSession part = finalized("session-1", 1);
         transport.script(UploadResponse.of(200, "verified",
-                "0000000000000000000000000000000000000000000000000000000000000000"));
-        List<FinalizedSession> sessions = List.of(finalized("session-1", 1));
+                "0000000000000000000000000000000000000000000000000000000000000000",
+                metadataSha256(part)));
+        List<FinalizedSession> sessions = List.of(part);
 
         OffloadOutcome outcome = run.run(settings(true, false), sessions,
                 stateStore, resolver, coordinator);
@@ -246,10 +258,11 @@ public class NightlyOffloadRunTest {
 
     @Test
     public void emptyToken_failsClosedBeforeAnyUpload() {
-        transport.script(verified());
+        FinalizedSession part = finalized("session-1", 1);
+        transport.script(verified(part));
         Settings noToken = Settings.defaults().toBuilder()
                 .workstation(WorkstationAddress.manual("192.168.1.20", 8765)).build();
-        List<FinalizedSession> sessions = List.of(finalized("session-1", 1));
+        List<FinalizedSession> sessions = List.of(part);
 
         OffloadOutcome outcome = run.run(noToken, sessions,
                 stateStore, resolver, coordinator);
@@ -262,8 +275,9 @@ public class NightlyOffloadRunTest {
 
     @Test
     public void injectedClock_stampsTheOutcomeAndTheSyncedRecord() {
-        transport.script(verified());
-        List<FinalizedSession> sessions = List.of(finalized("session-1", 1));
+        FinalizedSession part = finalized("session-1", 1);
+        transport.script(verified(part));
+        List<FinalizedSession> sessions = List.of(part);
 
         OffloadOutcome outcome = run.run(settings(true, false), sessions,
                 stateStore, resolver, coordinator);
@@ -293,9 +307,9 @@ public class NightlyOffloadRunTest {
 
     @Test
     public void run_neverPrunesAnUnsyncedOrFailedPart() throws Exception {
-        transport.script(verified(), verified());
         FinalizedSession pending = finalized("session-1", 1);
         FinalizedSession failed = finalized("session-1", 2);
+        transport.script(verified(pending), verified(failed));
         stateStore.put(SyncRecord.failed("session-1", 2, "TIMEOUT", 10L));
         Settings policy24 = settings(true, false).toBuilder()
                 .retentionPolicy(RetentionPolicy.PURGE_AFTER_24_HOURS).build();
@@ -356,8 +370,16 @@ public class NightlyOffloadRunTest {
         }
     }
 
-    private static UploadResponse verified() {
-        return UploadResponse.of(200, "verified", AUDIO_SHA);
+    private static UploadResponse verified(FinalizedSession part) {
+        return UploadResponse.of(200, "verified", AUDIO_SHA, metadataSha256(part));
+    }
+
+    private static String metadataSha256(FinalizedSession part) {
+        try {
+            return FileSha256.hex(part.metadataFile());
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static final class FakeTransport implements SyncTransport {

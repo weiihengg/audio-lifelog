@@ -4,32 +4,55 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.audio.lifelog.ArmedStateRestorer;
+import com.audio.lifelog.WifiRejoinAutoArmer;
+import com.audio.lifelog.audiocapture.AudioCaptureCoordinator;
+import com.audio.lifelog.audiocapture.EncoderCapability;
+import com.audio.lifelog.audiocapture.FakeContextTagSource;
 import com.audio.lifelog.audiocapture.MetadataJson;
 import com.audio.lifelog.audiocapture.PartMetadata;
+import com.audio.lifelog.audiocapture.RecorderBackend;
 import com.audio.lifelog.audiocapture.RecorderConfiguration;
+import com.audio.lifelog.audiocapture.RecorderConfigurationPolicy;
+import com.audio.lifelog.audiocapture.RecordingClock;
 import com.audio.lifelog.audiocapture.RecordingStore;
+import com.audio.lifelog.call.CallState;
+import com.audio.lifelog.call.CallStateManager;
 import com.audio.lifelog.dashboard.FinalizedSession;
 import com.audio.lifelog.dashboard.FinalizedSessionScanner;
 import com.audio.lifelog.debounce.ArmEvent;
+import com.audio.lifelog.debounce.AudioFocusEvent;
 import com.audio.lifelog.debounce.DebounceStateMachine;
 import com.audio.lifelog.debounce.DomainEvent;
 import com.audio.lifelog.debounce.MotionVariance;
+import com.audio.lifelog.debounce.NetworkFilterEvent;
 import com.audio.lifelog.debounce.OrientationEvent;
 import com.audio.lifelog.debounce.ProximityEvent;
 import com.audio.lifelog.debounce.RecorderCommand;
 import com.audio.lifelog.debounce.SessionMetadata;
+import com.audio.lifelog.debounce.State;
 import com.audio.lifelog.debounce.TimerTick;
 import com.audio.lifelog.debounce.Transition;
+import com.audio.lifelog.eventlog.EventLogExportWriter;
+import com.audio.lifelog.eventlog.EventLogFormatter;
+import com.audio.lifelog.events.EventEntry;
+import com.audio.lifelog.events.EventType;
+import com.audio.lifelog.events.TriggerEventStore;
+import com.audio.lifelog.focus.AudioFocusManager;
+import com.audio.lifelog.focus.FocusOutcome;
+import com.audio.lifelog.haptics.HapticCuePlayer;
+import com.audio.lifelog.integration.LifelogRuntime;
 import com.audio.lifelog.offload.NightlyOffloadRun;
 import com.audio.lifelog.offload.OffloadOutcome;
 import com.audio.lifelog.retention.RetentionPruner;
+import com.audio.lifelog.settings.ChunkDuration;
+import com.audio.lifelog.settings.DeskTriggerMode;
 import com.audio.lifelog.settings.RetentionPolicy;
 import com.audio.lifelog.settings.Settings;
 import com.audio.lifelog.settings.WorkstationAddress;
 import com.audio.lifelog.sync.FileSha256;
 import com.audio.lifelog.sync.RetryPolicy;
 import com.audio.lifelog.sync.SyncCoordinator;
-import com.audio.lifelog.sync.SyncStateStore;
 import com.audio.lifelog.sync.SyncStatus;
 import com.audio.lifelog.sync.SyncTarget;
 import com.audio.lifelog.sync.SyncTransport;
@@ -47,42 +70,57 @@ import com.audio.lifelog.updates.RecordingInstallLauncher;
 import com.audio.lifelog.updates.ReleaseFixtures;
 import com.audio.lifelog.updates.UpdateChecker;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Stage 1 of the v0.0.3 acceptance run: one joined, observable scenario over the behaviours that
- * are actually in this base. A guarded START/PAUSE/STOP writes metadata; one finalized part is
- * hashed and staged as the exact upload bundle; a verified APK bytes-and-digest update is offered
- * and handed to an install request. Real files carry the outcomes to the later stages. No sensor,
- * socket, router, device or installer is involved.
+ * Stage 1 of the v0.0.3 acceptance run: exercises the joined v0.0.3 behaviours through public
+ * seams against real temporary storage — context guards, 30-minute chunk rotation, audio-focus
+ * pause/resume, call interruption finalization, sticky service-restart restore, opt-in Wi-Fi
+ * rejoin auto-arm, persistent event log + text export, dual-digest offload staging, and the
+ * verified APK install handoff. No real sensor, socket, telephony stack or package installer runs.
  */
 public class AcceptanceJoinedScenarioTest {
     private static final String SESSION = AcceptanceArtifacts.SESSION;
     private static final String TOKEN = "acceptance-local-token";
     private static final long START_MILLIS = AcceptanceArtifacts.START_MILLIS;
+    private static final long WEEK_MILLIS = TriggerEventStore.DEFAULT_MAX_AGE_MILLIS;
     private static final Clock CLOCK =
             Clock.fixed(Instant.parse("2026-11-23T01:00:00Z"), ZoneOffset.UTC);
 
-    @Test
-    public void oneSettingsSnapshot_drivesGuardsBundleAndVerifiedInstallRequest() throws Exception {
-        Path root = AcceptanceArtifacts.root();
-        Path bundle = root.resolve("02-upload-bundle");
-        Files.createDirectories(bundle);
+    @Rule
+    public TemporaryFolder fallback = new TemporaryFolder();
 
-        // 1. Context guards through the one pure domain seam.
+    @Test
+    public void oneJoinedRun_exercisesAllMergedV003BehavioursAndStagesArtifacts() throws Exception {
+        Path root = AcceptanceArtifacts.v003Root(fallback.getRoot().toPath());
+        recordPureGuardChain(root);
+        recordV003RuntimeAndRecovery(root, fallback.newFolder("lifecycle").toPath());
+        Path audio = stageOffloadAndCleanupParts(root, fallback.newFolder("offload-store"));
+        verifyReleaseCheckAndInstallHandoff(root, audio);
+    }
+
+    private static void recordPureGuardChain(Path root) throws IOException {
         DebounceStateMachine machine = new DebounceStateMachine(Settings.defaults());
         List<Transition> transitions = new ArrayList<>();
         send(machine, transitions, ArmEvent.ARM, TimerTick.at(0),
@@ -98,6 +136,7 @@ public class AcceptanceJoinedScenarioTest {
         }
         assertEquals("one metadata write at finalization", 1, writes.size());
         assertEquals(4L, writes.get(0).recordedSeconds());
+
         Map<String, Object> guardTrace = new LinkedHashMap<>();
         guardTrace.put("stage", "01-guards");
         guardTrace.put("scenario", "face-down");
@@ -105,19 +144,175 @@ public class AcceptanceJoinedScenarioTest {
         guardTrace.put("metadataWrites", writes.size());
         guardTrace.put("recordedSeconds", writes.get(0).recordedSeconds());
         guardTrace.put("finalState", transitions.get(transitions.size() - 1).toState().name());
-        AcceptanceArtifacts.writeJson("01-guards/face-down.json", AcceptanceJson.value(guardTrace));
+        AcceptanceArtifacts.writeJson(root, "01-guards/face-down.json",
+                AcceptanceJson.value(guardTrace));
+    }
 
-        // 2. A real finalized part from the committed speech fixture, plus two parts that must
-        //    survive the later manual cleanup untouched.
+    private static void recordV003RuntimeAndRecovery(Path root, Path runtimeDir) throws IOException {
+        Files.createDirectories(runtimeDir);
+        StubRecordingClock clock = new StubRecordingClock(START_MILLIS, ZoneOffset.UTC);
+        AtomicLong domainSeconds = new AtomicLong(0L);
+        TriggerEventStore eventStore = new TriggerEventStore(
+                runtimeDir.toFile(), clock::nowEpochMillis, () -> 80,
+                TriggerEventStore.DEFAULT_MAX_ENTRIES, WEEK_MILLIS);
+        RecordingStore store = new RecordingStore(runtimeDir.toFile());
+        StubRecorderBackend backend = new StubRecorderBackend();
+        Settings settings = Settings.defaults();
+        LifelogRuntime runtime = new LifelogRuntime(
+                settings, new DebounceStateMachine(settings), List::of,
+                new AudioCaptureCoordinator(store, backend,
+                        RecorderConfigurationPolicy.configure((EncoderCapability) () -> true),
+                        clock, DeskTriggerMode.FACE_DOWN_ONLY,
+                        FakeContextTagSource.unavailable(), settings.chunkDuration(),
+                        eventStore::recordChunkRotated),
+                new HapticCuePlayer(pattern -> { }), state -> { });
+        AudioFocusManager focus = new AudioFocusManager(
+                clock::nowEpochMillis, domainSeconds::get,
+                eventStore::recordInterruption, runtime::dispatchFocus);
+        CallStateManager calls = new CallStateManager(
+                clock::nowEpochMillis, domainSeconds::get,
+                eventStore::recordInterruption, runtime::dispatchFocus);
+
+        // Start a session, cross the 30-minute chunk boundary, suspend/resume on transient focus,
+        // then let an incoming call outlast the 30-second debounce window to finalize cleanly.
+        runtime.dispatch(ArmEvent.ARM);
+        runtime.dispatch(TimerTick.at(domainSeconds.get()));
+        runtime.dispatch(OrientationEvent.FACE_DOWN);
+        runtime.dispatch(ProximityEvent.COVERED);
+        runtime.dispatch(MotionVariance.sample(0.01, 3));
+        assertEquals(State.RECORDING, runtime.state());
+
+        long chunkMillis = ChunkDuration.MINUTES_30.limitMillis();
+        clock.advanceBy(chunkMillis);
+        domainSeconds.addAndGet(chunkMillis / 1000L);
+        runtime.dispatch(TimerTick.at(domainSeconds.get()));
+        assertEquals("chunk limit rotates to part 2", 2, backend.startedFiles.size());
+
+        assertEquals(FocusOutcome.PAUSED, focus.handle(AudioFocusEvent.LOSS_TRANSIENT));
+        clock.advanceBy(4_000L);
+        domainSeconds.addAndGet(4L);
+        assertEquals(FocusOutcome.RESUMED, focus.handle(AudioFocusEvent.GAIN));
+
+        assertEquals(FocusOutcome.PAUSED, calls.handle(CallState.RINGING));
+        clock.advanceBy(35_000L);
+        domainSeconds.addAndGet(35L);
+        assertEquals(FocusOutcome.FINALIZED, calls.handle(CallState.IDLE));
+        assertEquals(State.IDLE, runtime.state());
+        assertEquals(2, new FinalizedSessionScanner(store).scan().size());
+
+        // Sticky restart restore (in-session only; boot restore is out of scope per INTENT.md)
+        // and opt-in Wi-Fi rejoin auto-arm writing through the same event store.
+        AtomicBoolean restored = new AtomicBoolean(false);
+        com.audio.lifelog.ArmedStateStore armedStore = new com.audio.lifelog.ArmedStateStore() {
+            private boolean armed = true;
+            @Override public boolean isArmed() { return armed; }
+            @Override public void setArmed(boolean a) { armed = a; }
+        };
+        ArmedStateRestorer restorer = new ArmedStateRestorer(
+                armedStore,
+                new ArmedStateRestorer.Permissions() {
+                    @Override public boolean recordAudioGranted() { return true; }
+                    @Override public boolean postNotificationsGranted() { return true; }
+                },
+                eventStore,
+                () -> {
+                    restored.set(true);
+                    return ArmedStateRestorer.RearmResult.ARMED;
+                });
+        assertEquals(ArmedStateRestorer.Outcome.RESTORED, restorer.restore());
+        assertTrue(restored.get());
+
+        ArmedStateRestorer blockedRestorer = new ArmedStateRestorer(
+                new com.audio.lifelog.ArmedStateStore() {
+                    @Override public boolean isArmed() { return true; }
+                    @Override public void setArmed(boolean armed) { }
+                },
+                new ArmedStateRestorer.Permissions() {
+                    @Override public boolean recordAudioGranted() { return false; }
+                    @Override public boolean postNotificationsGranted() { return true; }
+                },
+                eventStore,
+                () -> ArmedStateRestorer.RearmResult.ARMED);
+        assertEquals(ArmedStateRestorer.Outcome.STAYED_DISARMED, blockedRestorer.restore());
+
+        AtomicReference<Settings> wifiSettings = new AtomicReference<>(Settings.defaults());
+        AtomicReference<State> liveState = new AtomicReference<>(State.DISARMED);
+        WifiRejoinAutoArmer armer = new WifiRejoinAutoArmer(
+                wifiSettings::get, liveState::get, eventStore,
+                () -> {
+                    liveState.set(State.IDLE);
+                    return ArmedStateRestorer.RearmResult.ARMED;
+                });
+        assertEquals("default settings never auto-arm on rejoin",
+                WifiRejoinAutoArmer.Outcome.NO_ATTEMPT,
+                armer.onNetworkEvent(NetworkFilterEvent.connectedTo("Home_5G")));
+        wifiSettings.set(Settings.defaults().toBuilder()
+                .wifiFilterEnabled(true)
+                .allowedSsids(List.of("Home_5G"))
+                .wifiAutoArmOnRejoin(true)
+                .build());
+        assertEquals(WifiRejoinAutoArmer.Outcome.ARMED,
+                armer.onNetworkEvent(NetworkFilterEvent.connectedTo("Home_5G")));
+        assertEquals(State.IDLE, liveState.get());
+
+        List<EventEntry> entries = eventStore.entries();
+        int chunkRotations = 0;
+        int interruptions = 0;
+        int transitions = 0;
+        for (EventEntry entry : entries) {
+            if (entry.eventType() == EventType.CHUNK_ROTATED) {
+                chunkRotations++;
+            } else if (entry.eventType() == EventType.INTERRUPTION) {
+                interruptions++;
+            } else if (entry.eventType() == EventType.STATE_TRANSITION) {
+                transitions++;
+            }
+        }
+        assertEquals(1, chunkRotations);
+        assertEquals(4, interruptions);
+        assertTrue(transitions >= 4);
+
+        EventLogFormatter formatter = new EventLogFormatter(
+                TriggerEventStore.DEFAULT_MAX_ENTRIES, 7L);
+        File exported = new EventLogExportWriter(runtimeDir.toFile())
+                .write(formatter.exportText(entries));
+        assertTrue(exported.isFile());
+        String exportText = new String(Files.readAllBytes(exported.toPath()), StandardCharsets.UTF_8);
+        assertTrue(exportText.contains(ArmedStateRestorer.EVENT_MARKER));
+        assertTrue(exportText.contains(WifiRejoinAutoArmer.EVENT_MARKER));
+        Path persistedExport = root.resolve("01-guards/event_log_export.txt");
+        Files.createDirectories(persistedExport.getParent());
+        Files.copy(exported.toPath(), persistedExport, StandardCopyOption.REPLACE_EXISTING);
+
+        Map<String, Object> lifecycleTrace = new LinkedHashMap<>();
+        lifecycleTrace.put("stage", "01-v003-lifecycle");
+        lifecycleTrace.put("rotatedPartCount", backend.startedFiles.size());
+        lifecycleTrace.put("chunkRotatedEvents", chunkRotations);
+        lifecycleTrace.put("interruptionEvents", interruptions);
+        lifecycleTrace.put("stateTransitionEvents", transitions);
+        lifecycleTrace.put("totalEventEntries", entries.size());
+        lifecycleTrace.put("exportedPath", persistedExport.toAbsolutePath().toString());
+        lifecycleTrace.put("serviceRestartOutcome", ArmedStateRestorer.Outcome.RESTORED.name());
+        lifecycleTrace.put("wifiDefaultOutcome", WifiRejoinAutoArmer.Outcome.NO_ATTEMPT.name());
+        lifecycleTrace.put("wifiOptInOutcome", WifiRejoinAutoArmer.Outcome.ARMED.name());
+        AcceptanceArtifacts.writeJson(root, "01-guards/v003-lifecycle.json",
+                AcceptanceJson.value(lifecycleTrace));
+    }
+
+    private static Path stageOffloadAndCleanupParts(Path root, File offloadStoreDir)
+            throws Exception {
+        Path bundle = root.resolve("02-upload-bundle");
+        Files.createDirectories(bundle);
+        Files.createDirectories(root.resolve("04-cleanup"));
+
         Path fixture = AcceptanceArtifacts.source("app/src/test/resources/acceptance/part01.opus");
-        assertTrue("committed acceptance fixture missing: " + fixture, Files.isRegularFile(fixture));
         Path audio = bundle.resolve("part01.opus");
         Files.copy(fixture, audio, StandardCopyOption.REPLACE_EXISTING);
-        RecordingStore store = new RecordingStore(root.resolve("04-cleanup/store").toFile());
+
+        RecordingStore store = new RecordingStore(offloadStoreDir);
         File partFile = writePart(store, 1, audio);
-        File pendingPart = writePart(store, 2, audio);
-        File failedPart = writePart(store, 3, audio);
-        assertTrue(pendingPart.isFile() && failedPart.isFile());
+        writePart(store, 2, audio);
+        writePart(store, 3, audio);
         for (int part = 1; part <= 3; part++) {
             File companion = store.metadataFileFor(
                     store.partFile(START_MILLIS, SESSION, part, ZoneOffset.UTC));
@@ -130,9 +325,7 @@ public class AcceptanceJoinedScenarioTest {
         Files.copy(finalized.metadataFile().toPath(), bundle.resolve("part01.json"),
                 StandardCopyOption.REPLACE_EXISTING);
 
-        // 3. The one offload orchestration. The transport captures the public UploadRequest and
-        //    reports a timeout, so the part honestly stays FAILED for the receiver stage.
-        BundleTransport transport = new BundleTransport(bundle);
+        BundleTransport transport = new BundleTransport(root, bundle);
         AcceptanceStateStore stateStore = new AcceptanceStateStore();
         SyncCoordinator coordinator = new SyncCoordinator(transport, stateStore,
                 RetryPolicy.bounded(3, 0L), ignored -> { }, CLOCK);
@@ -148,10 +341,10 @@ public class AcceptanceJoinedScenarioTest {
         assertEquals(0, outcome.synced());
         assertEquals(1, outcome.failed());
         assertEquals(SyncStatus.FAILED, stateStore.get(SESSION, 1).status());
-        assertEquals("a timeout is retried within the bounded policy before FAILED", 3,
-                transport.attempts());
+        assertEquals(3, transport.attempts());
         assertEquals(FileSha256.hex(partFile), transport.audioDigest());
         assertEquals(FileSha256.hex(finalized.metadataFile()), transport.metadataDigest());
+
         Map<String, Object> offload = new LinkedHashMap<>();
         offload.put("stage", "02-offload");
         offload.put("sessionId", SESSION);
@@ -163,15 +356,12 @@ public class AcceptanceJoinedScenarioTest {
         offload.put("audioSha256", transport.audioDigest());
         offload.put("metadataSha256", transport.metadataDigest());
         offload.put("audioBytes", Files.size(audio));
-        AcceptanceArtifacts.writeJson("02-offload.json", AcceptanceJson.value(offload));
+        AcceptanceArtifacts.writeJson(root, "02-offload.json", AcceptanceJson.value(offload));
+        return audio;
+    }
 
-        // The transfer-state facts the cleanup stage will rebuild from real files.
-        writeStateRecord(root, SESSION, 1, "SYNCED", "VERIFIED", transport.audioDigest(),
-                START_MILLIS);
-        writeStateRecord(root, SESSION, 2, "PENDING", "", "", 0L);
-        writeStateRecord(root, SESSION, 3, "FAILED", "TIMEOUT", "", START_MILLIS);
-
-        // 4. Release check -> verified bytes -> install request, all at the task 15/16 seams.
+    private static void verifyReleaseCheckAndInstallHandoff(Path root, Path audio)
+            throws Exception {
         byte[] apkBytes = ("acceptance-release-apk-"
                 + ReleaseFixtures.sha256(Files.readAllBytes(audio)))
                 .getBytes(StandardCharsets.UTF_8);
@@ -191,8 +381,8 @@ public class AcceptanceJoinedScenarioTest {
         Gate gate = new Gate();
         RecordingInstallLauncher launcher = new RecordingInstallLauncher();
         ApkInstallHandoff handoff = new ApkInstallHandoff(apkStore, gate, launcher);
-        assertEquals("no install permission is touched before the accept", 0, gate.canCalls);
-        assertEquals("no install request exists before the accept", 0, launcher.emitted().size());
+        assertEquals(0, gate.canCalls);
+        assertEquals(0, launcher.emitted().size());
         assertEquals(ApkInstallHandoff.HandoffOutcome.HANDED_OFF, handoff.handoff(result));
         assertEquals(1, gate.canCalls);
         assertEquals(0, gate.requestCalls);
@@ -201,9 +391,8 @@ public class AcceptanceJoinedScenarioTest {
         assertEquals("android.intent.action.INSTALL_PACKAGE", spec.action());
         assertEquals("content://com.audio.lifelog.verified-apk/update.apk", spec.contentUri());
         assertTrue(spec.mimeType().contains("android.package-archive"));
-        assertEquals("the handoff must serve the exact bytes the checker verified",
-                apkDigest, ReleaseFixtures.sha256(
-                        Files.readAllBytes(apkStore.verifiedFile(result).toPath())));
+        assertEquals(apkDigest, ReleaseFixtures.sha256(
+                Files.readAllBytes(apkStore.verifiedFile(result).toPath())));
 
         FakeReleaseFeed badFeed = new FakeReleaseFeed()
                 .releaseJson(ReleaseFixtures.releaseJson())
@@ -216,6 +405,7 @@ public class AcceptanceJoinedScenarioTest {
         assertEquals(ApkInstallHandoff.HandoffOutcome.NO_VERIFIED_UPDATE,
                 handoff.handoff(bad));
 
+        Files.createDirectories(root.resolve("05-update"));
         Files.write(root.resolve("05-update/update-bytes.bin"), apkBytes);
         Map<String, Object> update = new LinkedHashMap<>();
         update.put("stage", "05-update");
@@ -233,7 +423,7 @@ public class AcceptanceJoinedScenarioTest {
         update.put("installContentUri", spec.contentUri());
         update.put("installMime", spec.mimeType());
         update.put("digestMismatchRejected", !bad.installMayBeOffered());
-        AcceptanceArtifacts.writeJson("05-update.json", AcceptanceJson.value(update));
+        AcceptanceArtifacts.writeJson(root, "05-update.json", AcceptanceJson.value(update));
     }
 
     private static File writePart(RecordingStore store, int part, Path audio) throws Exception {
@@ -248,19 +438,6 @@ public class AcceptanceJoinedScenarioTest {
                 configuration);
         store.writeMetadataAtomic(file, MetadataJson.serialize(metadata));
         return file;
-    }
-
-    private static void writeStateRecord(Path root, String session, int part, String status,
-            String detail, String digest, long updatedAt) throws Exception {
-        Map<String, Object> record = new LinkedHashMap<>();
-        record.put("sessionId", session);
-        record.put("partNumber", part);
-        record.put("status", status);
-        record.put("detail", detail);
-        record.put("audioSha256", digest);
-        record.put("updatedAtMillis", updatedAt);
-        AcceptanceArtifacts.writeJson("04-cleanup/state-" + part + ".json",
-                AcceptanceJson.value(record));
     }
 
     private static void send(DebounceStateMachine machine, List<Transition> transitions,
@@ -278,14 +455,47 @@ public class AcceptanceJoinedScenarioTest {
         return all;
     }
 
-    /** Captures the exact public UploadRequest bytes at a file seam; reports no receiver yet. */
+    private static final class StubRecordingClock implements RecordingClock {
+        private long nowEpochMillis;
+        private final ZoneId zone;
+
+        StubRecordingClock(long nowEpochMillis, ZoneId zone) {
+            this.nowEpochMillis = nowEpochMillis;
+            this.zone = zone;
+        }
+
+        @Override public long nowEpochMillis() { return nowEpochMillis; }
+        @Override public ZoneId zone() { return zone; }
+        void advanceBy(long millis) { nowEpochMillis += millis; }
+    }
+
+    private static final class StubRecorderBackend implements RecorderBackend {
+        final List<File> startedFiles = new ArrayList<>();
+
+        @Override public void configure(RecorderConfiguration configuration) { }
+        @Override public void start(File outputFile) {
+            startedFiles.add(outputFile);
+            try {
+                Files.createDirectories(outputFile.getParentFile().toPath());
+                Files.write(outputFile.toPath(), "stub-opus-payload".getBytes(StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        @Override public void pause() { }
+        @Override public void resume() { }
+        @Override public void stop() { }
+    }
+
     private static final class BundleTransport implements SyncTransport {
+        private final Path root;
         private final Path bundle;
         private int attempts;
         private String audioDigest;
         private String metadataDigest;
 
-        BundleTransport(Path bundle) {
+        BundleTransport(Path root, Path bundle) {
+            this.root = root;
             this.bundle = bundle;
         }
 
@@ -309,7 +519,7 @@ public class AcceptanceJoinedScenarioTest {
                 headers.put("metadataSha256", request.metadataSha256());
                 headers.put("audioFileName", request.audioFile().getName());
                 headers.put("metadataFileName", request.metadataFile().getName());
-                AcceptanceArtifacts.writeJson("02-upload-bundle/request.json",
+                AcceptanceArtifacts.writeJson(root, "02-upload-bundle/request.json",
                         AcceptanceJson.value(headers));
             } catch (Exception e) {
                 throw new SyncTransportException("cannot stage acceptance bundle", e);
@@ -317,31 +527,20 @@ public class AcceptanceJoinedScenarioTest {
             throw new TransportTimeoutException("receiver not verified yet");
         }
 
-        String audioDigest() {
-            return audioDigest;
-        }
-
-        int attempts() {
-            return attempts;
-        }
-
-        String metadataDigest() {
-            return metadataDigest;
-        }
+        String audioDigest() { return audioDigest; }
+        int attempts() { return attempts; }
+        String metadataDigest() { return metadataDigest; }
     }
 
     private static final class Gate implements InstallPermissionGate {
         int canCalls;
         int requestCalls;
 
-        @Override
-        public boolean canRequestInstalls() {
+        @Override public boolean canRequestInstalls() {
             canCalls++;
             return true;
         }
-
-        @Override
-        public void requestInstallPermission() {
+        @Override public void requestInstallPermission() {
             requestCalls++;
         }
     }

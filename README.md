@@ -187,14 +187,107 @@ remains an open item for AUD-001-07.
 The single live wiring point is `integration/LifelogRuntime`: it owns one `DebounceStateMachine`,
 builds one `SensorFusionAdapter` over the injected `SensorEventSource`, and applies each
 `Transition` to the injected `AudioCaptureCoordinator` and `HapticCuePlayer`. Effects are applied
-in emission order, then `onClockTick()` is pumped once per event so the audio module's 60-minute
-rollover and metadata poll obligations are settled in one place. All three command entry points
-return `void`: a consumed domain `Transition` never crosses the external seam for a caller to
-re-read. `LifelogForegroundService` is the only production constructor: it supplies the Android
+in emission order, then `onClockTick()` is pumped once per event so the audio module's configured
+chunk-limit rotation and metadata poll obligations are settled in one place. The limit comes from
+the single stored `Settings` record (30 min default, 60 min, Off); a rotation closes the current
+part, opens the next under the same session id, and emits one `CHUNK_ROTATED` event through the
+shared `TriggerEventStore` append seam. The behaviour-only command entry points
+return `void` (the focus entry point returns only a derived outcome for the event record): a
+consumed domain `Transition` never crosses the external seam for a caller to re-read.
+`LifelogForegroundService` is the only production constructor: it supplies the Android
 sensor sampler, `RecordingStore`, `SystemRecordingClock`, `AndroidMediaRecorderBackend`,
-`AndroidEncoderCapability` and `AndroidVibratorOutput`. `SensorListenerController` keeps its
+`AndroidEncoderCapability`, `AndroidVibratorOutput`, and the one shared event store whose append
+seam is wired to the recorder's rotation sink. `SensorListenerController` keeps its
 registration boundary and forwards raw `SensorEvent`s to the sampler; there is still no listener
 while DISARMED.
+
+## Audio focus lifecycle (v0.0.3 ticket 05)
+
+The production entry point is `focus/AndroidAudioFocusListener`: the service registers it on arm
+and abandons it on disarm/teardown. It maps the platform's gain, transient-loss and loss constants
+onto the three `debounce/AudioFocusEvent` values and forwards every callback to one
+`AudioFocusManager`. The manager reads two injected time sources — an `EventClock` for the UTC
+event stamp and elapsed-realtime domain seconds matching the runtime's `TimerTick` base — calls the
+runtime's single `dispatchFocus` seam, and appends one `INTERRUPTION` entry (kind, injected
+timestamp and outcome) through the same shared `TriggerEventStore` used by rotation. The runtime
+applies a `TimerTick` from those domain seconds BEFORE the focus event, so debounce expiry is
+decided by the existing timer branch and a gain arriving after the window sees an idle session.
+Focus loss routes through the existing PAUSE/suspend path; gain inside the window routes through the
+existing RESUME path for
+the same session and part. A gain never resumes a suspension caused by a lift or a trip. No
+second timer, recorder, state machine or pause/resume/finalize rule is introduced.
+
+Critique 04 concern 4 proposed an interruption-aware rotation hook. None was added: the coordinator
+already returns early from `onClockTick()` while paused and excludes suspended time from
+`partActiveMillis`, so a focus pause suppresses rotation without a new policy seam. This decision
+is recorded in `.scratch/audio-lifelog-v003/evidence/05-seams-agreed.md` and, with both sources
+quoted verbatim, in `.scratch/audio-lifelog-v003/build-summaries/05-rotation-hook-decision.md`.
+
+`integration/AudioFocusLifecycleTest` is JVM-only evidence with an injected clock, a fake recorder
+writer and a real event store: it observes the command order, part files, companion JSON and the
+timestamped store entries. `ServiceLifecycleIntegrationTest` adds one Robolectric framework
+observation that the production focus adapter is registered on arm and abandoned on disarm; it
+does not claim a real `AudioManager` grant, callback, phone call, audio codec, device or emulator.
+No new Robolectric class or `@ConscryptMode` annotation was added.
+
+## Call interruption lifecycle (v0.0.3 ticket 06)
+
+The platform observer is `call/AndroidCallStateListener`, a `TelephonyCallback.CallStateListener`
+registered on arm and detached on disarm/teardown. It maps `CALL_STATE_IDLE`, `RINGING` and
+`OFFHOOK` onto the three public `CallState` values and forwards them to one `CallStateManager`.
+That manager reads the same two injected clocks as the focus manager — a UTC `EventClock` for the
+event stamp and the runtime's elapsed-realtime domain seconds for the `TimerTick` — translates the
+call state into the existing `AudioFocusEvent` inputs, and calls the SAME
+`LifelogRuntime.dispatchFocus` seam. RINGING/OFFHOOK become transient loss, IDLE becomes gain;
+the existing debounce tick decides expiry, so a short call resumes the same session and part while
+a call outlasting the window finalizes once. Duplicate state callbacks are dropped by the manager
+before they can produce a second call entry; the state machine itself remains idempotent for
+focus/call interleavings. Call start, end and the derived outcome are appended to the one shared
+`TriggerEventStore` as `CALL_STARTED`/`CALL_ENDED` entries. No timer, recorder, store or
+pause/resume/finalize rule was added.
+
+`integration/CallInterruptionLifecycleTest` is JVM-only evidence with two independently injected
+clock bases, a fake recorder and the real event store: it observes commands, parts, metadata and
+timeline entries. `ServiceLifecycleIntegrationTest` adds one Robolectric observation that the
+production `TelephonyCallback` is registered on arm, delivers a shadowed call state to that store,
+and is detached on disarm. It does NOT claim a real telephony stack, SIM, permission grant, phone
+call, device or emulator. Reading call state is permission-protected on Android; this ticket adds
+no dangerous permission and no prompt, so on a real device the observer is best-effort (the
+existing audio-focus path still covers call-driven focus loss). This is flagged as a known gap,
+not a device claim.
+
+## Armed-state restore on service restart (v0.0.3 ticket 07)
+
+`SharedPreferencesArmedStateStore` is the only owner of the durable `armed` flag. The service
+writes it from the one state-change sink (the store de-duplicates in place), so no service field
+holds a second copy. A START_STICKY redelivery arrives with a null intent and enters the public
+`LifelogForegroundService.restoreAfterRestart()` seam; an explicit ARM command still uses the same
+`armIfNeeded()` path, so a restart cannot establish listeners or the foreground notice twice.
+
+`ArmedStateRestorer` owns the one decision: it reads the persisted flag, checks the same two
+permissions the ordinary arm path requires (`RECORD_AUDIO` and `POST_NOTIFICATIONS`) through a
+read-only probe, appends exactly one outcome entry to the shared `TriggerEventStore`, and calls the
+ordinary arm path only when the flag is armed and both grants remain. A revoked grant leaves the
+service disarmed, records the permission name in the event `details`, and requests nothing. The
+outcome uses ticket 02's existing `STATE_TRANSITION` kind with the reason in free text, matching
+the ticket 05/06 precedent; no event-schema change was needed. Boot restoration (`BOOT_COMPLETED`)
+is intentionally omitted as an explicit non-goal (PR #29 closed; see `BuildPlan/INTENT.md`): after
+a device reboot or force-stop the app stays disarmed until the user opens the app or taps the Quick
+Settings tile.
+
+`ArmedStateRestorerTest` (8 pure JVM tests) drives the production coordinator with an injected flag
+store and real event store. `ServiceLifecycleIntegrationTest` adds seven Robolectric observations of
+framework state — registration count in `ShadowSensorManager`, notice identity/size in
+`ShadowNotificationManager`, the service's public accessors and the shared event store — including
+a repeated restart callback that re-posts nothing. These are JVM/Robolectric observations, not
+device or emulator evidence: no real process kill, boot or OS permission dialog is claimed.
+No new Robolectric class or `@ConscryptMode` annotation was added.
+
+The task-6 carry-over is a recorded human decision, not a silent behaviour choice: call state is
+not persisted on detach, and the two named options (restore-call vs inert-on-reboot) plus the linked
+`READ_PHONE_STATE` gap are quoted verbatim in
+`.scratch/audio-lifelog-v003/build-summaries/07-call-state-carry-over.md`. This ticket restores only
+the armed flag; it adds no call persistence and no boot receiver.
 
 Critique handovers settled here:
 
@@ -256,15 +349,17 @@ baseline while they are still active:
    as a codec or audio-content claim.
 2. **`@ConscryptMode(OFF)`** — on `ServiceLifecycleIntegrationTest`,
    `QuickSettingsLifecycleTest`, `RecordAudioPermissionTest`, `OnboardingDialogTest`,
-   `ForegroundNotificationTest`, `AndroidMediaRecorderAdapterTest`, `AndroidVibratorOutputTest`,
-   `AndroidMediaPlayerControlTest`, `AuditDashboardActivityTest`, `SettingsActivityTest`,
+   `ForegroundNotificationTest`, `ForegroundServiceLowMemoryTest`,
+   `AndroidMediaRecorderAdapterTest`, `AndroidVibratorOutputTest`,
+   `AndroidMediaPlayerControlTest`, `AuditDashboardActivityTest`, `EventLogActivityTest`,
+   `SettingsActivityTest`, `SettingsAdditionsActivityTest`, `SettingsAdditionsPersistenceTest`,
    `SharedPreferencesSettingsRepositoryTest`, `SettingsDebounceWiringTest`,
    `SettingsDomainWiringTest`, `TransitGuardFrameworkTest`, `ActivityRecognitionProducerTest`,
-   `WifiNetworkObserverTest`, `WifiWhitelistFrameworkTest`, `SharedPreferencesSyncStateStoreTest`,
-   `SettingsUpdateUiTest`, `ForegroundServiceLowMemoryTest`, `AndroidContextTagSourceTest`, and
-   ticket 16's `AndroidInstallHandoffTest` and `InstallOfferUiTest`.
+   `AndroidContextTagSourceTest`, `WifiNetworkObserverTest`, `WifiWhitelistFrameworkTest`,
+   `WifiRejoinAutoArmFrameworkTest`, `SharedPreferencesSyncStateStoreTest`,
+   `SettingsUpdateUiTest`, and ticket 16's `AndroidInstallHandoffTest` and `InstallOfferUiTest`.
    This aarch64 host has no Conscrypt JNI build, so Robolectric falls back to BouncyCastle.
-   Remove all twenty-three annotations when Robolectric runs on a host with a usable Conscrypt JNI
+   Remove all twenty-seven annotations when Robolectric runs on a host with a usable Conscrypt JNI
    (x86_64, or an aarch64 JNI build); re-run the full suite and compare results before trusting
    TLS/provider-dependent behaviour.
 3. **`QEMU_LD_PREFIX`** — exported in the Build section above. It supplies an amd64 sysroot so
@@ -273,9 +368,11 @@ baseline while they are still active:
 4. **Read-only observation accessors** — `AndroidMediaPlayerControl.mediaPlayer()` exposes a
    `ShadowMediaPlayer` handle (`getPendingSeek`, `getDataSource`), and
    `LifelogForegroundService.isActivityProducerActive()` / `isWifiObserverActive()` expose whether
-   the optional on-device producers are registered. None is used in production to make a decision.
-   Remove these accessors when playback and producer observations can be made against a real device
-   or when the test suite supplies its own local doubles.
+   the optional on-device producers are registered, and `isAudioFocusListenerRegistered()` exposes
+   focus registration; `isCallListenerRegistered()` exposes telephony-observer registration. None
+   is used in production to make a decision.
+   Remove these accessors when playback and producer/focus/call observations can be made against a
+   real device or when the test suite supplies its own local doubles.
 
 **Device test path (do this before making any real-framework claim):** install the assembled APK
 on a device/emulator with a real `MediaRecorder`, real sensors, a real vibrator and a real
@@ -284,6 +381,44 @@ notification drawer; drive the same lifecycle with `adb` and read the artefacts 
 Robolectric shadow or `@ConscryptMode` override, so it is the baseline for latency, codec and
 haptic-perceptibility claims. The JVM numbers above are not comparable to it until switches 1
 and 2 are removed, and even then they remain framework observations, not hardware evidence.
+
+## Optional Wi-Fi rejoin auto-arm (v0.0.3 ticket 11)
+
+`Settings.wifiAutoArmOnRejoin` stays off on a fresh install and is inert unless the whitelist
+filter is on (`wifiAutoArmEffective()` is the conjunction). `SettingsActivity` offers the checkbox
+only while the filter is on and location is granted, and a toggle-only save now signals the
+running service so the opt-in is live without an arm/disarm cycle; `LifelogRuntime.applyWifiFilter`
+copies the whole Wi-Fi half of the one record. No new permission or control is introduced.
+
+`WifiRejoinAutoArmer` owns the one decision. On an emitted change-only
+`NetworkFilterEvent.connectedTo(ssid)` it attempts an arm only when the opt-in is effective and the
+app is `DISARMED`; it calls the SAME `armIfNeeded()` path an explicit ARM and a restart use, then
+delivers the event to the rebuilt runtime so the whitelist latch is set. With the toggle off, the
+filter off, a non-whitelisted SSID or an already-armed app it does nothing and writes no row. The
+existing `WifiNetworkObserver` stays registered while disarmed only when the opt-in gives the
+service a reason to watch (one callback, never two); the service stays alive without a foreground
+notice in that state, and still stops on disarm when the opt-in is off. With the opt-in off the
+v0.0.2 behaviour is unchanged: a whitelisted reconnect alone never re-arms the app.
+
+One attempt row (`DISARMED → DISARMED`, with the SSID) and one outcome row (`DISARMED → IDLE` on
+success, `DISARMED → DISARMED` with `REFUSED` on a denied foreground start) are appended to ticket
+02's one `TriggerEventStore`; a repeated event while armed invents no second row. The rows use the
+existing `STATE_TRANSITION` kind and the stable `wifi rejoin` marker, so no event-schema change is
+needed and the in-app viewer shows them as ordinary state changes with detail text.
+
+Verified on this host (JVM/Robolectric framework observations — NOT device evidence):
+`WifiRejoinAutoArmerTest` (9 pure JVM tests) drives the production decision with a real temporary
+event store and an injected re-arm callback; `WifiRejoinAutoArmFrameworkTest` (6 Robolectric tests)
+drives the real observer's `ConnectivityManager.NetworkCallback` and the service's public dispatch
+seam, observing shadowed sensor registration and foreground notices, the one callback count, the
+absence of a requested permission and the shared store. `SettingsAdditionsActivityTest` gains one
+Robolectric observation of the toggle-only live signal. No router, location fix, OS dialog or
+real process death was present.
+
+The historical spec/ticket/README disagreement on reconnect arming is recorded verbatim — both
+sides and the earlier open ruling — in
+`.scratch/audio-lifelog-v003/build-summaries/11-reconnect-arming-decision.md` and left as a human
+decision; this ticket implements only the ticket's explicit opt-in form.
 
 ## In-app audit dashboard (AUD-001-08)
 
@@ -591,18 +726,23 @@ The token is deliberately not a CLI flag, so it never appears in a process listi
 
 Upload contract: multipart `POST /api/v1/sessions/upload` with parts `audio`
 (`.opus` or `.m4a`) and `metadata` (`.json`), plus headers
-`X-Lifelog-Token`, `X-Lifelog-SHA256` (hex digest of the audio bytes) and
-`X-Lifelog-Session-ID`. A wrong token returns 401; a digest mismatch returns 400.
-Only after the digest matches are the bytes renamed into
-`<staging>/<session_id>/` and the audio handed to `verify_audio.py --json`; a
-timestamped transcript document is written under
-`<transcripts>/<session_id>-<UTC-timestamp>.json`. The success body
-is exactly `{"status": "verified", "sha256": "..."}`. A transcription backend
-failure is logged to stderr but does not turn a verified upload into a retryable
-5xx. Dispatch completes before the response; the spec's "asynchronous" wording
-and the ticket's observable-outcome wording are quoted verbatim in
+`X-Lifelog-Token`, `X-Lifelog-SHA256` (hex digest of the audio bytes),
+`X-Lifelog-Metadata-SHA256` (hex digest of the companion JSON bytes) and
+`X-Lifelog-Session-ID`. A wrong token returns 401; a missing, malformed or
+mismatched digest for either part returns 400 before any session directory is
+created, so a rejection cannot leave a partially staged session. Only after
+BOTH digests match are the bytes renamed into `<staging>/<session_id>/` and the
+audio handed to `verify_audio.py --json`; a timestamped transcript document is
+written under `<transcripts>/<session_id>-<UTC-timestamp>.json`. The success
+body echoes both verified digests:
+`{"status": "verified", "sha256": "<audio>", "metadata_sha256": "<metadata>"}`.
+A transcription backend failure is logged to stderr but does not turn a verified
+upload into a retryable 5xx. Dispatch completes before the response; the spec's
+"asynchronous" wording and the ticket's observable-outcome wording are quoted verbatim in
 `.scratch/audio-lifelog-v002/build-summaries/05-dispatch-timing-decision.md`.
-See `docs/adr/0002-ingestion-receiver-seams.md` for the seams and decisions.
+See `docs/adr/0002-ingestion-receiver-seams.md` for the seams and decisions, and
+`.scratch/audio-lifelog-v003/build-summaries/10-receiver-dual-digest-decision.md`
+for the verbatim audio-only-versus-dual-digest conflict.
 
 mDNS advertisement uses `_lifelog._tcp.local.` and is enabled by default;
 `--no-advertise` or `LIFELOG_ADVERTISE=0` disables it. `zeroconf` is declared in
@@ -613,7 +753,9 @@ the tests prove the production registration call through a fake zeroconf module.
 The service-type spelling difference between the spec's decision and User Story
 20 is recorded in `.scratch/audio-lifelog-v002/build-summaries/05-service-type-notation-decision.md`;
 the single-digest-versus-per-file-checksum ambiguity is recorded in
-`05-digest-scope-decision.md`.
+`05-digest-scope-decision.md`. Ticket 10's dual-digest receiver ruling and the
+verbatim source conflict are in
+`.scratch/audio-lifelog-v003/build-summaries/10-receiver-dual-digest-decision.md`.
 
 ## Sync transport seam (AUD-002-06)
 
@@ -622,10 +764,13 @@ the single-digest-versus-per-file-checksum ambiguity is recorded in
 seam. `HttpSyncTransport` is the one production adapter: a multipart POST to
 `/api/v1/sessions/upload` with `X-Lifelog-Token`, `X-Lifelog-SHA256` (audio),
 `X-Lifelog-Metadata-SHA256` (companion JSON) and `X-Lifelog-Session-ID`. Only a 200 response with
-`{"status":"verified","sha256":"<computed audio digest>"}` can move a part to `SYNCED`; a
-mismatched digest, any other response, a timeout or a 5xx after the bounded retry budget marks it
-`FAILED`. The state is persisted per finalized part by `SharedPreferencesSyncStateStore` so the
-badge and pruning tickets can read it after a process restart.
+`{"status":"verified","sha256":"<computed audio digest>","metadata_sha256":"<computed metadata digest>"}`
+can move a part to `SYNCED`. A wrong or missing companion digest, a mismatched audio digest, any
+other response, a timeout or a 5xx after the bounded retry budget marks it `FAILED`. The receiver
+now echoes both digests (v0.0.3 ticket 10); against the older v0.0.2 receiver the phone fails
+closed rather than claiming a verified metadata transfer. The state is persisted per finalized
+part by `SharedPreferencesSyncStateStore` so the badge and pruning tickets can read it after a
+process restart.
 
 `SyncCoordinator` owns target resolution, per-file SHA-256, bounded retry (three attempts, linear
 backoff, timeout and 5xx only) and state mutation. It takes the whole `Settings` record: the
@@ -733,4 +878,36 @@ workstation or wall-clock wait was used. The brief's "Decision 5 / stories 33–
 changed `SYNCED` semantics are quoted verbatim in
 `.scratch/audio-lifelog-v002/build-summaries/09-spec-pointer-decision.md` and
 `09-synced-transition-decision.md`; see `docs/adr/0006-retention-pruning.md`.
+
+## End-to-end acceptance run (AUD-002-10)
+
+One deterministic command runs the whole v0.0.2 chain and writes real artifacts:
+
+```bash
+cd "<this worktree>"
+./scripts/acceptance-v002.sh
+```
+
+It asserts the zero-bloat defaults and dependency set first, drives face-down, face-up, transit and
+network-filter guards through the pure domain seam, carries one unsynced finalized part through
+`NightlyOffloadRun` into an on-disk upload bundle, posts those exact bytes to the real ingestion
+ASGI app (the production `SubprocessVerificationRunner` and cached `tiny` Whisper model produce a
+timestamped transcript), consumes that receiver receipt through `SyncCoordinator` and checks the
+dashboard badge changes Pending → Synced. It then re-runs the full Gradle gate and full Python
+suite. Every stage writes a log and JSON trace under
+`.scratch/audio-lifelog-v002/evidence/acceptance/`; `acceptance-report.json` aggregates the checks
+and prints the device-only gaps. The committed speech fixture
+`app/src/test/resources/acceptance/part01.opus` was generated once with
+`bash scripts/make-verification-fixture.sh app/src/test/resources/acceptance/part01.opus` and
+committed; the harness copies that fixed file rather than re-synthesising it. It is a host
+ffmpeg/flite artifact, not an Android `MediaRecorder` recording.
+
+Evidence boundary: JVM/Robolectric framework observations plus an **in-process ASGI** receiver
+with real local inference. No device, live socket, router, mDNS responder, workstation on the LAN,
+cloud account or proprietary SDK is used or claimed. Real sensors, real mDNS, a real Wi-Fi SSID
+and permission dialogs, real WorkManager dispatch and a real phone-to-workstation transfer remain
+device-only; the exact commands to close each are in the script's final output and in
+`.scratch/audio-lifelog-v002/build-summaries/10.md`. The standalone Python suite does not
+discover the acceptance relay (`tests/acceptance_chain.py` is not named `test_*.py`), so
+`python3 -m unittest discover -s tests -v` stays self-contained.
 

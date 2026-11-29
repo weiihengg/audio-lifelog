@@ -1,0 +1,32 @@
+Ticket 07 — mutation checks (all restored before the final gate)
+
+Each mutation was applied to `app/src/main`, the two ticket-07 suites were run offline, then the
+file was restored from a temporary byte-for-byte backup. The backups were deleted after restore;
+no marker remains.
+
+1. Ignore the persisted flag (`if (false && !stored.isArmed())`):
+   19 tests / 4 failures — `storedDisarmed_staysDisarmedRecordsOutcomeAndNeverRearms`,
+   `outOfBandFlagChange_isHonouredOnTheNextRestore`,
+   `ServiceLifecycleIntegrationTest.outOfBandFlagChange_isReadOnEachFreshServiceInstance`,
+   `storedDisarmed_restartStaysDisarmedWithoutListenersOrNotice`.
+
+2. Remove the permission gate (`String revoked = ""; if (false && ...)`):
+   19 tests / 5 failures — the three permission tests in `ArmedStateRestorerTest` plus
+   `recordAudioRevokedAcrossRestart_staysDisarmedAndRecordsWhy` and
+   `postNotificationsRevokedAcrossRestart_staysDisarmedAndRecordsWhy`.
+
+3. Let a repeated restart callback re-dispatch ARM (`if (false && runtime.state() != DISARMED)`):
+   12 Robolectric tests / 1 failure — `storedArmed_restartEstablishesListenersAndNoticeExactlyOnce`
+   (the foreground notice object was re-posted; `assertSame` caught it).
+
+4. Drop the successful-restore event append:
+   19 tests / 3 failures — `storedArmed_withBothPermissionsGranted_restoresArmedAndRecordsOutcome`,
+   `outOfBandFlagChange_isHonouredOnTheNextRestore`, and the Robolectric exactly-once test.
+
+5. Make the flag store a no-op (`if (true) return;` in `setArmed`):
+   12 Robolectric tests / 5 failures — `armPersistsTheSingleFlag_andDisarmClearsIt`,
+   `storedArmed_restartEstablishesListenersAndNoticeExactlyOnce`, both revoked-permission
+   restart tests and `outOfBandFlagChange_isReadOnEachFreshServiceInstance`.
+
+After restore: `grep` for `MUTATION`, `if (false` and `if (true` in the three production files
+returns nothing.

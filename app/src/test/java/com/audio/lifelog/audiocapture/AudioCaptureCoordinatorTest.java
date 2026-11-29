@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 import android.media.MediaRecorder;
 
 import com.audio.lifelog.debounce.RecorderCommand;
+import com.audio.lifelog.settings.ChunkDuration;
 import com.audio.lifelog.settings.DeskTriggerMode;
 
 import java.io.File;
@@ -46,6 +47,8 @@ public class AudioCaptureCoordinatorTest {
         clock = new FakeRecordingClock(START, ZoneOffset.UTC);
     }
 
+    // These pre-existing codec/pause assertions were written against the v0.0.1 60-minute
+    // rollover; the 30-minute default and the Off choice are exercised in ChunkedSessionTest.
     private AudioCaptureCoordinator coordinator(boolean opusAvailable) {
         return coordinator(opusAvailable, DeskTriggerMode.FACE_DOWN_ONLY,
                 new FakeContextTagSource("Studio_5G", "Charging (plugged in)"));
@@ -55,7 +58,7 @@ public class AudioCaptureCoordinatorTest {
             ContextTagSource tags) {
         return new AudioCaptureCoordinator(store, backend,
                 RecorderConfigurationPolicy.configure(new FakeEncoderCapability(opusAvailable)),
-                clock, mode, tags);
+                clock, mode, tags, ChunkDuration.MINUTES_60, (session, part) -> { });
     }
 
     @Test

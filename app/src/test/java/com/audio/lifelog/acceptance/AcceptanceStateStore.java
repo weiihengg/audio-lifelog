@@ -9,11 +9,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * One in-memory state-store double shared by the offload and cleanup stages. Both are test
- * plumbing at the existing public store seam; the records themselves are rebuilt from the real
- * JSON artifacts the joined scenario wrote.
+ * One in-memory state-store double shared by acceptance stages, plus the fixed recording time
+ * alias kept for v0.0.2 compatibility. Both are test plumbing at the existing public store seam.
  */
 public final class AcceptanceStateStore implements SyncStateStore {
+    public static final long START_MILLIS = AcceptanceArtifacts.START_MILLIS;
+
     private final Map<String, SyncRecord> records = new LinkedHashMap<>();
 
     private static String key(String sessionId, int partNumber) {

@@ -4,12 +4,16 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.audio.lifelog.settings.ChunkDuration;
 import com.audio.lifelog.settings.DeskTriggerMode;
 import com.audio.lifelog.settings.RetentionPolicy;
 import com.audio.lifelog.settings.Settings;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,13 +21,16 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Stage 0 of the v0.0.3 acceptance run. The canonical settings snapshot and the shipped dependency
- * declarations are read as data: no network, account or SDK is needed to check either one.
+ * Stage 0 of the v0.0.3 acceptance run. Reads the canonical {@link Settings#defaults()} snapshot
+ * and checked-in build/dependency manifests directly from disk.
  */
 public class AcceptanceZeroBloatTest {
+    @Rule
+    public TemporaryFolder fallback = new TemporaryFolder();
 
     @Test
     public void freshDefaults_areTheZeroBloatConfiguration() throws Exception {
+        Path root = AcceptanceArtifacts.v003Root(fallback.getRoot().toPath());
         Settings settings = Settings.defaults();
         assertEquals(DeskTriggerMode.FACE_DOWN_ONLY, settings.deskTriggerMode());
         assertFalse(settings.wifiFilterEnabled());
@@ -35,7 +42,12 @@ public class AcceptanceZeroBloatTest {
         assertEquals("", settings.workstation().host());
         assertEquals(0, settings.workstation().port());
         assertEquals(RetentionPolicy.PURGE_AFTER_48_HOURS, settings.retentionPolicy());
+        assertEquals(48, settings.retentionPolicy().hours());
         assertEquals("", settings.preSharedToken());
+        assertEquals(ChunkDuration.DEFAULT, settings.chunkDuration());
+        assertEquals(30, settings.chunkDurationMinutes());
+        assertFalse(settings.wifiAutoArmOnRejoin());
+        assertFalse(settings.wifiAutoArmEffective());
         assertTrue("spec Decision 1: launch check on by default",
                 settings.autoCheckUpdatesOnLaunch());
 
@@ -50,16 +62,20 @@ public class AcceptanceZeroBloatTest {
         report.put("workstationAutoMdns", settings.workstation().autoMdns());
         report.put("retentionHours", settings.retentionPolicy().hours());
         report.put("preSharedTokenEmpty", settings.preSharedToken().isEmpty());
+        report.put("chunkMinutes", settings.chunkDurationMinutes());
+        report.put("wifiAutoArmOnRejoin", settings.wifiAutoArmOnRejoin());
+        report.put("wifiAutoArmEffective", settings.wifiAutoArmEffective());
         report.put("autoCheckUpdatesOnLaunch", settings.autoCheckUpdatesOnLaunch());
-        AcceptanceArtifacts.writeJson("00-defaults.json", AcceptanceJson.value(report));
+        AcceptanceArtifacts.writeJson(root, "00-defaults.json", AcceptanceJson.value(report));
     }
 
     @Test
     public void dependencySet_hasNoCloudTelemetryOrProprietarySdk() throws Exception {
-        String rootGradle = AcceptanceArtifacts.read("build.gradle");
-        String gradle = AcceptanceArtifacts.read("app/build.gradle");
-        String ingestion = AcceptanceArtifacts.read("requirements-ingestion.txt");
-        String verifier = AcceptanceArtifacts.read("requirements-verify.txt");
+        Path root = AcceptanceArtifacts.v003Root(fallback.getRoot().toPath());
+        String rootGradle = AcceptanceArtifacts.read(root, "build.gradle");
+        String gradle = AcceptanceArtifacts.read(root, "app/build.gradle");
+        String ingestion = AcceptanceArtifacts.read(root, "requirements-ingestion.txt");
+        String verifier = AcceptanceArtifacts.read(root, "requirements-verify.txt");
 
         assertTrue("the Android plugin declaration must be present",
                 rootGradle.contains("com.android.application"));
@@ -84,7 +100,7 @@ public class AcceptanceZeroBloatTest {
         report.put("files", List.of("build.gradle", "app/build.gradle",
                 "requirements-ingestion.txt", "requirements-verify.txt"));
         report.put("bannedMatches", found);
-        AcceptanceArtifacts.writeJson("00-dependencies.json", AcceptanceJson.value(report));
+        AcceptanceArtifacts.writeJson(root, "00-dependencies.json", AcceptanceJson.value(report));
     }
 
     /** Comments may explain why an API key is absent; only declarations are checked. */

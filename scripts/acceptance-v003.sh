@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# One reproducible v0.0.3 acceptance run over the behaviours actually in this base.
+# One reproducible v0.0.3 acceptance run over all integrated v0.0.3 behaviours.
 #
 # Usage:  ./scripts/acceptance-v003.sh
 #
-# Stages: zero-bloat defaults -> joined JVM scenario (guards, bundle, release check, install
-#         handoff) -> real receiver + transcript + APK digest -> receiver receipt, badge and
-#         manual cleanup -> full Gradle gate -> full Python suite -> artifact report and gaps.
+# Stages: zero-bloat defaults -> joined JVM scenario (guards, chunking, focus, call,
+#         recovery, Wi-Fi auto-arm, event log/export, bundle, release check, install handoff) ->
+#         real dual-digest receiver + transcript + APK digest -> receipt -> SyncCoordinator ->
+#         badge -> manual cleanup -> full Gradle gate -> full Python suite -> artifact report.
 #
 # Every stage writes a real artifact under .scratch/audio-lifelog-v003/evidence/acceptance/.
 # No device, live socket, router, GitHub download, mDNS responder, cloud account or installer is
-# used or claimed. Missing v003 behaviours are printed with their owning branch/PR and closing
-# command by the final report stage.
+# used or claimed.
 
 set -euo pipefail
 
@@ -22,7 +22,7 @@ export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-arm64
 export QEMU_LD_PREFIX="$HOME/.local/share/aapt2-amd64-sysroot"
 export ANDROID_HOME=/home/ubuntu/Android/Sdk
 export LIFELOG_REPO_DIR="$REPO_DIR"
-export LIFELOG_ACCEPTANCE_DIR="$ARTIFACTS"
+export LIFELOG_ACCEPTANCE_V003_DIR="$ARTIFACTS"
 export HF_HUB_OFFLINE=1
 export LIFELOG_MODEL=tiny
 

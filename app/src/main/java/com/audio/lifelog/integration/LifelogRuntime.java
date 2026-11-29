@@ -1,19 +1,24 @@
 package com.audio.lifelog.integration;
 
 import com.audio.lifelog.audiocapture.AudioCaptureCoordinator;
+import com.audio.lifelog.debounce.AudioFocusEvent;
 import com.audio.lifelog.debounce.DebounceStateMachine;
 import com.audio.lifelog.debounce.DisarmEvent;
 import com.audio.lifelog.debounce.DomainEvent;
 import com.audio.lifelog.debounce.Effect;
+import com.audio.lifelog.debounce.RecorderCommand;
 import com.audio.lifelog.debounce.SessionMetadata;
 import com.audio.lifelog.debounce.State;
 import com.audio.lifelog.debounce.TimerTick;
 import com.audio.lifelog.debounce.Transition;
+import com.audio.lifelog.focus.FocusDecisionSink;
+import com.audio.lifelog.focus.FocusOutcome;
 import com.audio.lifelog.haptics.HapticCuePlayer;
 import com.audio.lifelog.sensorfusion.SensorEventSource;
 import com.audio.lifelog.sensorfusion.SensorFusionAdapter;
 import com.audio.lifelog.settings.Settings;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -37,7 +42,7 @@ import java.util.function.Consumer;
  * callback and an arm/disarm command are serialized through one monitor. Effects are applied in
  * emission order before the next event is handled.
  */
-public final class LifelogRuntime {
+public final class LifelogRuntime implements FocusDecisionSink {
     private Settings settings;
     private final DebounceStateMachine machine;
     private final SensorFusionAdapter fusion;
@@ -86,16 +91,18 @@ public final class LifelogRuntime {
     }
 
     /**
-     * Applies a newly saved settings record's Wi-Fi policy to this live session. The repository
-     * remains the only owner of the values; only the restriction and its saved list are copied in,
-     * while the arm-time snapshot of every other preference is kept intact so no in-flight window
-     * or posture rule changes mid-session. The domain snapshot stays exactly what is enforced.
+     * Applies a newly saved settings record's Wi-Fi policy to this live session: the master
+     * filter, its whitelist and the rejoin opt-in are the one record's Wi-Fi half. The repository
+     * remains the only owner of the values; only this half is copied in, while the arm-time
+     * snapshot of every other preference is kept intact so no in-flight window or posture rule
+     * changes mid-session. The domain snapshot stays exactly what is enforced.
      */
     public synchronized void applyWifiFilter(Settings stored) {
         Objects.requireNonNull(stored, "stored");
         Settings applied = settings.toBuilder()
                 .wifiFilterEnabled(stored.wifiFilterEnabled())
                 .allowedSsids(stored.allowedSsids())
+                .wifiAutoArmOnRejoin(stored.wifiAutoArmOnRejoin())
                 .build();
         this.settings = applied;
         machine.applyWifiFilter(applied);
@@ -106,6 +113,38 @@ public final class LifelogRuntime {
         Transition transition = machine.onEvent(event);
         apply(transition);
         stateSink.accept(machine.state());
+    }
+
+    /**
+     * The single focus decision path: the SAME injected clock supplies a debounce tick before the
+     * focus event, so expiry is decided by the existing timer branch and a late gain sees an idle
+     * session. No second timer or pause/resume logic is introduced. The returned outcome is a
+     * derived result for the event record, not a consumed domain transition.
+     */
+    @Override
+    public synchronized FocusOutcome dispatchFocus(AudioFocusEvent event, long nowSeconds) {
+        Objects.requireNonNull(event, "event");
+        Transition expiry = machine.onEvent(TimerTick.at(nowSeconds));
+        apply(expiry);
+        Transition focus = machine.onEvent(event);
+        apply(focus);
+        stateSink.accept(machine.state());
+        return outcomeOf(expiry, focus);
+    }
+
+    private static FocusOutcome outcomeOf(Transition expiry, Transition focus) {
+        List<RecorderCommand> focusCommands = focus.recorderCommands();
+        if (focusCommands.contains(RecorderCommand.PAUSE)) {
+            return FocusOutcome.PAUSED;
+        }
+        if (focusCommands.contains(RecorderCommand.RESUME)) {
+            return FocusOutcome.RESUMED;
+        }
+        if (expiry.recorderCommands().contains(RecorderCommand.STOP)
+                || focusCommands.contains(RecorderCommand.STOP)) {
+            return FocusOutcome.FINALIZED;
+        }
+        return FocusOutcome.NONE;
     }
 
     /** Drains one sensor cycle, applying every derived transition before fanning out once. */
