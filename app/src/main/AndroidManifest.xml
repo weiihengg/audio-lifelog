@@ -67,6 +67,11 @@
             android:name=".settings.SettingsActivity"
             android:exported="false"
             android:label="@string/settings_title" />
+
+        <activity
+            android:name=".eventlog.EventLogActivity"
+            android:exported="false"
+            android:label="@string/open_event_log" />
     </application>
 
 </manifest>

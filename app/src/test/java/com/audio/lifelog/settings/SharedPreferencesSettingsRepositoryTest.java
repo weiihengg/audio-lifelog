@@ -135,7 +135,9 @@ public class SharedPreferencesSettingsRepositoryTest {
         assertEquals(expected.workstation().host(), actual.workstation().host());
         assertEquals(expected.workstation().port(), actual.workstation().port());
         assertEquals(expected.retentionPolicy(), actual.retentionPolicy());
-        assertEquals(expected.autoCheckUpdatesOnLaunch(), actual.autoCheckUpdatesOnLaunch());
         assertEquals(expected.preSharedToken(), actual.preSharedToken());
+        assertEquals(expected.chunkDuration(), actual.chunkDuration());
+        assertEquals(expected.wifiAutoArmOnRejoin(), actual.wifiAutoArmOnRejoin());
+        assertEquals(expected.autoCheckUpdatesOnLaunch(), actual.autoCheckUpdatesOnLaunch());
     }
 }

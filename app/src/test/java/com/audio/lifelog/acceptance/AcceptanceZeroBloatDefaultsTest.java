@@ -1,0 +1,99 @@
+package com.audio.lifelog.acceptance;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import com.audio.lifelog.settings.DeskTriggerMode;
+import com.audio.lifelog.settings.RetentionPolicy;
+import com.audio.lifelog.settings.Settings;
+
+import org.junit.Test;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Stage 0 of the v0.0.2 acceptance run. The canonical settings snapshot and the shipped
+ * dependency files are read as data: no network, account or SDK is needed to check either one.
+ */
+public class AcceptanceZeroBloatDefaultsTest {
+
+    @Test
+    public void freshDefaults_areTheZeroBloatConfiguration() throws Exception {
+        Settings settings = Settings.defaults();
+        assertEquals(DeskTriggerMode.FACE_DOWN_ONLY, settings.deskTriggerMode());
+        assertFalse(settings.wifiFilterEnabled());
+        assertTrue(settings.allowedSsids().isEmpty());
+        assertFalse(settings.transitInhibitEnabled());
+        assertEquals(30L, settings.debounceSeconds());
+        assertTrue(settings.nightlySyncEnabled());
+        assertTrue(settings.workstation().autoMdns());
+        assertEquals("", settings.workstation().host());
+        assertEquals(0, settings.workstation().port());
+        assertEquals(RetentionPolicy.PURGE_AFTER_48_HOURS, settings.retentionPolicy());
+        assertEquals(48, settings.retentionPolicy().hours());
+        assertEquals("", settings.preSharedToken());
+
+        Map<String, Object> report = new LinkedHashMap<>();
+        report.put("stage", "00-defaults");
+        report.put("deskTriggerMode", settings.deskTriggerMode().name());
+        report.put("wifiFilterEnabled", settings.wifiFilterEnabled());
+        report.put("allowedSsids", settings.allowedSsids());
+        report.put("transitInhibitEnabled", settings.transitInhibitEnabled());
+        report.put("debounceSeconds", settings.debounceSeconds());
+        report.put("nightlySyncEnabled", settings.nightlySyncEnabled());
+        report.put("workstationAutoMdns", settings.workstation().autoMdns());
+        report.put("retentionHours", settings.retentionPolicy().hours());
+        report.put("preSharedTokenEmpty", settings.preSharedToken().isEmpty());
+        AcceptanceArtifacts.writeJson("00-defaults.json", AcceptanceJson.value(report));
+    }
+
+    @Test
+    public void dependencySet_hasNoCloudTelemetryOrProprietarySdk() throws Exception {
+        String rootGradle = AcceptanceArtifacts.read("build.gradle");
+        String gradle = AcceptanceArtifacts.read("app/build.gradle");
+        String ingestion = AcceptanceArtifacts.read("requirements-ingestion.txt");
+        String verifier = AcceptanceArtifacts.read("requirements-verify.txt");
+
+        // Prove the right files were read before asserting what must be absent.
+        assertTrue("the Android plugin declaration must be present",
+                rootGradle.contains("com.android.application"));
+        assertTrue("the local offload dependency must be present",
+                gradle.contains("androidx.work:work-runtime"));
+        assertTrue("the local receiver dependency must be present", ingestion.contains("fastapi"));
+        assertTrue("the local verifier dependency must be present",
+                verifier.contains("faster-whisper"));
+
+        String declarations = withoutComments(rootGradle + "\n" + gradle + "\n"
+                + ingestion + "\n" + verifier);
+        Pattern banned = Pattern.compile("(?i)(firebase|crashlytics|google-analytics|"
+                + "google-play-services|play-services-|mixpanel|amplitude|segment\\.io|sentry|"
+                + "appsflyer|appcenter|branch-io|facebook|twitter|azure-|aws-|api[_-]?key)");
+        Matcher matcher = banned.matcher(declarations);
+        String found = matcher.find() ? matcher.group() : "";
+        assertFalse("banned cloud/telemetry/proprietary dependency: " + found,
+                !found.isEmpty());
+
+        Map<String, Object> report = new LinkedHashMap<>();
+        report.put("stage", "00-dependencies");
+        report.put("files", java.util.List.of("build.gradle", "app/build.gradle",
+                "requirements-ingestion.txt", "requirements-verify.txt"));
+        report.put("bannedMatches", found);
+        AcceptanceArtifacts.writeJson("00-dependencies.json", AcceptanceJson.value(report));
+    }
+
+    /** Comments may explain why an API key is absent; only declarations are checked. */
+    private static String withoutComments(String source) {
+        StringBuilder kept = new StringBuilder();
+        for (String line : source.split("\\R")) {
+            String trimmed = line.trim();
+            if (!trimmed.startsWith("#") && !trimmed.startsWith("//")) {
+                kept.append(line).append('\n');
+            }
+        }
+        return kept.toString();
+    }
+}

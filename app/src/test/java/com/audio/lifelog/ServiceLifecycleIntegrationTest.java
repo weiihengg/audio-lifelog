@@ -3,6 +3,7 @@ package com.audio.lifelog;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -17,8 +18,13 @@ import android.hardware.SensorEvent;
 import android.hardware.SensorManager;
 import android.os.SystemClock;
 import android.os.Vibrator;
+import android.telephony.TelephonyManager;
 
 import com.audio.lifelog.debounce.State;
+import com.audio.lifelog.events.EventEntry;
+import com.audio.lifelog.events.EventType;
+import com.audio.lifelog.events.Interruption;
+import com.audio.lifelog.events.TriggerEventStore;
 import com.audio.lifelog.testing.FileCreatingMediaRecorder;
 import com.audio.lifelog.testing.PartFileName;
 
@@ -32,6 +38,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
 import org.robolectric.shadows.ShadowSensor;
 import org.robolectric.shadows.ShadowSensorManager;
+import org.robolectric.shadows.ShadowTelephonyManager;
 import org.robolectric.shadows.ShadowVibrator;
 
 import java.io.File;
@@ -127,6 +134,53 @@ public class ServiceLifecycleIntegrationTest {
     }
 
     @Test
+    public void focusAdapter_isRegisteredOnlyWhileArmed() {
+        LifelogForegroundService service = startArmed();
+
+        assertTrue("the production adapter requests focus on arm",
+                service.isAudioFocusListenerRegistered());
+
+        Intent disarm = new Intent(app, LifelogForegroundService.class)
+                .setAction(LifelogForegroundService.ACTION_DISARM);
+        service.onStartCommand(disarm, 0, 2);
+
+        assertFalse("focus is abandoned on disarm", service.isAudioFocusListenerRegistered());
+    }
+
+    @Test
+    public void callAdapter_deliversPlatformCallStateToTheSharedStoreOnlyWhileArmed() {
+        LifelogForegroundService service = startArmed();
+        assertTrue("the production telephony observer registers on arm",
+                service.isCallListenerRegistered());
+        TelephonyManager telephony =
+                (TelephonyManager) app.getSystemService(Context.TELEPHONY_SERVICE);
+        ShadowTelephonyManager shadow = shadowOf(telephony);
+        int baseline = callEventCount();
+
+        shadow.setCallState(TelephonyManager.CALL_STATE_OFFHOOK);
+
+        assertEquals("the production callback reached the one event owner", baseline + 1,
+                callEventCount());
+        assertEquals(Interruption.CALL_STARTED.name(), lastCallReason());
+
+        shadow.setCallState(TelephonyManager.CALL_STATE_IDLE);
+
+        assertEquals("call end uses the same owner", baseline + 2, callEventCount());
+        assertEquals(Interruption.CALL_ENDED.name(), lastCallReason());
+
+        Intent disarm = new Intent(app, LifelogForegroundService.class)
+                .setAction(LifelogForegroundService.ACTION_DISARM);
+        service.onStartCommand(disarm, 0, 2);
+        assertFalse("the telephony observer is detached on disarm",
+                service.isCallListenerRegistered());
+        int afterDisarm = callEventCount();
+        shadow.setCallState(TelephonyManager.CALL_STATE_OFFHOOK);
+
+        assertEquals("no call callback is consumed while disarmed", afterDisarm,
+                callEventCount());
+    }
+
+    @Test
     public void absencePastThirtySecondsWithInjectedEvents_finalizesExactlyOnce() {
         LifelogForegroundService service = startArmed();
         baseNanos = SystemClock.elapsedRealtimeNanos() + 1_000_000_000L;
@@ -183,7 +237,150 @@ public class ServiceLifecycleIntegrationTest {
         assertFalse(service.isSensorListenerRegistered());
     }
 
+    // --- sticky-restart restore (ticket 07) -------------------------------------------------
+
+    @Test
+    public void armPersistsTheSingleFlag_andDisarmClearsIt() {
+        SharedPreferencesArmedStateStore flag = new SharedPreferencesArmedStateStore(app);
+        assertFalse("a fresh install starts disarmed", flag.isArmed());
+
+        LifelogForegroundService service = startArmed();
+        assertTrue("the arm path persists the flag", flag.isArmed());
+
+        Intent disarm = new Intent(app, LifelogForegroundService.class)
+                .setAction(LifelogForegroundService.ACTION_DISARM);
+        service.onStartCommand(disarm, 0, 2);
+
+        assertFalse("the disarm path clears the same flag", flag.isArmed());
+    }
+
+    @Test
+    public void storedArmed_restartEstablishesListenersAndNoticeExactlyOnce() {
+        new SharedPreferencesArmedStateStore(app).setArmed(true);
+        int before = sensors.getListeners().size();
+
+        LifelogForegroundService restarted = freshService();
+        assertEquals(ArmedStateRestorer.Outcome.RESTORED, restarted.restoreAfterRestart());
+
+        assertEquals(State.IDLE, restarted.state());
+        assertTrue(restarted.isSensorListenerRegistered());
+        assertTrue(restarted.isAudioFocusListenerRegistered());
+        assertTrue(restarted.isCallListenerRegistered());
+        assertEquals("one sensor listener added by the restart", before + 1,
+                sensors.getListeners().size());
+        assertEquals("one foreground notice", 1, notificationCount());
+        assertEquals(app.getString(R.string.notification_armed), notificationText());
+        assertEquals("one restore outcome recorded", 1, restoreEntries().size());
+        Notification firstNotice = postedNotification();
+
+        restarted.restoreAfterRestart();
+
+        assertEquals("a repeated restart callback adds no second listener", before + 1,
+                sensors.getListeners().size());
+        assertEquals("a repeated restart callback posts no second notice", 1, notificationCount());
+        assertSame("the foreground notice was not re-posted", firstNotice, postedNotification());
+        assertEquals("a repeated callback invents no second restore transition", 1,
+                restoreEntries().size());
+    }
+
+    @Test
+    public void storedDisarmed_restartStaysDisarmedWithoutListenersOrNotice() {
+        new SharedPreferencesArmedStateStore(app).setArmed(false);
+
+        LifelogForegroundService restarted = freshService();
+        assertEquals(ArmedStateRestorer.Outcome.STAYED_DISARMED, restarted.restoreAfterRestart());
+
+        assertEquals(State.DISARMED, restarted.state());
+        assertFalse(restarted.isSensorListenerRegistered());
+        assertFalse(restarted.isAudioFocusListenerRegistered());
+        assertFalse(restarted.isCallListenerRegistered());
+        assertEquals(0, sensors.getListeners().size());
+        assertEquals(0, notificationCount());
+        assertEquals(State.DISARMED, restoreEntries().get(0).toState());
+    }
+
+    @Test
+    public void recordAudioRevokedAcrossRestart_staysDisarmedAndRecordsWhy() {
+        new SharedPreferencesArmedStateStore(app).setArmed(true);
+        shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO);
+
+        LifelogForegroundService restarted = freshService();
+        assertEquals(ArmedStateRestorer.Outcome.STAYED_DISARMED, restarted.restoreAfterRestart());
+
+        assertEquals(State.DISARMED, restarted.state());
+        assertFalse(restarted.isSensorListenerRegistered());
+        assertEquals(0, sensors.getListeners().size());
+        assertEquals(0, notificationCount());
+        assertTrue("the revoked permission is named, not silently requested",
+                restoreEntries().get(0).details().contains(Manifest.permission.RECORD_AUDIO));
+    }
+
+    @Test
+    public void postNotificationsRevokedAcrossRestart_staysDisarmedAndRecordsWhy() {
+        new SharedPreferencesArmedStateStore(app).setArmed(true);
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS);
+
+        LifelogForegroundService restarted = freshService();
+        assertEquals(ArmedStateRestorer.Outcome.STAYED_DISARMED, restarted.restoreAfterRestart());
+
+        assertEquals(State.DISARMED, restarted.state());
+        assertEquals(0, sensors.getListeners().size());
+        assertTrue(restoreEntries().get(0).details().contains(Manifest.permission.POST_NOTIFICATIONS));
+    }
+
+    @Test
+    public void flagFlippedDisarmedOnALiveArmedService_restoreDisarmsItToo() {
+        LifelogForegroundService service = startArmed();
+        assertTrue(service.isSensorListenerRegistered());
+        new SharedPreferencesArmedStateStore(app).setArmed(false);
+
+        assertEquals(ArmedStateRestorer.Outcome.STAYED_DISARMED, service.restoreAfterRestart());
+
+        assertEquals("public state agrees with the stored flag", State.DISARMED, service.state());
+        assertFalse(service.isSensorListenerRegistered());
+        assertFalse(service.isAudioFocusListenerRegistered());
+        assertFalse(service.isCallListenerRegistered());
+        assertEquals(app.getString(R.string.notification_disarmed), notificationText());
+    }
+
+    @Test
+    public void outOfBandFlagChange_isReadOnEachFreshServiceInstance() {
+        SharedPreferencesArmedStateStore flag = new SharedPreferencesArmedStateStore(app);
+        flag.setArmed(true);
+
+        LifelogForegroundService first = freshService();
+        assertEquals(ArmedStateRestorer.Outcome.RESTORED, first.restoreAfterRestart());
+        assertEquals(State.IDLE, first.state());
+
+        flag.setArmed(false);
+        LifelogForegroundService second = freshService();
+        assertEquals("a service field cannot override the stored flag",
+                ArmedStateRestorer.Outcome.STAYED_DISARMED, second.restoreAfterRestart());
+        assertEquals(State.DISARMED, second.state());
+    }
+
     // --- helpers -----------------------------------------------------------------------------
+
+    private LifelogForegroundService freshService() {
+        return Robolectric.buildService(LifelogForegroundService.class).create().get();
+    }
+
+    private int notificationCount() {
+        NotificationManager manager =
+                (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+        return shadowOf(manager).size();
+    }
+
+    private List<EventEntry> restoreEntries() {
+        List<EventEntry> matches = new ArrayList<>();
+        for (EventEntry entry : TriggerEventStore.forApp(app).entries()) {
+            if (entry.eventType() == EventType.STATE_TRANSITION && entry.details() != null
+                    && entry.details().contains(ArmedStateRestorer.EVENT_MARKER)) {
+                matches.add(entry);
+            }
+        }
+        return matches;
+    }
 
     private Sensor addSensor(int type) {
         Sensor sensor = ShadowSensor.newInstance(type);
@@ -222,6 +419,27 @@ public class ServiceLifecycleIntegrationTest {
         sensors.sendSensorEventToListeners(event);
     }
 
+    private List<EventEntry> callEntries() {
+        List<EventEntry> matches = new ArrayList<>();
+        for (EventEntry entry : TriggerEventStore.forApp(app).entries()) {
+            if (entry.eventType() == EventType.INTERRUPTION
+                    && (Interruption.CALL_STARTED.name().equals(entry.reason())
+                    || Interruption.CALL_ENDED.name().equals(entry.reason()))) {
+                matches.add(entry);
+            }
+        }
+        return matches;
+    }
+
+    private int callEventCount() {
+        return callEntries().size();
+    }
+
+    private String lastCallReason() {
+        List<EventEntry> matches = callEntries();
+        return matches.isEmpty() ? null : matches.get(matches.size() - 1).reason();
+    }
+
     private List<File> files(String suffix) {
         File directory = new File(app.getFilesDir(), "lifelog_recordings");
         List<File> matches = new ArrayList<>();
@@ -236,10 +454,14 @@ public class ServiceLifecycleIntegrationTest {
         return matches;
     }
 
-    private CharSequence notificationText() {
+    private Notification postedNotification() {
         NotificationManager manager =
                 (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
-        Notification posted = shadowOf(manager).getNotification(NOTIFICATION_ID);
+        return shadowOf(manager).getNotification(NOTIFICATION_ID);
+    }
+
+    private CharSequence notificationText() {
+        Notification posted = postedNotification();
         return posted == null ? null : posted.extras.getCharSequence(Notification.EXTRA_TEXT);
     }
 

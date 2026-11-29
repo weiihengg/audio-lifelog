@@ -10,10 +10,12 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.SystemClock;
 import android.os.Vibrator;
+import android.telephony.TelephonyManager;
 
 import com.audio.lifelog.activityrecognition.ActivityRecognitionProducer;
 import com.audio.lifelog.audiocapture.AndroidEncoderCapability;
@@ -23,11 +25,19 @@ import com.audio.lifelog.audiocapture.AudioCaptureCoordinator;
 import com.audio.lifelog.audiocapture.RecorderConfigurationPolicy;
 import com.audio.lifelog.audiocapture.RecordingStore;
 import com.audio.lifelog.audiocapture.SystemRecordingClock;
+import com.audio.lifelog.call.AndroidCallStateListener;
+import com.audio.lifelog.call.CallStateManager;
 import com.audio.lifelog.debounce.ArmEvent;
+import com.audio.lifelog.debounce.AudioFocusEvent;
 import com.audio.lifelog.debounce.DebounceStateMachine;
 import com.audio.lifelog.debounce.DomainEvent;
 import com.audio.lifelog.debounce.SessionMetadata;
 import com.audio.lifelog.debounce.State;
+import com.audio.lifelog.events.SystemEventClock;
+import com.audio.lifelog.events.TriggerEventStore;
+import com.audio.lifelog.focus.AndroidAudioFocusListener;
+import com.audio.lifelog.focus.AudioFocusManager;
+import com.audio.lifelog.focus.FocusOutcome;
 import com.audio.lifelog.haptics.AndroidVibratorOutput;
 import com.audio.lifelog.haptics.HapticCuePlayer;
 import com.audio.lifelog.haptics.VibratorOutput;
@@ -48,7 +58,18 @@ import com.audio.lifelog.wifi.WifiNetworkObserver;
  * paths call its one {@code finalizeOpenSession} method instead of spelling out a tick/disarm
  * sequence, and the one sink registered at construction performs the entire state-change fan-out
  * (listener gating plus notification refresh) for every command and every sensor batch. The
- * service only maps platform inputs and builds Android outputs.
+ * service only maps platform inputs and builds Android outputs. One shared
+ * {@link TriggerEventStore} owns every append; the recorder reaches it only through the rotation
+ * seam, so no second log instance can clobber an entry. The Android focus adapter maps platform
+ * focus constants to the same runtime input a test uses; it owns no timer, pause or resume rule.
+ *
+ * <p><strong>Restart:</strong> a START_STICKY redelivery (null intent) enters the one public
+ * {@code restoreAfterRestart()} seam. The single {@link ArmedStateStore} flag is the only persisted
+ * armed state; {@link ArmedStateRestorer} reads it, checks the two mandatory permissions through a
+ * read-only probe, appends the outcome to the one {@link TriggerEventStore} and calls the ordinary
+ * arm path. No service field duplicates the flag. Boot-time auto-restore ({@code BOOT_COMPLETED})
+ * is an explicit non-goal ({@code BuildPlan/INTENT.md}, PR #29 closed): after a device reboot or
+ * force-stop the app stays disarmed until opened or toggled via Quick Settings.
  *
  * <p><strong>Cancellation:</strong> teardown and tile disarm share that finalize path; domain
  * idempotence prevents a second STOP or metadata write. <strong>Threading:</strong> sensor
@@ -71,6 +92,16 @@ public final class LifelogForegroundService extends Service {
 
     private SettingsRepository settings;
     private LifelogRuntime runtime;
+    /** The one durable armed flag; no service field duplicates it. */
+    private ArmedStateStore armedState;
+    /** The one sticky-restart decision; its re-arm callback is the ordinary arm path below. */
+    private ArmedStateRestorer restorer;
+    /** The one shared event owner; the first producer is the coordinator's chunk rotation. */
+    private TriggerEventStore eventStore;
+    /** The platform focus adapter; the manager it holds is the one focus input boundary. */
+    private AndroidAudioFocusListener focusListener;
+    /** The platform call observer; its manager shares the focus decision boundary and store. */
+    private AndroidCallStateListener callListener;
     private SensorListenerController sensors;
     private PostureSensorSampler sampler;
     private ActivityRecognitionProducer activityProducer;
@@ -86,9 +117,43 @@ public final class LifelogForegroundService extends Service {
         sensors = new SensorListenerController(this, this::onPostureEvent);
 
         settings = new SharedPreferencesSettingsRepository(this);
+        eventStore = TriggerEventStore.forApp(this);
+        armedState = new SharedPreferencesArmedStateStore(this);
         // The one state-change fan-out: the runtime calls this after every command and every
         // sensor batch, so listener gating and notification state can never drift apart.
         runtime = newRuntime();
+        AudioManager audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (audio != null) {
+            // The one focus manager: event timestamps use the wall clock, while debounce seconds
+            // come from the sampler's elapsed-realtime base, exactly like ordinary TimerTicks.
+            // It appends through the shared event owner and calls back into the CURRENT runtime.
+            AudioFocusManager manager = new AudioFocusManager(new SystemEventClock(),
+                    sampler::nowSeconds, eventStore::recordInterruption, this::dispatchFocusEvent);
+            focusListener = new AndroidAudioFocusListener(audio, manager);
+        }
+        TelephonyManager telephony = (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
+        if (telephony != null) {
+            // The same two time bases as focus: UTC for the call event record, elapsed-realtime
+            // seconds for the debounce tick. Call states are translated into the focus inputs and
+            // appended to the one event owner; no second decision path is created.
+            CallStateManager callManager = new CallStateManager(new SystemEventClock(),
+                    sampler::nowSeconds, eventStore::recordInterruption, this::dispatchFocusEvent);
+            callListener = new AndroidCallStateListener(telephony, callManager);
+        }
+        // The one restart owner. Its read-only permission probe cannot request anything; its
+        // re-arm callback is the SAME path ACTION_ARM uses, so listeners and the foreground notice
+        // are established by one owner exactly once.
+        restorer = new ArmedStateRestorer(armedState, new ArmedStateRestorer.Permissions() {
+            @Override
+            public boolean recordAudioGranted() {
+                return PermissionChecks.hasRecordAudio(LifelogForegroundService.this);
+            }
+
+            @Override
+            public boolean postNotificationsGranted() {
+                return PermissionChecks.hasPostNotifications(LifelogForegroundService.this);
+            }
+        }, eventStore, this::armIfNeeded);
     }
 
     /**
@@ -119,19 +184,23 @@ public final class LifelogForegroundService extends Service {
             wifiObserver = null;
         }
         RecordingStore store = new RecordingStore(getFilesDir());
-        // The context producer is built from the SAME stored record that builds the trigger below:
-        // its desk-trigger mode is the orientation the recorder actually enforces. The platform
-        // half reads the SSID through the existing Wi-Fi reader and charging state from Android;
-        // it never requests a permission, so the filter-off hard gate cannot be breached here.
+        // The chunk limit and desk-trigger mode come from the one stored Settings record; the
+        // same shared event owner is the sole producer seam for rotations across every runtime
+        // this service builds, and the platform half reads SSID/charging without requesting any
+        // permission.
         AudioCaptureCoordinator audio = new AudioCaptureCoordinator(store,
                 new AndroidMediaRecorderBackend(),
                 RecorderConfigurationPolicy.configure(new AndroidEncoderCapability()),
                 new SystemRecordingClock(), current.deskTriggerMode(),
-                new AndroidContextTagSource(this));
+                new AndroidContextTagSource(this), current.chunkDuration(),
+                eventStore::recordChunkRotated);
         return new LifelogRuntime(current, new DebounceStateMachine(current),
                 sampler, audio,
                 new HapticCuePlayer(vibratorOutput()),
                 state -> {
+                    // The stored flag is the single source of truth for a restart. The store
+                    // de-duplicates itself, so no second "is armed" boolean exists in this class.
+                    armedState.setArmed(state != State.DISARMED);
                     sensors.setArmed(state != State.DISARMED);
                     if (activityProducer != null) {
                         activityProducer.setActive(state != State.DISARMED);
@@ -160,7 +229,14 @@ public final class LifelogForegroundService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        String action = intent == null ? ACTION_ARM : intent.getAction();
+        if (intent == null) {
+            // START_STICKY redelivery after an OS kill: there is no user action and no UI. The
+            // persisted flag decides whether this service arms again.
+            ArmedStateRestorer.Outcome outcome = restoreAfterRestart();
+            return outcome == ArmedStateRestorer.Outcome.RESTORED
+                    ? START_STICKY : START_NOT_STICKY;
+        }
+        String action = intent.getAction();
         if (ACTION_SETTINGS_CHANGED.equals(action)) {
             // A saved change reaches an already-running session without an arm/disarm cycle. The
             // repository remains the owner; the runtime copies only its Wi-Fi policy (keeping the
@@ -191,34 +267,118 @@ public final class LifelogForegroundService extends Service {
             // The tile sends TOGGLE; the domain decides what that means from the current state.
             // The shared owner ticks the clock and disarms; its sink unregisters and refreshes.
             runtime.finalizeOpenSession(sampler.nowSeconds());
+            unregisterObservers();
             stopSelf();
             return START_NOT_STICKY;
         }
 
-        // A new session starts with the whole record currently stored in Settings, even if the
-        // service object survived the previous session (START_STICKY). The repository is the only
-        // owner; the domain receives the immutable snapshot once per arm.
-        if (runtime.state() == State.DISARMED) {
-            runtime = newRuntime();
+        return armIfNeeded() != ArmedStateRestorer.RearmResult.REFUSED
+                ? START_STICKY : START_NOT_STICKY;
+    }
+
+    /**
+     * Public restart seam. The START_STICKY null-intent branch above calls this same method, so a
+     * test injecting a restart exercises the production path. The outcome is a derived result, not
+     * a second state copy; the flag store remains the only persisted owner. A refused restore also
+     * disarms a live instance whose flag was flipped out of band, so public state and flag agree.
+     */
+    public ArmedStateRestorer.Outcome restoreAfterRestart() {
+        ArmedStateRestorer.Outcome outcome = restorer.restore();
+        if (outcome != ArmedStateRestorer.Outcome.RESTORED) {
+            if (runtime.state() != State.DISARMED) {
+                runtime.finalizeOpenSession(sampler.nowSeconds());
+            }
+            unregisterObservers();
+            // Consistent with every other "do not arm" path in this service.
+            stopSelf();
         }
+        return outcome;
+    }
+
+    /**
+     * The one arm path, shared by an explicit ARM command and a restored restart. Sensor listeners,
+     * focus/call observers and the foreground notice are therefore established by one owner. An
+     * already-armed instance is left untouched, so a repeated restart callback cannot double-wire.
+     */
+    private ArmedStateRestorer.RearmResult armIfNeeded() {
+        if (runtime.state() != State.DISARMED) {
+            return ArmedStateRestorer.RearmResult.ALREADY_ARMED;
+        }
+        // A new session starts with the whole record currently stored in Settings, even if the
+        // service object survived the previous session. The repository is the only owner.
+        runtime = newRuntime();
         runtime.dispatch(ArmEvent.ARM);
+        registerFocus();
+        registerCall();
         if (!foregrounded) {
             try {
                 startForeground(NOTIFICATION_ID, buildNotification(runtime.state()),
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
                 foregrounded = true;
             } catch (SecurityException e) {
+                unregisterObservers();
                 sensors.setArmed(false);
+                // Keep the durable flag consistent with the fact that no notice was established.
+                armedState.setArmed(false);
                 stopSelf();
-                return START_NOT_STICKY;
+                return ArmedStateRestorer.RearmResult.REFUSED;
             }
         }
-        return START_STICKY;
+        return ArmedStateRestorer.RearmResult.ARMED;
     }
 
     /** The single public input seam for domain events; all effects and fan-out flow inside the runtime. */
     public void dispatch(DomainEvent event) {
         runtime.dispatch(event);
+    }
+
+    /**
+     * The runtime's focus decision boundary, invoked only by the one platform focus adapter.
+     * This delegate is deliberate: the runtime is rebuilt on re-arm, so the adapter must resolve
+     * the current instance at callback time rather than capture a stale one at construction.
+     */
+    private FocusOutcome dispatchFocusEvent(AudioFocusEvent event, long nowSeconds) {
+        return runtime.dispatchFocus(event, nowSeconds);
+    }
+
+    private void registerFocus() {
+        if (focusListener != null) {
+            focusListener.register();
+        }
+    }
+
+    private void unregisterFocus() {
+        if (focusListener != null) {
+            focusListener.unregister();
+        }
+    }
+
+    private void registerCall() {
+        if (callListener != null) {
+            callListener.register();
+        }
+    }
+
+    private void unregisterCall() {
+        if (callListener != null) {
+            callListener.unregister();
+        }
+    }
+
+    /** One teardown path for every platform observer; each adapter still owns its own state. */
+    private void unregisterObservers() {
+        unregisterFocus();
+        unregisterCall();
+    }
+
+    /** Framework observation: whether the platform call observer is currently registered. */
+    public boolean isCallListenerRegistered() {
+        return callListener != null && callListener.isRegistered();
+    }
+
+    /** Framework observation: whether the platform focus listener is currently registered. */
+    public boolean isAudioFocusListenerRegistered() {
+        return focusListener != null && focusListener.isRegistered();
     }
 
     /** Public state dump for status/tile callers and JVM observation; no internals exposed. */
@@ -307,6 +467,7 @@ public final class LifelogForegroundService extends Service {
         } finally {
             // Teardown safety net only; the state-change fan-out itself lives in the runtime's
             // sink. This guarantees no listener survives even if a dispatch throws.
+            unregisterObservers();
             sensors.setArmed(false);
             if (activityProducer != null) {
                 activityProducer.setActive(false);
