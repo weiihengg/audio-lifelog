@@ -685,18 +685,23 @@ The token is deliberately not a CLI flag, so it never appears in a process listi
 
 Upload contract: multipart `POST /api/v1/sessions/upload` with parts `audio`
 (`.opus` or `.m4a`) and `metadata` (`.json`), plus headers
-`X-Lifelog-Token`, `X-Lifelog-SHA256` (hex digest of the audio bytes) and
-`X-Lifelog-Session-ID`. A wrong token returns 401; a digest mismatch returns 400.
-Only after the digest matches are the bytes renamed into
-`<staging>/<session_id>/` and the audio handed to `verify_audio.py --json`; a
-timestamped transcript document is written under
-`<transcripts>/<session_id>-<UTC-timestamp>.json`. The success body
-is exactly `{"status": "verified", "sha256": "..."}`. A transcription backend
-failure is logged to stderr but does not turn a verified upload into a retryable
-5xx. Dispatch completes before the response; the spec's "asynchronous" wording
-and the ticket's observable-outcome wording are quoted verbatim in
+`X-Lifelog-Token`, `X-Lifelog-SHA256` (hex digest of the audio bytes),
+`X-Lifelog-Metadata-SHA256` (hex digest of the companion JSON bytes) and
+`X-Lifelog-Session-ID`. A wrong token returns 401; a missing, malformed or
+mismatched digest for either part returns 400 before any session directory is
+created, so a rejection cannot leave a partially staged session. Only after
+BOTH digests match are the bytes renamed into `<staging>/<session_id>/` and the
+audio handed to `verify_audio.py --json`; a timestamped transcript document is
+written under `<transcripts>/<session_id>-<UTC-timestamp>.json`. The success
+body echoes both verified digests:
+`{"status": "verified", "sha256": "<audio>", "metadata_sha256": "<metadata>"}`.
+A transcription backend failure is logged to stderr but does not turn a verified
+upload into a retryable 5xx. Dispatch completes before the response; the spec's
+"asynchronous" wording and the ticket's observable-outcome wording are quoted verbatim in
 `.scratch/audio-lifelog-v002/build-summaries/05-dispatch-timing-decision.md`.
-See `docs/adr/0002-ingestion-receiver-seams.md` for the seams and decisions.
+See `docs/adr/0002-ingestion-receiver-seams.md` for the seams and decisions, and
+`.scratch/audio-lifelog-v003/build-summaries/10-receiver-dual-digest-decision.md`
+for the verbatim audio-only-versus-dual-digest conflict.
 
 mDNS advertisement uses `_lifelog._tcp.local.` and is enabled by default;
 `--no-advertise` or `LIFELOG_ADVERTISE=0` disables it. `zeroconf` is declared in
@@ -707,7 +712,9 @@ the tests prove the production registration call through a fake zeroconf module.
 The service-type spelling difference between the spec's decision and User Story
 20 is recorded in `.scratch/audio-lifelog-v002/build-summaries/05-service-type-notation-decision.md`;
 the single-digest-versus-per-file-checksum ambiguity is recorded in
-`05-digest-scope-decision.md`.
+`05-digest-scope-decision.md`. Ticket 10's dual-digest receiver ruling and the
+verbatim source conflict are in
+`.scratch/audio-lifelog-v003/build-summaries/10-receiver-dual-digest-decision.md`.
 
 ## Sync transport seam (AUD-002-06)
 
@@ -719,7 +726,7 @@ seam. `HttpSyncTransport` is the one production adapter: a multipart POST to
 `{"status":"verified","sha256":"<computed audio digest>","metadata_sha256":"<computed metadata digest>"}`
 can move a part to `SYNCED`. A wrong or missing companion digest, a mismatched audio digest, any
 other response, a timeout or a 5xx after the bounded retry budget marks it `FAILED`. The receiver
-must echo both digests (v0.0.3 ticket 10); against the older v0.0.2 receiver the phone now fails
+now echoes both digests (v0.0.3 ticket 10); against the older v0.0.2 receiver the phone fails
 closed rather than claiming a verified metadata transfer. The state is persisted per finalized
 part by `SharedPreferencesSyncStateStore` so the badge and pruning tickets can read it after a
 process restart.
