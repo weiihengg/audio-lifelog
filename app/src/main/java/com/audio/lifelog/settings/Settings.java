@@ -120,7 +120,7 @@ public final class Settings {
         return wifiAutoArmOnRejoin && wifiFilterEnabled();
     }
 
-    /** The checker (ticket 15) owns the actual request; this is only the user's opt-in. */
+    /** Launch-time GitHub check, on by default per v0.0.3 Implementation Decision 1. */
     public boolean autoCheckUpdatesOnLaunch() {
         return autoCheckUpdatesOnLaunch;
     }

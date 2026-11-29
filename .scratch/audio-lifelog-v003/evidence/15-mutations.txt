@@ -1,0 +1,14 @@
+# Ticket 15 — mutation checks (TDD proof)
+
+Each mutation was applied to production code, the named targeted test was run, and the mutation
+was reverted. All commands used `--offline`; no device or live GitHub request.
+
+| # | Mutation | Targeted test | Result |
+|---|----------|---------------|--------|
+| 1 | `remoteVersionCode <= installedVersionCode` → `<` in `UpdateChecker.evaluate()` | `UpdateCheckerTest.numericComparison_offersOnlyWhenRemoteIsStrictlyGreater` | FAILED (1/10) — equal version was offered |
+| 2 | digest rejection disabled (`&& false`) in `UpdateChecker.evaluate()` | `UpdateCheckerTest.digestMismatch_rejectsTheUpdate` | FAILED (1/10) — tampered APK accepted |
+| 3 | `UpdateNotifier.ERROR` always shows a message | `UpdateNotifierTest.launchError_isSilent` | FAILED (1/6) — launch error leaked UI |
+
+Reverted state re-verified with the full `clean testDebugUnitTest assembleDebug --offline` run:
+61 suites / 404 tests / 0 failures / 0 errors / 0 skipped.
+No `MUTATION` marker remains in `app/src/`.

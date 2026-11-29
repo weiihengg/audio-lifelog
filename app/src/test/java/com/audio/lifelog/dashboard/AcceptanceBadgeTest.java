@@ -7,7 +7,9 @@ import com.audio.lifelog.acceptance.AcceptanceArtifacts;
 import com.audio.lifelog.acceptance.AcceptanceJson;
 import com.audio.lifelog.acceptance.AcceptanceStateStore;
 import com.audio.lifelog.audiocapture.RecordingStore;
+import com.audio.lifelog.retention.RetentionPruner;
 import com.audio.lifelog.settings.Settings;
+import com.audio.lifelog.settings.SettingsRepository;
 import com.audio.lifelog.settings.WorkstationAddress;
 import com.audio.lifelog.sync.SyncCoordinator;
 import com.audio.lifelog.sync.SyncJob;
@@ -48,6 +50,7 @@ public class AcceptanceBadgeTest {
         String receiptJson = AcceptanceArtifacts.read("03-receiver/verified.json");
         String receiptStatus = AcceptanceArtifacts.field(receiptJson, "responseStatus");
         String verifiedDigest = AcceptanceArtifacts.field(receiptJson, "sha256");
+        String verifiedMetadataDigest = AcceptanceArtifacts.field(receiptJson, "metadataSha256");
         assertEquals("the receiver must have verified the upload", "verified", receiptStatus);
         String sessionId = AcceptanceArtifacts.field(receiptJson, "sessionId");
         String transcript = AcceptanceArtifacts.field(receiptJson, "transcript");
@@ -74,7 +77,12 @@ public class AcceptanceBadgeTest {
         AcceptanceStateStore stateStore = new AcceptanceStateStore();
         DashboardController controller = new DashboardController(store,
                 new AuditPlayer(new FakeMediaControl(), store), new SessionDeleter(store),
-                new QuietUi(), stateStore, onResult -> { });
+                new QuietUi(), stateStore, onResult -> { },
+                new RetentionPruner(java.time.Clock.systemUTC(), store),
+                new SettingsRepository() {
+                    @Override public Settings load() { return Settings.defaults(); }
+                    @Override public void save(Settings s) { }
+                });
         assertEquals("Pending", controller.badgeFor(row).text());
         assertEquals("Sync status: Pending", controller.badgeFor(row).contentDescription());
 
@@ -85,7 +93,9 @@ public class AcceptanceBadgeTest {
         SyncCoordinator coordinator = new SyncCoordinator(request -> {
             assertEquals("the coordinator must hash the same bytes the receiver verified",
                     verifiedDigest, request.audioSha256());
-            return UploadResponse.of(200, "verified", verifiedDigest);
+            assertEquals("the coordinator must hash the same metadata bytes the receiver verified",
+                    verifiedMetadataDigest, request.metadataSha256());
+            return UploadResponse.of(200, "verified", verifiedDigest, verifiedMetadataDigest);
         }, stateStore);
         SyncStatus status = coordinator.sync(new SyncJob(sessionId, partNumber, partFile,
                 row.metadataFile(), SyncTarget.of("127.0.0.1", 8765)), settings);

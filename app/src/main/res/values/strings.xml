@@ -70,6 +70,9 @@
     <string name="settings_retention_manual">Manual only</string>
     <string name="settings_token_label">Local workstation pre-shared token</string>
     <string name="settings_pre_shared_token">Token shared with the ingestion receiver</string>
+    <!-- v0.0.3 self-updater: one toggle and one on-demand action, no new colours or typography. -->
+    <string name="settings_auto_update">Check for updates on launch</string>
+    <string name="check_updates">Check for Updates</string>
 
     <!-- v0.0.3 settings: all three defaults are unchanged zero-bloat choices. -->
     <string name="settings_chunk_label">Recording chunk length</string>
@@ -80,7 +83,6 @@
     <string name="settings_wifi_auto_arm">Auto-arm when rejoining an allowed Wi-Fi network</string>
     <string name="settings_wifi_auto_arm_hint_on">Applies only when you reconnect to a network in the whitelist.</string>
     <string name="settings_wifi_auto_arm_hint_off">Requires the Wi-Fi whitelist filter to be on.</string>
-    <string name="settings_auto_update">Check for updates on launch</string>
     <string name="settings_auto_update_hint">Checks are silent when offline.</string>
 
     <!-- v0.0.3 event log viewer and export: plain language, no placeholder content. -->

@@ -38,7 +38,20 @@ public class SettingsTest {
         assertEquals(ChunkDuration.DEFAULT, settings.chunkDuration());
         assertEquals(30, settings.chunkDurationMinutes());
         assertFalse(settings.wifiAutoArmOnRejoin());
-        assertTrue(settings.autoCheckUpdatesOnLaunch());
+        assertTrue("the launch update check is on by default per spec Decision 1",
+                settings.autoCheckUpdatesOnLaunch());
+    }
+
+    @Test
+    public void autoCheckUpdatesOnLaunch_canBeTurnedOffWithoutTouchingOtherFields() {
+        Settings changed = Settings.defaults().toBuilder()
+                .autoCheckUpdatesOnLaunch(false)
+                .build();
+
+        assertFalse(changed.autoCheckUpdatesOnLaunch());
+        assertTrue(Settings.defaults().autoCheckUpdatesOnLaunch());
+        assertEquals(RetentionPolicy.PURGE_AFTER_48_HOURS, changed.retentionPolicy());
+        assertEquals(DebounceWindow.SECONDS_30, changed.debounceWindow());
     }
 
     /** Ticket criterion 4 ("transit guard disabled by default") wins over the spec table. */

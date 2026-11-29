@@ -20,6 +20,7 @@ import android.widget.TextView;
 
 import com.audio.lifelog.R;
 import com.audio.lifelog.LifelogForegroundService;
+import com.audio.lifelog.updates.LaunchUpdateCheck;
 import com.audio.lifelog.permissions.PermissionChecks;
 import com.audio.lifelog.wifi.WifiSsidReader;
 
@@ -30,9 +31,9 @@ import java.util.List;
 /**
  * Dedicated settings screen. Every change is written immediately through the one repository
  * interface; the screen keeps no second copy of the values. All controls are purely local except
- * four opt-ins: the Wi-Fi filter and transit guard request their optional permissions just in
- * time, while Wi-Fi rejoin auto-arm is filter-gated and the launch update check is inert here
- * (its updater belongs to ticket 15). Each permission-backed guard stores its on value only
+ * the Wi-Fi filter and transit guard (which request their optional permissions just in time) and
+ * the manual update check button (which triggers {@link LaunchUpdateCheck}); Wi-Fi rejoin
+ * auto-arm is filter-gated and the launch update toggle controls launch-time update checks. Each permission-backed guard stores its on value only
  * after the grant, so denial leaves the rest of the app fully usable. A saved change is also
  * signalled to a running service so the master Wi-Fi toggle takes effect immediately. The domain
  * receives the whole stored record at the next arm, so every preference has the repository as its
@@ -164,6 +165,7 @@ public final class SettingsActivity extends Activity {
         wifiAutoArm.setOnCheckedChangeListener(onToggle);
         autoUpdate.setOnCheckedChangeListener(onToggle);
         workstationAuto.setOnCheckedChangeListener(onToggle);
+        findViewById(R.id.check_updates_button).setOnClickListener(view -> checkForUpdates());
         debounceGroup.setOnCheckedChangeListener(onRadio);
         chunkGroup.setOnCheckedChangeListener(onRadio);
         retention.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -223,6 +225,14 @@ public final class SettingsActivity extends Activity {
                 || current.wifiAutoArmOnRejoin() != updated.wifiAutoArmOnRejoin()) {
             notifySettingsChanged();
         }
+    }
+
+    /** The manual path always reports its result plainly; the launch path stays silent on error. */
+    private void checkForUpdates() {
+        if (!LaunchUpdateCheck.updateChecksEnabled()) {
+            return;
+        }
+        LaunchUpdateCheck.newRunner(this).check(true);
     }
 
     /** A saved change reaches an already-armed session without an arm/disarm cycle. */
