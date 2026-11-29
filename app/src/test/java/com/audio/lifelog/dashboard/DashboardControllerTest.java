@@ -6,8 +6,13 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.audio.lifelog.audiocapture.MetadataJson;
 import com.audio.lifelog.audiocapture.RecordingCodec;
 import com.audio.lifelog.audiocapture.RecordingStore;
+import com.audio.lifelog.retention.RetentionPruner;
+import com.audio.lifelog.settings.RetentionPolicy;
+import com.audio.lifelog.settings.Settings;
+import com.audio.lifelog.settings.SettingsRepository;
 import com.audio.lifelog.sync.SyncRecord;
 import com.audio.lifelog.sync.SyncStateStore;
 import com.audio.lifelog.sync.SyncStatus;
@@ -17,6 +22,10 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.File;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -24,6 +33,8 @@ import java.util.Map;
 
 /** Confirmation seam and sync-status/button behaviour through the controller's public interface. */
 public class DashboardControllerTest {
+    private static final long NOW = Instant.parse("2026-11-26T12:00:00Z").toEpochMilli();
+
     @Rule
     public TemporaryFolder filesDir = new TemporaryFolder();
 
@@ -32,6 +43,7 @@ public class DashboardControllerTest {
     private FakeMediaControl control;
     private FakeSyncStateStore syncState;
     private FakeSyncNowCommand syncNow;
+    private FakeSettingsRepository settings;
     private DashboardController controller;
 
     @Before
@@ -41,8 +53,12 @@ public class DashboardControllerTest {
         control = new FakeMediaControl();
         syncState = new FakeSyncStateStore();
         syncNow = new FakeSyncNowCommand();
+        settings = new FakeSettingsRepository(Settings.defaults().toBuilder()
+                .retentionPolicy(RetentionPolicy.MANUAL_ONLY).build());
+        RetentionPruner pruner = new RetentionPruner(
+                Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC), store);
         controller = new DashboardController(store, new AuditPlayer(control, store),
-                new SessionDeleter(store), ui, syncState, syncNow);
+                new SessionDeleter(store), ui, syncState, syncNow, pruner, settings);
     }
 
     @Test
@@ -212,6 +228,85 @@ public class DashboardControllerTest {
         syncNow.finish();
         controller.syncNow();
         assertEquals(2, syncNow.starts);
+    }
+
+    @Test
+    public void cleanUpNow_removesOnlySentAudioKeepsTheRowAndReportsThePrunedState() throws Exception {
+        FinalizedSession sent = DashboardFixtures.finalized(store, "cleanup-sent", 1, 60, 512, true);
+        FinalizedSession pending = DashboardFixtures.finalized(store, "cleanup-pending", 1, 60, 512, true);
+        FinalizedSession failed = DashboardFixtures.finalized(store, "cleanup-failed", 1, 60, 512, true);
+        syncState.put(SyncRecord.synced("cleanup-sent", 1, "digest", NOW - 3_600_000L));
+        syncState.put(SyncRecord.failed("cleanup-failed", 1, "TIMEOUT", NOW - 3_600_000L));
+        controller.refresh();
+
+        int removed = controller.cleanUpNow();
+
+        assertEquals("exactly the one sent part is removed", 1, removed);
+        assertFalse("sent audio is gone", sent.partFile().isFile());
+        assertTrue("pending audio is untouched", pending.partFile().isFile());
+        assertTrue("failed audio is untouched", failed.partFile().isFile());
+        assertEquals("all three historical rows remain", 3, ui.sessions.size());
+        FinalizedSession prunedRow = ui.sessions.stream()
+                .filter(s -> s.sessionId().equals("cleanup-sent")).findFirst().orElseThrow();
+        assertTrue(prunedRow.metadataFile().isFile());
+        assertTrue(prunedRow.audioPruned());
+        assertEquals("Audio pruned", controller.badgeFor(prunedRow).text());
+        assertTrue(ui.status, ui.status.contains("1"));
+        assertTrue(ui.status, ui.status.contains("metadata"));
+    }
+
+    @Test
+    public void cleanUpNow_aSecondTapHasNoWorkAndSaysSoHonestly() throws Exception {
+        FinalizedSession sent = DashboardFixtures.finalized(store, "cleanup-idempotent", 1,
+                60, 512, true);
+        syncState.put(SyncRecord.synced("cleanup-idempotent", 1, "digest", NOW - 3_600_000L));
+
+        assertEquals(1, controller.cleanUpNow());
+        String firstStatus = ui.status;
+        assertEquals("repeat tap removes nothing", 0, controller.cleanUpNow());
+        assertTrue(firstStatus, firstStatus.contains("1"));
+        assertTrue(ui.status, ui.status.contains("nothing"));
+        assertTrue("the companion still survives both taps", sent.metadataFile().isFile());
+    }
+
+    @Test
+    public void cleanUpNow_readsTheCurrentRetentionRuleThroughTheSettingsSeam() throws Exception {
+        FinalizedSession recent = DashboardFixtures.finalized(store, "cleanup-rule", 1,
+                60, 512, true);
+        syncState.put(SyncRecord.synced("cleanup-rule", 1, "digest", NOW - 3_600_000L));
+        settings.current = Settings.defaults(); // 48 h window: one-hour-old audio stays
+
+        assertEquals("the chosen timed rule is applied on demand", 0, controller.cleanUpNow());
+        assertTrue(recent.partFile().isFile());
+
+        settings.current = Settings.defaults().toBuilder()
+                .retentionPolicy(RetentionPolicy.MANUAL_ONLY).build();
+        assertEquals("manual only makes the tap the rule", 1, controller.cleanUpNow());
+        assertFalse(recent.partFile().isFile());
+        assertTrue(MetadataJson.audioPruned(readJson(recent.metadataFile())));
+    }
+
+    private static String readJson(File file) throws Exception {
+        return new String(java.nio.file.Files.readAllBytes(file.toPath()),
+                java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private static final class FakeSettingsRepository implements SettingsRepository {
+        Settings current;
+
+        FakeSettingsRepository(Settings current) {
+            this.current = current;
+        }
+
+        @Override
+        public Settings load() {
+            return current;
+        }
+
+        @Override
+        public void save(Settings settings) {
+            this.current = settings;
+        }
     }
 
     private static final class FakeUi implements DashboardUi {
