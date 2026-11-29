@@ -73,6 +73,7 @@
     <!-- v0.0.3 self-updater: one toggle and one on-demand action, no new colours or typography. -->
     <string name="settings_auto_update">Check for updates on launch</string>
     <string name="check_updates">Check for Updates</string>
+    <string name="install_update">Install</string>
 
     <!-- v0.0.3 settings: all three defaults are unchanged zero-bloat choices. -->
     <string name="settings_chunk_label">Recording chunk length</string>

@@ -63,6 +63,14 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // Only acts on an update the user already accepted and left to grant; no check or launch
+        // path calls this with a pending result.
+        LaunchUpdateCheck.retryPendingInstall(this);
+    }
+
+    @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode != REQUEST_PERMISSIONS) {
@@ -80,6 +88,11 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == LaunchUpdateCheck.REQUEST_INSTALL) {
+            // A cancel or failure leaves every recording feature intact and never marks installed.
+            LaunchUpdateCheck.reportInstallResult(resultCode);
+            return;
+        }
         if (requestCode != REQUEST_BATTERY_EXEMPTION) {
             return;
         }

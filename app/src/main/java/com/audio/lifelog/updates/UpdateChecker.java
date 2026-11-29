@@ -10,17 +10,26 @@ import java.util.Map;
 /**
  * The update-check seam. Parses the release and manifest documents, compares version codes as
  * integers and verifies the APK digest before an update may be offered. It knows nothing about
- * sockets, Android UI or install permission: all I/O goes through {@link ReleaseFeed}.
+ * sockets, Android UI or install permission: all release-dialogue/network I/O goes through
+ * {@link ReleaseFeed}. The only other I/O is persisting bytes that already passed the digest check,
+ * through the injected {@link VerifiedApkStore} (a no-op for pure logic tests).
  */
 public class UpdateChecker {
     private final ReleaseContract contract;
     private final int installedVersionCode;
     private final ReleaseFeed feed;
+    private final VerifiedApkStore apkStore;
 
     public UpdateChecker(ReleaseContract contract, int installedVersionCode, ReleaseFeed feed) {
+        this(contract, installedVersionCode, feed, VerifiedApkStore.NO_OP);
+    }
+
+    public UpdateChecker(ReleaseContract contract, int installedVersionCode, ReleaseFeed feed,
+            VerifiedApkStore apkStore) {
         this.contract = contract;
         this.installedVersionCode = installedVersionCode;
         this.feed = feed;
+        this.apkStore = apkStore;
     }
 
     public CheckResult check() {
@@ -81,11 +90,15 @@ public class UpdateChecker {
                     remoteVersionCode, apkName);
         }
 
-        String actualDigest = sha256Hex(feed.bytes(apkUrl));
+        byte[] apkBytes = feed.bytes(apkUrl);
+        String actualDigest = sha256Hex(apkBytes);
         if (!actualDigest.equalsIgnoreCase(publishedDigest)) {
             return CheckResult.rejected(CheckResult.Reason.DIGEST_MISMATCH,
                     remoteVersionCode, apkName);
         }
+        // Ticket 16 needs the exact bytes that just passed the digest check. Persist them now;
+        // there is no second check and no re-verification in the install path.
+        apkStore.save(remoteVersionCode, apkName, apkBytes);
         return CheckResult.available(remoteVersionCode, apkName);
     }
 

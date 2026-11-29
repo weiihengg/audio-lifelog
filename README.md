@@ -356,9 +356,10 @@ baseline while they are still active:
    `SharedPreferencesSettingsRepositoryTest`, `SettingsDebounceWiringTest`,
    `SettingsDomainWiringTest`, `TransitGuardFrameworkTest`, `ActivityRecognitionProducerTest`,
    `AndroidContextTagSourceTest`, `WifiNetworkObserverTest`, `WifiWhitelistFrameworkTest`,
-   `WifiRejoinAutoArmFrameworkTest` and `SharedPreferencesSyncStateStoreTest`.
+   `WifiRejoinAutoArmFrameworkTest`, `SharedPreferencesSyncStateStoreTest`,
+   `SettingsUpdateUiTest`, and ticket 16's `AndroidInstallHandoffTest` and `InstallOfferUiTest`.
    This aarch64 host has no Conscrypt JNI build, so Robolectric falls back to BouncyCastle.
-   Remove all twenty-four annotations when Robolectric runs on a host with a usable Conscrypt JNI
+   Remove all twenty-seven annotations when Robolectric runs on a host with a usable Conscrypt JNI
    (x86_64, or an aarch64 JNI build); re-run the full suite and compare results before trusting
    TLS/provider-dependent behaviour.
 3. **`QEMU_LD_PREFIX`** — exported in the Build section above. It supplies an amd64 sysroot so

@@ -13,10 +13,10 @@ public final class UpdateNotifier {
     public void notify(CheckResult result, boolean manual) {
         switch (result.status()) {
             case UPDATE_AVAILABLE:
-                sink.show("Update available",
+                sink.offerInstall(result, "Update available",
                         "A newer signed build (version code " + result.remoteVersionCode()
                         + ") is verified against the published SHA-256 manifest. "
-                        + "Install support arrives in a later release.");
+                        + "Tap Install to hand it to the system installer.");
                 break;
             case ERROR:
                 if (manual) {

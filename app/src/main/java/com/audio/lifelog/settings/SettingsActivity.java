@@ -325,6 +325,21 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Finishes an accepted handoff after the permission screen; a plain launch has none.
+        LaunchUpdateCheck.retryPendingInstall(this);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == LaunchUpdateCheck.REQUEST_INSTALL) {
+            LaunchUpdateCheck.reportInstallResult(resultCode);
+        }
+    }
+
     /**
      * The single permission check for this screen. Keeping it in one method prevents the render,
      * persist and enable paths from drifting about what "the guard is effective" means.

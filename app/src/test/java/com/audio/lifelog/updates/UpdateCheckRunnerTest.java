@@ -22,9 +22,16 @@ public class UpdateCheckRunnerTest {
 
     private static final class RecordingSink implements UpdateMessageSink {
         int shows;
+        int offers;
 
         @Override
         public void show(String title, String message) {
+            shows++;
+        }
+
+        @Override
+        public void offerInstall(CheckResult result, String title, String message) {
+            offers++;
             shows++;
         }
     }
@@ -70,6 +77,7 @@ public class UpdateCheckRunnerTest {
 
         ui.pending.run();
         assertEquals(1, sink.shows);
+        assertEquals("a verified result is offered, not just shown", 1, sink.offers);
     }
 
     @Test
