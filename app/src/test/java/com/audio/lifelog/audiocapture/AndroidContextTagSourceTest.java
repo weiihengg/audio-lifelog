@@ -112,7 +112,8 @@ public class AndroidContextTagSourceTest {
         AudioCaptureCoordinator coordinator = new AudioCaptureCoordinator(
                 new RecordingStore(files.getRoot()), new FakeRecorderBackend(),
                 RecorderConfigurationPolicy.configure(new FakeEncoderCapability(true)),
-                clock, off.deskTriggerMode(), new AndroidContextTagSource(contextActivity));
+                clock, off.deskTriggerMode(), new AndroidContextTagSource(contextActivity),
+                off.chunkDuration(), (session, part) -> { });
         coordinator.handle(RecorderCommand.START, "ses-off");
         clock.advanceBy(60_000L);
         coordinator.handle(RecorderCommand.STOP, "ses-off");

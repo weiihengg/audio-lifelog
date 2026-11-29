@@ -8,6 +8,7 @@ import static org.robolectric.Shadows.shadowOf;
 import android.Manifest;
 import android.content.Intent;
 
+import com.audio.lifelog.settings.ChunkDuration;
 import com.audio.lifelog.settings.DebounceWindow;
 import com.audio.lifelog.settings.DeskTriggerMode;
 import com.audio.lifelog.settings.RetentionPolicy;
@@ -29,8 +30,8 @@ import org.robolectric.annotation.ConscryptMode;
 import java.util.Arrays;
 
 /**
- * ROBOLECTRIC FRAMEWORK EVIDENCE — JVM only, NOT device evidence. Every one of the eight stored
- * preferences is changed through the one repository, and the change is observed on the DOMAIN
+ * ROBOLECTRIC FRAMEWORK EVIDENCE — JVM only, NOT device evidence. Every stored preference is
+ * changed through the one repository, and the change is observed on the DOMAIN
  * side through the runtime's settings snapshot. No domain policy behaviour is exercised here:
  * wifi scanning, transit handling, sync and retention remain owned by tickets 02-09.
  */
@@ -113,6 +114,48 @@ public class SettingsDomainWiringTest {
                 .retentionPolicy(RetentionPolicy.MANUAL_ONLY).build());
 
         assertEquals(RetentionPolicy.MANUAL_ONLY, domain.retentionPolicy());
+    }
+
+    @Test
+    public void chunkLengthChange_isVisibleInTheDomainSnapshot() {
+        Settings domain = snapshotAfterSaving(Settings.defaults().toBuilder()
+                .chunkDuration(ChunkDuration.OFF).build());
+
+        assertEquals(0, domain.chunkDurationMinutes());
+    }
+
+    @Test
+    public void wifiAutoArmChange_isVisibleInTheDomainSnapshot() {
+        Settings domain = snapshotAfterSaving(Settings.defaults().toBuilder()
+                .wifiFilterEnabled(true)
+                .wifiAutoArmOnRejoin(true)
+                .build());
+
+        assertTrue(domain.wifiAutoArmEffective());
+    }
+
+    @Test
+    public void autoUpdateChange_isVisibleInTheDomainSnapshot() {
+        Settings domain = snapshotAfterSaving(Settings.defaults().toBuilder()
+                .autoCheckUpdatesOnLaunch(false).build());
+
+        assertFalse(domain.autoCheckUpdatesOnLaunch());
+    }
+
+    @Test
+    public void allThreeNewChangesTogether_areVisibleInOneDomainSnapshot() {
+        Settings chosen = Settings.defaults().toBuilder()
+                .chunkDuration(ChunkDuration.MINUTES_60)
+                .wifiFilterEnabled(true)
+                .wifiAutoArmOnRejoin(true)
+                .autoCheckUpdatesOnLaunch(false)
+                .build();
+
+        Settings domain = snapshotAfterSaving(chosen);
+
+        assertEquals(60, domain.chunkDurationMinutes());
+        assertTrue(domain.wifiAutoArmEffective());
+        assertFalse(domain.autoCheckUpdatesOnLaunch());
     }
 
     @Test

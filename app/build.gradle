@@ -2,6 +2,25 @@ plugins {
     id 'com.android.application'
 }
 
+// v0.0.3 ticket 14: checked-in baseline versionCode. CI reads this value via
+// release_contract.read_baseline_version_code and supplies a higher,
+// deterministic override derived from github.run_number, so every published
+// build installs over the last without uninstalling.
+// CI versionCode baseline; see .github/workflows/ci-release.yml
+def defaultVersionCode = 1  // owned here; consumed by release_contract.py
+def effectiveVersionCode = project.hasProperty('lifelogVersionCode')
+        ? project.property('lifelogVersionCode').toInteger()
+        : defaultVersionCode
+
+// Signing inputs are references only: passwords and alias come from the
+// environment (populated from repository Secrets in CI), and the keystore
+// location is passed as a Gradle property pointing at a runner-temp file.
+// No secret value or keystore binary is ever written to this repository.
+def releaseKeystorePath = project.findProperty('lifelogKeystorePath')
+def releaseStorePassword = System.getenv('LIFELOG_KEYSTORE_PASSWORD')
+def releaseKeyAlias = System.getenv('LIFELOG_KEY_ALIAS')
+def releaseKeyPassword = System.getenv('LIFELOG_KEY_PASSWORD')
+
 android {
     namespace 'com.audio.lifelog'
     compileSdk 34
@@ -10,14 +29,26 @@ android {
         applicationId 'com.audio.lifelog'
         minSdk 31
         targetSdk 34
-        versionCode 1
+        versionCode effectiveVersionCode
         versionName '0.0.1'
+    }
+
+    signingConfigs {
+        release {
+            if (releaseKeystorePath) {
+                storeFile file(releaseKeystorePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.release
         }
     }
 

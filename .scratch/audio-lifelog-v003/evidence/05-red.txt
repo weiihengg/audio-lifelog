@@ -1,0 +1,249 @@
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:javaPreCompileDebug
+> Task :app:checkDebugAarMetadata
+> Task :app:generateDebugResValues
+> Task :app:mapDebugSourceSetPaths
+> Task :app:generateDebugResources
+> Task :app:mergeDebugResources
+> Task :app:packageDebugResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:parseDebugLocalResources
+> Task :app:extractDeepLinksDebug
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:processDebugManifestForPackage
+> Task :app:mergeDebugShaders
+> Task :app:compileDebugShaders NO-SOURCE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:mergeDebugAssets
+> Task :app:processDebugJavaRes NO-SOURCE
+> Task :app:processDebugUnitTestJavaRes
+> Task :app:processDebugResources
+
+> Task :app:compileDebugJavaWithJavac
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+
+> Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:bundleDebugClassesToCompileJar
+
+> Task :app:compileDebugUnitTestJavaWithJavac FAILED
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:15: error: cannot find symbol
+import com.audio.lifelog.debounce.AudioFocusEvent;
+                                 ^
+  symbol:   class AudioFocusEvent
+  location: package com.audio.lifelog.debounce
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:26: error: package com.audio.lifelog.focus does not exist
+import com.audio.lifelog.focus.AndroidAudioFocusListener;
+                              ^
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:27: error: package com.audio.lifelog.focus does not exist
+import com.audio.lifelog.focus.AudioFocusManager;
+                              ^
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:28: error: package com.audio.lifelog.focus does not exist
+import com.audio.lifelog.focus.FocusOutcome;
+                              ^
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:64: error: cannot find symbol
+    private AudioFocusManager focus;
+            ^
+  symbol:   class AudioFocusManager
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:82: error: cannot find symbol
+        focus = new AudioFocusManager(clock::nowEpochMillis, events::recordInterruption,
+                    ^
+  symbol:   class AudioFocusManager
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:83: error: invalid method reference
+                runtime::dispatchFocus);
+                ^
+  cannot find symbol
+    symbol:   method dispatchFocus()
+    location: class LifelogRuntime
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:116: error: cannot find symbol
+        FocusOutcome outcome = focus.handle(AudioFocusEvent.LOSS_TRANSIENT);
+        ^
+  symbol:   class FocusOutcome
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:116: error: cannot find symbol
+        FocusOutcome outcome = focus.handle(AudioFocusEvent.LOSS_TRANSIENT);
+                                            ^
+  symbol:   variable AudioFocusEvent
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:118: error: cannot find symbol
+        assertEquals(FocusOutcome.PAUSED, outcome);
+                     ^
+  symbol:   variable FocusOutcome
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:138: error: cannot find symbol
+        focus.handle(AudioFocusEvent.LOSS_TRANSIENT);
+                     ^
+  symbol:   variable AudioFocusEvent
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:141: error: cannot find symbol
+        FocusOutcome outcome = focus.handle(AudioFocusEvent.GAIN);
+        ^
+  symbol:   class FocusOutcome
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:141: error: cannot find symbol
+        FocusOutcome outcome = focus.handle(AudioFocusEvent.GAIN);
+                                            ^
+  symbol:   variable AudioFocusEvent
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:143: error: cannot find symbol
+        assertEquals(FocusOutcome.RESUMED, outcome);
+                     ^
+  symbol:   variable FocusOutcome
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:157: error: cannot find symbol
+        focus.handle(AudioFocusEvent.LOSS_TRANSIENT);
+                     ^
+  symbol:   variable AudioFocusEvent
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:160: error: cannot find symbol
+        FocusOutcome outcome = focus.handle(AudioFocusEvent.GAIN);
+        ^
+  symbol:   class FocusOutcome
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:160: error: cannot find symbol
+        FocusOutcome outcome = focus.handle(AudioFocusEvent.GAIN);
+                                            ^
+  symbol:   variable AudioFocusEvent
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:162: error: cannot find symbol
+        assertEquals(FocusOutcome.FINALIZED, outcome);
+                     ^
+  symbol:   variable FocusOutcome
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:170: error: cannot find symbol
+        focus.handle(AudioFocusEvent.GAIN);
+                     ^
+  symbol:   variable AudioFocusEvent
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:179: error: cannot find symbol
+        assertEquals(FocusOutcome.PAUSED, focus.handle(AudioFocusEvent.LOSS_TRANSIENT));
+                     ^
+  symbol:   variable FocusOutcome
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:179: error: cannot find symbol
+        assertEquals(FocusOutcome.PAUSED, focus.handle(AudioFocusEvent.LOSS_TRANSIENT));
+                                                       ^
+  symbol:   variable AudioFocusEvent
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:181: error: cannot find symbol
+        FocusOutcome second = focus.handle(AudioFocusEvent.LOSS_TRANSIENT);
+        ^
+  symbol:   class FocusOutcome
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:181: error: cannot find symbol
+        FocusOutcome second = focus.handle(AudioFocusEvent.LOSS_TRANSIENT);
+                                           ^
+  symbol:   variable AudioFocusEvent
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:183: error: cannot find symbol
+        assertEquals(FocusOutcome.NONE, second);
+                     ^
+  symbol:   variable FocusOutcome
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:194: error: cannot find symbol
+        FocusOutcome outcome = focus.handle(AudioFocusEvent.LOSS);
+        ^
+  symbol:   class FocusOutcome
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:194: error: cannot find symbol
+        FocusOutcome outcome = focus.handle(AudioFocusEvent.LOSS);
+                                            ^
+  symbol:   variable AudioFocusEvent
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:196: error: cannot find symbol
+        assertEquals(FocusOutcome.PAUSED, outcome);
+                     ^
+  symbol:   variable FocusOutcome
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:209: error: cannot find symbol
+        FocusOutcome outcome = focus.handle(AudioFocusEvent.GAIN);
+        ^
+  symbol:   class FocusOutcome
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:209: error: cannot find symbol
+        FocusOutcome outcome = focus.handle(AudioFocusEvent.GAIN);
+                                            ^
+  symbol:   variable AudioFocusEvent
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:211: error: cannot find symbol
+        assertEquals(FocusOutcome.NONE, outcome);
+                     ^
+  symbol:   variable FocusOutcome
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:220: error: cannot find symbol
+        assertEquals(AudioFocusEvent.GAIN,
+                     ^
+  symbol:   variable AudioFocusEvent
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:221: error: cannot find symbol
+                AndroidAudioFocusListener.map(AudioManager.AUDIOFOCUS_GAIN));
+                ^
+  symbol:   variable AndroidAudioFocusListener
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:222: error: cannot find symbol
+        assertEquals(AudioFocusEvent.GAIN,
+                     ^
+  symbol:   variable AudioFocusEvent
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:223: error: cannot find symbol
+                AndroidAudioFocusListener.map(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT));
+                ^
+  symbol:   variable AndroidAudioFocusListener
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:224: error: cannot find symbol
+        assertEquals(AudioFocusEvent.LOSS_TRANSIENT,
+                     ^
+  symbol:   variable AudioFocusEvent
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:225: error: cannot find symbol
+                AndroidAudioFocusListener.map(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT));
+                ^
+  symbol:   variable AndroidAudioFocusListener
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:226: error: cannot find symbol
+        assertEquals(AudioFocusEvent.LOSS_TRANSIENT,
+                     ^
+  symbol:   variable AudioFocusEvent
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:227: error: cannot find symbol
+                AndroidAudioFocusListener.map(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK));
+                ^
+  symbol:   variable AndroidAudioFocusListener
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:228: error: cannot find symbol
+        assertEquals(AudioFocusEvent.LOSS,
+                     ^
+  symbol:   variable AudioFocusEvent
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:229: error: cannot find symbol
+                AndroidAudioFocusListener.map(AudioManager.AUDIOFOCUS_LOSS));
+                ^
+  symbol:   variable AndroidAudioFocusListener
+  location: class AudioFocusLifecycleTest
+/home/ubuntu/Personal Projects/Audio-Lifelog_ProjectFolder/Audio-Lifelog-v003-wt05/app/src/test/java/com/audio/lifelog/integration/AudioFocusLifecycleTest.java:230: error: cannot find symbol
+        assertNull(AndroidAudioFocusListener.map(Integer.MIN_VALUE));
+                   ^
+  symbol:   variable AndroidAudioFocusListener
+  location: class AudioFocusLifecycleTest
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+41 errors
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugUnitTestJavaWithJavac'.
+> Compilation failed; see the compiler error output for details.
+
+* Try:
+> Run with --info option to get more log output.
+> Run with --scan to get full insights.
+
+BUILD FAILED in 5s
+22 actionable tasks: 22 executed

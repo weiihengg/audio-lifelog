@@ -1,0 +1,203 @@
+# Audio Lifelog v0.0.3 - ticket 14: signed APK + rolling release.
+# Extends ticket 13's test gate in this one file (spec Decision 5). The
+# `test-gate` job is unchanged; a separate `release` job `needs` it, runs only
+# on a push to main, and gates every step on success(). A failing or skipped
+# test run therefore cannot publish. Only references to the four repository
+# Secrets appear here; no secret value, keystore binary, password or alias is
+# ever committed.
+#
+# The version.json field names, release tag and asset name are owned by
+# release-contract.json (read via release_contract.py); see
+# docs/adr/0007-ci-release-contract.md. This file does not repeat the literals.
+name: CI test gating and rolling release
+
+on:
+  push:
+    branches:
+      - main
+  # Every PR is gated regardless of its base branch (including integration/*).
+  # Release steps never run on pull_request events.
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-gate:
+    name: Gradle and Python test gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      # The Python suite imports fastapi/faster-whisper (see requirements-*.txt),
+      # so a clean runner needs those dependencies before unittest can pass.
+      - name: Install Python test dependencies
+        run: python3 -m pip install -r requirements-ingestion.txt -r requirements-verify.txt
+
+      # GitHub-hosted runners provide ANDROID_HOME and compileSdk 34. The
+      # aarch64/QEMU shims needed on the local host are not used on x86_64 CI.
+      - name: Gradle clean test and debug assemble
+        run: ./gradlew clean testDebugUnitTest assembleDebug --console=plain
+
+      - name: Python unittest suite
+        run: python3 -m unittest discover -s tests -v
+
+      # Any failing step above fails the job, so success() is false here and
+      # the artifact is not produced. The release job below also needs this job.
+      - name: Upload debug APK artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lifelog-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  release:
+    name: Sign and publish rolling release
+    # Structural gate: a failed or skipped test-gate means this job never runs.
+    needs: test-gate
+    if: success() && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        if: success()
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        if: success()
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Single owner of the manifest schema, tag and asset name. Every later
+      # step consumes these outputs rather than spelling the literals again.
+      - name: Load release contract
+        if: success()
+        id: contract
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import release_contract as rc
+          print("tag=%s" % rc.RELEASE_TAG)
+          print("apk_name=%s" % rc.APK_ASSET_NAME)
+          print("manifest=%s" % rc.MANIFEST_FILENAME)
+          PY
+
+      # Fail early and loudly: a missing secret must never produce a partial
+      # release. Every later step is gated on success(), so none of them run
+      # after this one fails.
+      - name: Verify required release secrets are configured
+        if: success()
+        env:
+          LIFELOG_KEYSTORE_BASE64: ${{ secrets.LIFELOG_KEYSTORE_BASE64 }}
+          LIFELOG_KEYSTORE_PASSWORD: ${{ secrets.LIFELOG_KEYSTORE_PASSWORD }}
+          LIFELOG_KEY_ALIAS: ${{ secrets.LIFELOG_KEY_ALIAS }}
+          LIFELOG_KEY_PASSWORD: ${{ secrets.LIFELOG_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -n "$LIFELOG_KEYSTORE_BASE64" ] || missing="$missing LIFELOG_KEYSTORE_BASE64"
+          [ -n "$LIFELOG_KEYSTORE_PASSWORD" ] || missing="$missing LIFELOG_KEYSTORE_PASSWORD"
+          [ -n "$LIFELOG_KEY_ALIAS" ] || missing="$missing LIFELOG_KEY_ALIAS"
+          [ -n "$LIFELOG_KEY_PASSWORD" ] || missing="$missing LIFELOG_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing required repository Secrets:$missing. Add them under Settings > Secrets and variables > Actions, then re-run this workflow. No partial release was published."
+            exit 1
+          fi
+          echo "All four release secrets are configured."
+
+      # The keystore lives only in runner temp, outside the repository. It is
+      # decoded from base64 and never written to any tracked path.
+      - name: Decode signing keystore to runner temp
+        if: success()
+        env:
+          LIFELOG_KEYSTORE_BASE64: ${{ secrets.LIFELOG_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$LIFELOG_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/lifelog-release.jks"
+          chmod 600 "$RUNNER_TEMP/lifelog-release.jks"
+          echo "Keystore decoded outside the repository; nothing was committed."
+
+      # Deterministic and always above the checked-in baseline: baseline (1) +
+      # github.run_number. The baseline parse is tolerant of formatting and a
+      # trailing comment; a malformed or missing declaration fails here with
+      # one ::error:: line, before any build or publish step can run. A stale
+      # re-run can still republish a lower code -- ticket 15's updater must
+      # refuse a downgrade (see the ADR).
+      - name: Compute and validate deterministic versionCode
+        if: success()
+        id: version
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import sys
+          import release_contract as rc
+          try:
+              with open("app/build.gradle", "r", encoding="utf-8") as handle:
+                  baseline = rc.read_baseline_version_code(handle.read())
+              code = rc.compute_release_version_code(
+                  baseline, int(os.environ["RUN_NUMBER"])
+              )
+          except (rc.ReleaseContractError, ValueError) as exc:
+              print("::error::Invalid release version input: %s" % exc)
+              sys.exit(1)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+              handle.write("code=%d\n" % code)
+              handle.write("baseline=%d\n" % baseline)
+          print("versionCode %d = baseline %d + github.run_number %s"
+                % (code, baseline, os.environ["RUN_NUMBER"]))
+          PY
+
+      - name: Build signed release APK
+        if: success()
+        env:
+          LIFELOG_KEYSTORE_PASSWORD: ${{ secrets.LIFELOG_KEYSTORE_PASSWORD }}
+          LIFELOG_KEY_ALIAS: ${{ secrets.LIFELOG_KEY_ALIAS }}
+          LIFELOG_KEY_PASSWORD: ${{ secrets.LIFELOG_KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease --console=plain \
+            -PlifelogVersionCode=${{ steps.version.outputs.code }} \
+            -PlifelogKeystorePath="$RUNNER_TEMP/lifelog-release.jks"
+
+      # Stage under build/ (gitignored) with the contract-owned asset name.
+      # version.json is the digest manifest published beside the signed APK.
+      - name: Generate version.json with APK SHA-256
+        if: success()
+        run: |
+          mkdir -p build/release
+          cp app/build/outputs/apk/release/app-release.apk "build/release/${{ steps.contract.outputs.apk_name }}"
+          python3 - build/release "${{ steps.version.outputs.code }}" <<'PY'
+          import sys
+          import release_contract as rc
+          manifest = rc.write_manifest(sys.argv[1], int(sys.argv[2]))
+          print("APK SHA-256:", manifest[rc.APK_SHA256_FIELD])
+          PY
+
+      # Rolling release: the tag from the contract is reused and its assets
+      # replaced. No GITHUB_TOKEN reference is needed; the action defaults to
+      # github.token, so the only secrets referenced are the four named above.
+      - name: Publish rolling release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.contract.outputs.tag }}
+          name: ${{ steps.contract.outputs.tag }}
+          target_commitish: main
+          overwrite_files: true
+          files: |
+            build/release/${{ steps.contract.outputs.apk_name }}
+            build/release/${{ steps.contract.outputs.manifest }}

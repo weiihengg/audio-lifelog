@@ -33,10 +33,13 @@ public class SettingsTest {
         assertEquals(0, settings.workstation().port());
         assertEquals(RetentionPolicy.PURGE_AFTER_48_HOURS, settings.retentionPolicy());
         assertEquals(48, settings.retentionPolicy().hours());
-        assertTrue("the launch update check is on by default per spec Decision 1",
-                settings.autoCheckUpdatesOnLaunch());
         assertEquals("no secret is shipped in the default snapshot", "",
                 settings.preSharedToken());
+        assertEquals(ChunkDuration.DEFAULT, settings.chunkDuration());
+        assertEquals(30, settings.chunkDurationMinutes());
+        assertFalse(settings.wifiAutoArmOnRejoin());
+        assertTrue("the launch update check is on by default per spec Decision 1",
+                settings.autoCheckUpdatesOnLaunch());
     }
 
     @Test
