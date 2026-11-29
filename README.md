@@ -271,7 +271,9 @@ ordinary arm path only when the flag is armed and both grants remain. A revoked 
 service disarmed, records the permission name in the event `details`, and requests nothing. The
 outcome uses ticket 02's existing `STATE_TRANSITION` kind with the reason in free text, matching
 the ticket 05/06 precedent; no event-schema change was needed. Boot restoration (`BOOT_COMPLETED`)
-is ticket 08 and is deliberately absent.
+is intentionally omitted as an explicit non-goal (PR #29 closed; see `BuildPlan/INTENT.md`): after
+a device reboot or force-stop the app stays disarmed until the user opens the app or taps the Quick
+Settings tile.
 
 `ArmedStateRestorerTest` (8 pure JVM tests) drives the production coordinator with an injected flag
 store and real event store. `ServiceLifecycleIntegrationTest` adds seven Robolectric observations of

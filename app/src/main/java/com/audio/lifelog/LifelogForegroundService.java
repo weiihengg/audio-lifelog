@@ -67,7 +67,9 @@ import com.audio.lifelog.wifi.WifiNetworkObserver;
  * {@code restoreAfterRestart()} seam. The single {@link ArmedStateStore} flag is the only persisted
  * armed state; {@link ArmedStateRestorer} reads it, checks the two mandatory permissions through a
  * read-only probe, appends the outcome to the one {@link TriggerEventStore} and calls the ordinary
- * arm path. No service field duplicates the flag. Boot restoration is a separate ticket (08).
+ * arm path. No service field duplicates the flag. Boot-time auto-restore ({@code BOOT_COMPLETED})
+ * is an explicit non-goal ({@code BuildPlan/INTENT.md}, PR #29 closed): after a device reboot or
+ * force-stop the app stays disarmed until opened or toggled via Quick Settings.
  *
  * <p><strong>Cancellation:</strong> teardown and tile disarm share that finalize path; domain
  * idempotence prevents a second STOP or metadata write. <strong>Threading:</strong> sensor
