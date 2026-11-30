@@ -2,6 +2,7 @@ package com.audio.lifelog.eventlog;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
@@ -12,6 +13,7 @@ import android.widget.TextView;
 import com.audio.lifelog.R;
 import com.audio.lifelog.events.EventEntry;
 import com.audio.lifelog.events.TriggerEventStore;
+import com.audio.lifelog.haptics.UiHapticFeedback;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -28,10 +30,12 @@ public final class EventLogActivity extends Activity {
     private EventLogExportWriter exporter;
     private ArrayAdapter<EventRow> adapter;
     private List<EventEntry> snapshot = new ArrayList<>();
+    private UiHapticFeedback haptics;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        haptics = UiHapticFeedback.from(this);
         setContentView(R.layout.activity_event_log);
 
         // The same shared owner the service uses: forApp caches one store per app context, so
@@ -52,13 +56,37 @@ public final class EventLogActivity extends Activity {
                 setRowField(row, R.id.row_state, item.stateChangeLabel());
                 setRowField(row, R.id.row_reason, item.reasonLabel());
                 setRowField(row, R.id.row_detail, item.detailLabel());
+                View pip = row.findViewById(R.id.timeline_pip);
+                if (pip != null) {
+                    pip.setBackgroundTintList(ColorStateList.valueOf(
+                            getColor(pipColorFor(item.typeLabel()))));
+                }
                 return row;
             }
         };
         ((ListView) findViewById(R.id.event_list)).setAdapter(adapter);
-        findViewById(R.id.export_button).setOnClickListener(v -> onExportClicked());
+        findViewById(R.id.export_button).setOnClickListener(v -> {
+            if (haptics != null) {
+                haptics.performClick();
+            }
+            onExportClicked();
+        });
 
         refresh();
+    }
+
+    private static int pipColorFor(String typeLabel) {
+        if (typeLabel == null) {
+            return R.color.lifelog_accent_disarmed;
+        }
+        String upper = typeLabel.toUpperCase();
+        if (upper.contains("REJECT") || upper.contains("INTERRUPT") || upper.contains("ERROR")) {
+            return R.color.lifelog_accent_recording;
+        }
+        if (upper.contains("RECORD") || upper.contains("TRANSITION")) {
+            return R.color.lifelog_accent_synced;
+        }
+        return R.color.lifelog_accent_disarmed;
     }
 
     @Override
