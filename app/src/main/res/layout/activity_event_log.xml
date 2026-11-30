@@ -2,45 +2,73 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/lifelog_canvas"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:paddingHorizontal="20dp"
+    android:paddingTop="24dp"
+    android:paddingBottom="16dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fontFamily="sans-serif-medium"
+        android:text="@string/open_event_log"
+        android:textColor="@color/lifelog_ink_primary"
+        android:textSize="22sp" />
 
     <TextView
         android:id="@+id/retention_caption"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/bg_pill_outline"
+        android:fontFamily="monospace"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="5dp"
         android:text="@string/event_log_retention"
-        android:textSize="14sp" />
+        android:textColor="@color/lifelog_ink_secondary"
+        android:textSize="11sp" />
 
     <TextView
         android:id="@+id/empty_state"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
+        android:layout_marginTop="24dp"
+        android:gravity="center"
         android:text="@string/empty_events"
-        android:textSize="18sp"
+        android:textColor="@color/lifelog_ink_secondary"
+        android:textSize="15sp"
         android:visibility="gone" />
 
     <ListView
         android:id="@+id/event_list"
         android:layout_width="match_parent"
         android:layout_height="0dp"
+        android:layout_marginTop="14dp"
         android:layout_weight="1"
-        android:layout_marginTop="8dp" />
+        android:clipToPadding="false"
+        android:divider="@android:color/transparent"
+        android:dividerHeight="0dp"
+        android:scrollbars="none" />
 
     <TextView
         android:id="@+id/export_status"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
+        android:fontFamily="monospace"
+        android:gravity="center_horizontal"
         android:text="@string/export_status_idle"
-        android:textSize="14sp" />
+        android:textColor="@color/lifelog_ink_secondary"
+        android:textSize="11sp" />
 
-    <Button
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/export_button"
+        style="@style/Widget.Lifelog.Button.Outlined"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="48dp"
         android:layout_marginTop="8dp"
-        android:text="@string/export_events" />
+        android:text="@string/export_events"
+        android:textSize="14sp" />
 
 </LinearLayout>
