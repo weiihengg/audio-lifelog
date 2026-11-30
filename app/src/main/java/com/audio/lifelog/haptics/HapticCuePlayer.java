@@ -32,7 +32,7 @@ public final class HapticCuePlayer {
     }
 
     private void play(HapticCue cue) {
-        output.vibrate(patternFor(cue));
+        output.playTactileCue(cue, patternFor(cue));
     }
 
     private static long[] patternFor(HapticCue cue) {
