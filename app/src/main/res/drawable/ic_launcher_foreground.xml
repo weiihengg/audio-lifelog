@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist acoustic instrument bars centered within the 66dp safe zone -->
+    <path
+        android:fillColor="#111827"
+        android:pathData="M34,47a3,3 0 0,1 6,0v14a3,3 0 0,1 -6,0z" />
+    <path
+        android:fillColor="#111827"
+        android:pathData="M45,38a3,3 0 0,1 6,0v32a3,3 0 0,1 -6,0z" />
+    <path
+        android:fillColor="#111827"
+        android:pathData="M56,33a3,3 0 0,1 6,0v42a3,3 0 0,1 -6,0z" />
+    <path
+        android:fillColor="#111827"
+        android:pathData="M67,43a3,3 0 0,1 6,0v22a3,3 0 0,1 -6,0z" />
+</vector>
