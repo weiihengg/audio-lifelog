@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Monochrome White & Black Material 3 Palette -->
+    <color name="lifelog_canvas">#FFFFFF</color>
+    <color name="lifelog_surface_card">#F9FAFB</color>
+    <color name="lifelog_surface_elevated">#F3F4F6</color>
+    <color name="lifelog_outline">#E5E7EB</color>
+    <color name="lifelog_outline_strong">#D1D5DB</color>
+
+    <color name="lifelog_ink_primary">#111827</color>
+    <color name="lifelog_ink_secondary">#4B5563</color>
+    <color name="lifelog_ink_tertiary">#9CA3AF</color>
+    <color name="lifelog_on_primary">#FFFFFF</color>
+
+    <!-- Minimal Micro-Dot Semantic Accents -->
+    <color name="lifelog_accent_recording">#DC2626</color>
+    <color name="lifelog_accent_armed">#D97706</color>
+    <color name="lifelog_accent_disarmed">#9CA3AF</color>
+    <color name="lifelog_accent_synced">#059669</color>
+</resources>
