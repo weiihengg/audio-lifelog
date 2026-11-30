@@ -1,35 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
+    style="@style/Widget.Lifelog.Card"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:padding="8dp">
+    android:layout_height="wrap_content">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal">
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/row_identity"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/lifelog_ink_primary"
+                android:textSize="15sp"
+                tools:text="Session 14:20" />
+
+            <TextView
+                android:id="@+id/row_sync_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_pill_outline"
+                android:fontFamily="monospace"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="4dp"
+                android:textColor="@color/lifelog_ink_secondary"
+                android:textSize="11sp"
+                tools:text="Pending" />
+        </LinearLayout>
 
         <TextView
-            android:id="@+id/row_identity"
-            android:layout_width="0dp"
+            android:id="@+id/row_details"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:textSize="16sp" />
-
-        <TextView
-            android:id="@+id/row_sync_badge"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            tools:text="Pending" />
-
+            android:layout_marginTop="6dp"
+            android:fontFamily="monospace"
+            android:textColor="@color/lifelog_ink_secondary"
+            android:textSize="12sp"
+            tools:text="2026-11-30  •  45m  •  9.2 MB  •  OPUS" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/row_details"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:textSize="14sp" />
-
-</LinearLayout>
+</com.google.android.material.card.MaterialCardView>
