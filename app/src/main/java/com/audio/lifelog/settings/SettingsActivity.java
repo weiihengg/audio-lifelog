@@ -11,7 +11,6 @@ import android.text.TextWatcher;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.RadioGroup;
@@ -20,6 +19,7 @@ import android.widget.TextView;
 
 import com.audio.lifelog.R;
 import com.audio.lifelog.LifelogForegroundService;
+import com.audio.lifelog.haptics.UiHapticFeedback;
 import com.audio.lifelog.updates.LaunchUpdateCheck;
 import com.audio.lifelog.permissions.PermissionChecks;
 import com.audio.lifelog.wifi.WifiSsidReader;
@@ -56,28 +56,30 @@ public final class SettingsActivity extends Activity {
 
     private SettingsRepository repository;
     private Spinner deskMode;
-    private CheckBox wifiFilter;
-    private CheckBox wifiAutoArm;
+    private CompoundButton wifiFilter;
+    private CompoundButton wifiAutoArm;
     private TextView wifiAutoArmHint;
     private EditText allowedSsids;
     private Button addCurrentNetwork;
     private WifiSsidReader ssidReader;
-    private CheckBox transitInhibit;
+    private CompoundButton transitInhibit;
     private RadioGroup debounceGroup;
     private RadioGroup chunkGroup;
-    private CheckBox nightlySync;
-    private CheckBox workstationAuto;
+    private CompoundButton nightlySync;
+    private CompoundButton workstationAuto;
     private EditText workstationHost;
     private EditText workstationPort;
     private Spinner retention;
     private EditText preSharedToken;
-    private CheckBox autoUpdate;
+    private CompoundButton autoUpdate;
+    private UiHapticFeedback haptics;
     private boolean suppressToggleSave;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         repository = new SharedPreferencesSettingsRepository(this);
+        haptics = UiHapticFeedback.from(this);
         setContentView(R.layout.activity_settings);
 
         deskMode = findViewById(R.id.desk_mode_spinner);
@@ -135,15 +137,24 @@ public final class SettingsActivity extends Activity {
         });
         CompoundButton.OnCheckedChangeListener onToggle = (button, checked) -> {
             if (!suppressToggleSave) {
+                if (haptics != null) {
+                    haptics.performTick();
+                }
                 saveFromViews();
             }
         };
         RadioGroup.OnCheckedChangeListener onRadio = (group, checkedId) -> {
             if (checkedId != -1) {
+                if (haptics != null) {
+                    haptics.performTick();
+                }
                 saveFromViews();
             }
         };
         wifiFilter.setOnCheckedChangeListener((button, checked) -> {
+            if (haptics != null) {
+                haptics.performTick();
+            }
             if (checked) {
                 onWifiFilterEnabled();
             } else {
@@ -152,8 +163,16 @@ public final class SettingsActivity extends Activity {
                 saveFromViews();
             }
         });
-        addCurrentNetwork.setOnClickListener(view -> onAddCurrentNetwork());
+        addCurrentNetwork.setOnClickListener(view -> {
+            if (haptics != null) {
+                haptics.performClick();
+            }
+            onAddCurrentNetwork();
+        });
         transitInhibit.setOnCheckedChangeListener((button, checked) -> {
+            if (haptics != null) {
+                haptics.performTick();
+            }
             if (checked) {
                 onTransitGuardEnabled();
             } else {
@@ -165,7 +184,12 @@ public final class SettingsActivity extends Activity {
         wifiAutoArm.setOnCheckedChangeListener(onToggle);
         autoUpdate.setOnCheckedChangeListener(onToggle);
         workstationAuto.setOnCheckedChangeListener(onToggle);
-        findViewById(R.id.check_updates_button).setOnClickListener(view -> checkForUpdates());
+        findViewById(R.id.check_updates_button).setOnClickListener(view -> {
+            if (haptics != null) {
+                haptics.performClick();
+            }
+            checkForUpdates();
+        });
         debounceGroup.setOnCheckedChangeListener(onRadio);
         chunkGroup.setOnCheckedChangeListener(onRadio);
         retention.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {

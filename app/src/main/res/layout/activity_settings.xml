@@ -1,203 +1,423 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="@color/lifelog_canvas">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="24dp">
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="24dp">
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
             android:text="@string/settings_title"
-            android:textSize="20sp" />
+            android:textColor="@color/lifelog_ink_primary"
+            android:textSize="22sp" />
 
-        <TextView
+        <!-- Card 1: Detection Posture -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/card_detection_posture"
+            style="@style/Widget.Lifelog.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/settings_desk_mode_label" />
+            android:layout_marginTop="16dp">
 
-        <Spinner
-            android:id="@+id/desk_mode_spinner"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:entries="@array/desk_modes" />
-
-        <CheckBox
-            android:id="@+id/wifi_filter_toggle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/settings_wifi_filter" />
-
-        <EditText
-            android:id="@+id/allowed_ssids_input"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="@string/settings_allowed_ssids"
-            android:inputType="text" />
-
-        <Button
-            android:id="@+id/add_current_ssid_button"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="@string/wifi_add_current_network" />
-
-        <CheckBox
-            android:id="@+id/wifi_auto_arm_toggle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/settings_wifi_auto_arm" />
-
-        <TextView
-            android:id="@+id/wifi_auto_arm_hint"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/settings_wifi_auto_arm_hint_off" />
-
-        <CheckBox
-            android:id="@+id/transit_inhibit_toggle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/settings_transit_inhibit" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/settings_debounce_label" />
-
-        <RadioGroup
-            android:id="@+id/debounce_group"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <RadioButton
-                android:id="@+id/debounce_15_radio"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/settings_debounce_15" />
+                android:orientation="vertical"
+                android:padding="16dp">
 
-            <RadioButton
-                android:id="@+id/debounce_30_radio"
-                android:layout_width="wrap_content"
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:letterSpacing="0.05"
+                    android:text="@string/settings_section_posture"
+                    android:textAllCaps="true"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/settings_desk_mode_label"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textSize="14sp" />
+
+                <Spinner
+                    android:id="@+id/desk_mode_spinner"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:entries="@array/desk_modes" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:text="@string/settings_debounce_label"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textSize="14sp" />
+
+                <RadioGroup
+                    android:id="@+id/debounce_group"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <RadioButton
+                        android:id="@+id/debounce_15_radio"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_segmented_pill"
+                        android:button="@null"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:text="@string/settings_debounce_15"
+                        android:textColor="@color/selector_segmented_pill_text"
+                        android:textSize="13sp" />
+
+                    <RadioButton
+                        android:id="@+id/debounce_30_radio"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginHorizontal="3dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_segmented_pill"
+                        android:button="@null"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:text="@string/settings_debounce_30"
+                        android:textColor="@color/selector_segmented_pill_text"
+                        android:textSize="13sp" />
+
+                    <RadioButton
+                        android:id="@+id/debounce_60_radio"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_segmented_pill"
+                        android:button="@null"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:text="@string/settings_debounce_60"
+                        android:textColor="@color/selector_segmented_pill_text"
+                        android:textSize="13sp" />
+                </RadioGroup>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:text="@string/settings_chunk_label"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textSize="14sp" />
+
+                <RadioGroup
+                    android:id="@+id/chunk_group"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <RadioButton
+                        android:id="@+id/chunk_30_radio"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_segmented_pill"
+                        android:button="@null"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:text="@string/settings_chunk_30"
+                        android:textColor="@color/selector_segmented_pill_text"
+                        android:textSize="13sp" />
+
+                    <RadioButton
+                        android:id="@+id/chunk_60_radio"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginHorizontal="3dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_segmented_pill"
+                        android:button="@null"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:text="@string/settings_chunk_60"
+                        android:textColor="@color/selector_segmented_pill_text"
+                        android:textSize="13sp" />
+
+                    <RadioButton
+                        android:id="@+id/chunk_off_radio"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_segmented_pill"
+                        android:button="@null"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:text="@string/settings_chunk_off"
+                        android:textColor="@color/selector_segmented_pill_text"
+                        android:textSize="13sp" />
+                </RadioGroup>
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/transit_inhibit_toggle"
+                    style="@style/Widget.Lifelog.Switch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:text="@string/settings_transit_inhibit"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Card 2: Location & Wi-Fi -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/card_location_wifi"
+            style="@style/Widget.Lifelog.Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/settings_debounce_30" />
+                android:orientation="vertical"
+                android:padding="16dp">
 
-            <RadioButton
-                android:id="@+id/debounce_60_radio"
-                android:layout_width="wrap_content"
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:letterSpacing="0.05"
+                    android:text="@string/settings_section_wifi"
+                    android:textAllCaps="true"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/wifi_filter_toggle"
+                    style="@style/Widget.Lifelog.Switch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/settings_wifi_filter"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textSize="14sp" />
+
+                <EditText
+                    android:id="@+id/allowed_ssids_input"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:hint="@string/settings_allowed_ssids"
+                    android:inputType="text"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textColorHint="@color/lifelog_ink_tertiary"
+                    android:textSize="14sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/add_current_ssid_button"
+                    style="@style/Widget.Lifelog.Button.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/wifi_add_current_network"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/wifi_auto_arm_toggle"
+                    style="@style/Widget.Lifelog.Switch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/settings_wifi_auto_arm"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/wifi_auto_arm_hint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/settings_wifi_auto_arm_hint_off"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Card 3: Sync & Storage -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/card_sync_storage"
+            style="@style/Widget.Lifelog.Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/settings_debounce_60" />
-        </RadioGroup>
+                android:orientation="vertical"
+                android:padding="16dp">
 
-        <TextView
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:letterSpacing="0.05"
+                    android:text="@string/settings_section_sync"
+                    android:textAllCaps="true"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/nightly_sync_toggle"
+                    style="@style/Widget.Lifelog.Switch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/settings_nightly_sync"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textSize="14sp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/workstation_auto_toggle"
+                    style="@style/Widget.Lifelog.Switch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/settings_workstation_auto"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textSize="14sp" />
+
+                <EditText
+                    android:id="@+id/workstation_host_input"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:fontFamily="monospace"
+                    android:hint="@string/settings_workstation_host"
+                    android:inputType="textUri"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textColorHint="@color/lifelog_ink_tertiary"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/workstation_port_input"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:fontFamily="monospace"
+                    android:hint="@string/settings_workstation_port"
+                    android:inputType="number"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textColorHint="@color/lifelog_ink_tertiary"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:text="@string/settings_retention_label"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textSize="14sp" />
+
+                <Spinner
+                    android:id="@+id/retention_spinner"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:entries="@array/retention_options" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/settings_token_label"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textSize="14sp" />
+
+                <EditText
+                    android:id="@+id/pre_shared_token_input"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:fontFamily="monospace"
+                    android:hint="@string/settings_pre_shared_token"
+                    android:inputType="textPassword"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textColorHint="@color/lifelog_ink_tertiary"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Card 4: About & Updates -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/card_about_updates"
+            style="@style/Widget.Lifelog.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/settings_chunk_label" />
+            android:layout_marginTop="14dp">
 
-        <RadioGroup
-            android:id="@+id/chunk_group"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <RadioButton
-                android:id="@+id/chunk_30_radio"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/settings_chunk_30" />
+                android:orientation="vertical"
+                android:padding="16dp">
 
-            <RadioButton
-                android:id="@+id/chunk_60_radio"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/settings_chunk_60" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:letterSpacing="0.05"
+                    android:text="@string/settings_section_updates"
+                    android:textAllCaps="true"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="11sp" />
 
-            <RadioButton
-                android:id="@+id/chunk_off_radio"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/settings_chunk_off" />
-        </RadioGroup>
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/auto_update_toggle"
+                    style="@style/Widget.Lifelog.Switch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/settings_auto_update"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textSize="14sp" />
 
-        <CheckBox
-            android:id="@+id/nightly_sync_toggle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/settings_nightly_sync" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/settings_auto_update_hint"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="12sp" />
 
-        <CheckBox
-            android:id="@+id/workstation_auto_toggle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/settings_workstation_auto" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/check_updates_button"
+                    style="@style/Widget.Lifelog.Button.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/check_updates"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
-        <EditText
-            android:id="@+id/workstation_host_input"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="@string/settings_workstation_host"
-            android:inputType="textUri" />
-
-        <EditText
-            android:id="@+id/workstation_port_input"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="@string/settings_workstation_port"
-            android:inputType="number" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/settings_retention_label" />
-
-        <Spinner
-            android:id="@+id/retention_spinner"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:entries="@array/retention_options" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/settings_token_label" />
-
-        <EditText
-            android:id="@+id/pre_shared_token_input"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="@string/settings_pre_shared_token"
-            android:inputType="textPassword" />
-
-        <CheckBox
-            android:id="@+id/auto_update_toggle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/settings_auto_update" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/settings_auto_update_hint" />
-
-        <Button
-            android:id="@+id/check_updates_button"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/check_updates" />
     </LinearLayout>
 </ScrollView>

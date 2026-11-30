@@ -14,7 +14,7 @@ import android.app.Application;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Looper;
-import android.widget.CheckBox;
+import android.widget.CompoundButton;
 
 import com.audio.lifelog.LifelogForegroundService;
 import com.audio.lifelog.R;
@@ -128,7 +128,7 @@ public class TransitGuardFrameworkTest {
         assertFalse(repository.load().transitInhibitEnabled());
         assertFalse("a denied guard must render as off", box(activity).isChecked());
         // The rest of the settings screen remains usable after the denial.
-        CheckBox nightly = (CheckBox) activity.findViewById(R.id.nightly_sync_toggle);
+        CompoundButton nightly = (CompoundButton) activity.findViewById(R.id.nightly_sync_toggle);
         nightly.setChecked(false);
         assertFalse(repository.load().nightlySyncEnabled());
     }
@@ -195,8 +195,8 @@ public class TransitGuardFrameworkTest {
 
     // --- helpers -----------------------------------------------------------------------------
 
-    private CheckBox box(Activity activity) {
-        return (CheckBox) activity.findViewById(R.id.transit_inhibit_toggle);
+    private CompoundButton box(Activity activity) {
+        return (CompoundButton) activity.findViewById(R.id.transit_inhibit_toggle);
     }
 
     private Activity enableGuardAndShowRationale() {
