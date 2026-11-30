@@ -5,12 +5,15 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.view.View;
 import android.widget.TextView;
 
+import com.audio.lifelog.haptics.UiHapticFeedback;
 import com.audio.lifelog.permissions.BatteryPromptResponse;
 import com.audio.lifelog.updates.LaunchUpdateCheck;
 import com.audio.lifelog.permissions.FirstRunGate;
@@ -28,31 +31,51 @@ public final class MainActivity extends Activity {
 
     private OnboardingFlagStore onboardingFlags;
     private TextView statusText;
+    private View statusDot;
+    private UiHapticFeedback haptics;
     private boolean permissionRequestInFlight;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         onboardingFlags = new SharedPreferencesOnboardingFlagStore(this);
+        haptics = UiHapticFeedback.from(this);
         setContentView(R.layout.activity_main);
         statusText = findViewById(R.id.status_text);
+        statusDot = findViewById(R.id.status_dot);
 
         findViewById(R.id.arm_button).setOnClickListener(v -> onArmClicked());
         findViewById(R.id.stop_button).setOnClickListener(v -> {
             // Disarm goes through the same command the tile uses; the domain owns the rule,
             // including finalizing an active session. No second stop path lives here.
+            if (haptics != null) {
+                haptics.performDestructiveWarning();
+            }
             LifelogCommands.disarm(this);
             statusText.setText(R.string.status_disarmed);
+            setStatusDotColor(R.color.lifelog_accent_disarmed);
         });
-        findViewById(R.id.dashboard_button).setOnClickListener(
-                v -> startActivity(new Intent(this,
-                        com.audio.lifelog.dashboard.AuditDashboardActivity.class)));
-        findViewById(R.id.event_log_button).setOnClickListener(
-                v -> startActivity(new Intent(this,
-                        com.audio.lifelog.eventlog.EventLogActivity.class)));
-        findViewById(R.id.settings_button).setOnClickListener(
-                v -> startActivity(new Intent(this,
-                        com.audio.lifelog.settings.SettingsActivity.class)));
+        findViewById(R.id.dashboard_button).setOnClickListener(v -> {
+            if (haptics != null) {
+                haptics.performClick();
+            }
+            startActivity(new Intent(this,
+                    com.audio.lifelog.dashboard.AuditDashboardActivity.class));
+        });
+        findViewById(R.id.event_log_button).setOnClickListener(v -> {
+            if (haptics != null) {
+                haptics.performClick();
+            }
+            startActivity(new Intent(this,
+                    com.audio.lifelog.eventlog.EventLogActivity.class));
+        });
+        findViewById(R.id.settings_button).setOnClickListener(v -> {
+            if (haptics != null) {
+                haptics.performClick();
+            }
+            startActivity(new Intent(this,
+                    com.audio.lifelog.settings.SettingsActivity.class));
+        });
 
         if (!requestRequiredPermissionsIfNeeded()) {
             maybePromptBatteryOptimization();
@@ -152,11 +175,21 @@ public final class MainActivity extends Activity {
                 statusText.setText(R.string.status_notifications_denied);
                 break;
             case START_FOREGROUND_SERVICE:
+                if (haptics != null) {
+                    haptics.performArmEscalation();
+                }
                 LifelogCommands.arm(this);
                 statusText.setText(R.string.status_armed);
+                setStatusDotColor(R.color.lifelog_accent_armed);
                 break;
             default:
                 throw new IllegalStateException("Unhandled permission decision");
+        }
+    }
+
+    private void setStatusDotColor(int colorResId) {
+        if (statusDot != null) {
+            statusDot.setBackgroundTintList(ColorStateList.valueOf(getColor(colorResId)));
         }
     }
 
