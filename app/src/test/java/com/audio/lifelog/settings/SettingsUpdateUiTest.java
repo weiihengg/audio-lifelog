@@ -10,7 +10,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.widget.Button;
-import android.widget.CheckBox;
+import android.widget.CompoundButton;
 
 import com.audio.lifelog.R;
 import com.audio.lifelog.updates.FakeReleaseFeed;
@@ -56,7 +56,7 @@ public class SettingsUpdateUiTest {
     public void launchToggle_isOnByDefaultAndPersistsAcrossAScreenRestart() {
         SettingsActivity first =
                 Robolectric.buildActivity(SettingsActivity.class).create().get();
-        CheckBox toggle = first.findViewById(R.id.auto_update_toggle);
+        CompoundButton toggle = first.findViewById(R.id.auto_update_toggle);
         assertNotNull("the setting is visible on the settings screen", toggle);
         assertTrue(toggle.isChecked());
         assertTrue(repository.load().autoCheckUpdatesOnLaunch());
@@ -67,7 +67,7 @@ public class SettingsUpdateUiTest {
         SettingsActivity second =
                 Robolectric.buildActivity(SettingsActivity.class).create().get();
         assertFalse("the off choice survives a fresh screen",
-                ((CheckBox) second.findViewById(R.id.auto_update_toggle)).isChecked());
+                ((CompoundButton) second.findViewById(R.id.auto_update_toggle)).isChecked());
     }
 
     @Test

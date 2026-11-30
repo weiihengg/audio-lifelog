@@ -9,7 +9,7 @@ import static org.robolectric.Shadows.shadowOf;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
-import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.RadioGroup;
 
 import com.audio.lifelog.LifelogForegroundService;
@@ -72,8 +72,8 @@ public class SettingsAdditionsActivityTest {
     public void freshLaunch_autoArmIsOffAndInert_autoUpdateIsOn() {
         Activity activity = Robolectric.buildActivity(SettingsActivity.class).create().get();
 
-        CheckBox autoArm = (CheckBox) activity.findViewById(R.id.wifi_auto_arm_toggle);
-        CheckBox autoUpdate = (CheckBox) activity.findViewById(R.id.auto_update_toggle);
+        CompoundButton autoArm = (CompoundButton) activity.findViewById(R.id.wifi_auto_arm_toggle);
+        CompoundButton autoUpdate = (CompoundButton) activity.findViewById(R.id.auto_update_toggle);
         assertFalse(autoArm.isChecked());
         assertFalse("the whitelist filter is off, so rejoin arming cannot be offered",
                 autoArm.isEnabled());
@@ -87,11 +87,11 @@ public class SettingsAdditionsActivityTest {
     @Test
     public void autoUpdateToggle_persistsAcrossRestart_withoutRequestingAnything() {
         Activity activity = Robolectric.buildActivity(SettingsActivity.class).create().get();
-        ((CheckBox) activity.findViewById(R.id.auto_update_toggle)).setChecked(false);
+        ((CompoundButton) activity.findViewById(R.id.auto_update_toggle)).setChecked(false);
 
         assertFalse(repository.load().autoCheckUpdatesOnLaunch());
         Activity afterRestart = Robolectric.buildActivity(SettingsActivity.class).create().get();
-        assertFalse(((CheckBox) afterRestart.findViewById(R.id.auto_update_toggle)).isChecked());
+        assertFalse(((CompoundButton) afterRestart.findViewById(R.id.auto_update_toggle)).isChecked());
         assertNull(shadowOf(afterRestart).getLastRequestedPermission());
     }
 
@@ -100,8 +100,8 @@ public class SettingsAdditionsActivityTest {
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
                 Manifest.permission.ACCESS_FINE_LOCATION);
         Activity activity = Robolectric.buildActivity(SettingsActivity.class).create().get();
-        CheckBox wifiFilter = (CheckBox) activity.findViewById(R.id.wifi_filter_toggle);
-        CheckBox autoArm = (CheckBox) activity.findViewById(R.id.wifi_auto_arm_toggle);
+        CompoundButton wifiFilter = (CompoundButton) activity.findViewById(R.id.wifi_filter_toggle);
+        CompoundButton autoArm = (CompoundButton) activity.findViewById(R.id.wifi_auto_arm_toggle);
 
         wifiFilter.setChecked(true);
         assertTrue(autoArm.isEnabled());
@@ -109,12 +109,12 @@ public class SettingsAdditionsActivityTest {
         assertTrue(repository.load().wifiAutoArmEffective());
 
         Activity afterRestart = Robolectric.buildActivity(SettingsActivity.class).create().get();
-        assertTrue(((CheckBox) afterRestart.findViewById(R.id.wifi_auto_arm_toggle)).isChecked());
-        ((CheckBox) afterRestart.findViewById(R.id.wifi_filter_toggle)).setChecked(false);
+        assertTrue(((CompoundButton) afterRestart.findViewById(R.id.wifi_auto_arm_toggle)).isChecked());
+        ((CompoundButton) afterRestart.findViewById(R.id.wifi_filter_toggle)).setChecked(false);
 
         assertFalse("turning the filter off makes auto-arm inert",
                 repository.load().wifiAutoArmOnRejoin());
-        assertFalse(((CheckBox) afterRestart.findViewById(R.id.wifi_auto_arm_toggle)).isEnabled());
+        assertFalse(((CompoundButton) afterRestart.findViewById(R.id.wifi_auto_arm_toggle)).isEnabled());
         assertNull("auto-arm must never request a permission of its own",
                 shadowOf(afterRestart).getLastRequestedPermission());
     }
@@ -124,9 +124,9 @@ public class SettingsAdditionsActivityTest {
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
                 Manifest.permission.ACCESS_FINE_LOCATION);
         Activity activity = Robolectric.buildActivity(SettingsActivity.class).create().get();
-        ((CheckBox) activity.findViewById(R.id.wifi_filter_toggle)).setChecked(true);
+        ((CompoundButton) activity.findViewById(R.id.wifi_filter_toggle)).setChecked(true);
         int before = settingsChangedCount(activity);
-        CheckBox autoArm = (CheckBox) activity.findViewById(R.id.wifi_auto_arm_toggle);
+        CompoundButton autoArm = (CompoundButton) activity.findViewById(R.id.wifi_auto_arm_toggle);
 
         autoArm.setChecked(true);
 
@@ -150,7 +150,7 @@ public class SettingsAdditionsActivityTest {
     @Test
     public void autoArm_checkboxIsInertWhileTheFilterIsOff() {
         Activity activity = Robolectric.buildActivity(SettingsActivity.class).create().get();
-        CheckBox autoArm = (CheckBox) activity.findViewById(R.id.wifi_auto_arm_toggle);
+        CompoundButton autoArm = (CompoundButton) activity.findViewById(R.id.wifi_auto_arm_toggle);
 
         autoArm.setChecked(true);
 
@@ -165,8 +165,8 @@ public class SettingsAdditionsActivityTest {
         Activity activity = Robolectric.buildActivity(SettingsActivity.class).create().get();
 
         ((RadioGroup) activity.findViewById(R.id.chunk_group)).check(R.id.chunk_60_radio);
-        ((CheckBox) activity.findViewById(R.id.wifi_auto_arm_toggle)).setChecked(true);
-        ((CheckBox) activity.findViewById(R.id.auto_update_toggle)).setChecked(false);
+        ((CompoundButton) activity.findViewById(R.id.wifi_auto_arm_toggle)).setChecked(true);
+        ((CompoundButton) activity.findViewById(R.id.auto_update_toggle)).setChecked(false);
 
         assertNull("no new control may request a permission",
                 shadowOf(activity).getLastRequestedPermission());
