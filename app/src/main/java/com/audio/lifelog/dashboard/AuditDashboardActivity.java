@@ -16,6 +16,7 @@ import android.widget.TextView;
 import com.audio.lifelog.R;
 import com.audio.lifelog.audiocapture.RecordingCodec;
 import com.audio.lifelog.audiocapture.RecordingStore;
+import com.audio.lifelog.haptics.UiHapticFeedback;
 import com.audio.lifelog.offload.WorkManagerOffloadScheduler;
 import com.audio.lifelog.offload.WorkManagerSyncNowCommand;
 import com.audio.lifelog.offload.WorkManagerWorkCompletionWatcher;
@@ -40,6 +41,8 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
     private TextView positionLabel;
     private SeekBar scrub;
     private Button pauseButton;
+    private UiHapticFeedback haptics;
+    private int lastScrubTickStep = -1;
     private final Handler progressHandler = new Handler(Looper.getMainLooper());
     private final Runnable progressTick = new Runnable() {
         @Override
@@ -57,6 +60,7 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        haptics = UiHapticFeedback.from(this);
         setContentView(R.layout.activity_dashboard);
 
         emptyState = findViewById(R.id.empty_state);
@@ -95,19 +99,31 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
         };
         ListView list = findViewById(R.id.session_list);
         list.setAdapter(adapter);
-        list.setOnItemClickListener((parent, view, position, id) ->
-                controller.select(adapter.getItem(position)));
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            if (haptics != null) {
+                haptics.performTick();
+            }
+            controller.select(adapter.getItem(position));
+        });
 
         scrub.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 if (fromUser) {
+                    int step = progress / 5000;
+                    if (step != lastScrubTickStep) {
+                        lastScrubTickStep = step;
+                        if (haptics != null) {
+                            haptics.performTick();
+                        }
+                    }
                     onUserScrub(progress);
                 }
             }
 
             @Override
             public void onStartTrackingTouch(SeekBar seekBar) {
+                lastScrubTickStep = -1;
                 progressHandler.removeCallbacks(progressTick);
             }
 
@@ -120,6 +136,9 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
         });
 
         findViewById(R.id.play_button).setOnClickListener(v -> {
+            if (haptics != null) {
+                haptics.performClick();
+            }
             controller.playSelected();
             if (controller.isPlaying()) {
                 progressHandler.removeCallbacks(progressTick);
@@ -127,12 +146,30 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
             }
         });
         findViewById(R.id.pause_button).setOnClickListener(v -> {
+            if (haptics != null) {
+                haptics.performClick();
+            }
             progressHandler.removeCallbacks(progressTick);
             controller.pause();
         });
-        findViewById(R.id.delete_button).setOnClickListener(v -> controller.requestDelete());
-        findViewById(R.id.sync_now_button).setOnClickListener(v -> controller.syncNow());
-        findViewById(R.id.cleanup_now_button).setOnClickListener(v -> controller.cleanUpNow());
+        findViewById(R.id.delete_button).setOnClickListener(v -> {
+            if (haptics != null) {
+                haptics.performDestructiveWarning();
+            }
+            controller.requestDelete();
+        });
+        findViewById(R.id.sync_now_button).setOnClickListener(v -> {
+            if (haptics != null) {
+                haptics.performClick();
+            }
+            controller.syncNow();
+        });
+        findViewById(R.id.cleanup_now_button).setOnClickListener(v -> {
+            if (haptics != null) {
+                haptics.performDestructiveWarning();
+            }
+            controller.cleanUpNow();
+        });
 
         controller.refresh();
     }

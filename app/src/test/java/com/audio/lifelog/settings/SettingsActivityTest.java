@@ -10,7 +10,7 @@ import static org.robolectric.Shadows.shadowOf;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
-import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.RadioGroup;
 import android.widget.Spinner;
@@ -200,8 +200,8 @@ public class SettingsActivityTest {
         assertEquals(expected.autoCheckUpdatesOnLaunch(), actual.autoCheckUpdatesOnLaunch());
     }
 
-    private static CheckBox box(Activity activity, int id) {
-        return (CheckBox) activity.findViewById(id);
+    private static CompoundButton box(Activity activity, int id) {
+        return (CompoundButton) activity.findViewById(id);
     }
 
     private static String text(Activity activity, int id) {

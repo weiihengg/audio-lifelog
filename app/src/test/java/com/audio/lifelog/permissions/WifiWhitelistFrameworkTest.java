@@ -17,7 +17,7 @@ import android.content.pm.PackageManager;
 import android.net.wifi.WifiManager;
 import android.os.Looper;
 import android.widget.Button;
-import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.EditText;
 
 import com.audio.lifelog.LifelogForegroundService;
@@ -134,7 +134,7 @@ public class WifiWhitelistFrameworkTest {
         assertFalse(repository.load().wifiFilterEnabled());
         assertFalse("a denied filter must render as off", box(activity).isChecked());
         assertEquals(Arrays.asList("Campus", "Office"), repository.load().allowedSsids());
-        CheckBox nightly = (CheckBox) activity.findViewById(R.id.nightly_sync_toggle);
+        CompoundButton nightly = (CompoundButton) activity.findViewById(R.id.nightly_sync_toggle);
         nightly.setChecked(false);
         assertFalse("the rest of Settings stays usable without location",
                 repository.load().nightlySyncEnabled());
@@ -280,8 +280,8 @@ public class WifiWhitelistFrameworkTest {
         shadowOf(Looper.getMainLooper()).idle();
     }
 
-    private static CheckBox box(Activity activity) {
-        return (CheckBox) activity.findViewById(R.id.wifi_filter_toggle);
+    private static CompoundButton box(Activity activity) {
+        return (CompoundButton) activity.findViewById(R.id.wifi_filter_toggle);
     }
 
     private static String text(Activity activity) {
