@@ -65,7 +65,7 @@ public class DebounceStateMachineTest {
         assertEquals(State.SUSPENDED, machine.state());
         assertEquals(Arrays.asList(State.SUSPENDED), t.statesVisited());
         assertEquals(Arrays.asList(RecorderCommand.PAUSE), t.recorderCommands());
-        assertTrue("pausing is silent", t.hapticCues().isEmpty());
+        assertEquals(Arrays.asList(HapticCue.SUSPEND_DETENT), t.hapticCues());
         assertTrue(t.metadataWrites().isEmpty());
         assertEquals(sessionId, sessionIdOf(t));
         assertEquals(sessionId, machine.currentSessionId());
@@ -187,8 +187,9 @@ public class DebounceStateMachineTest {
         assertEquals(Arrays.asList(RecorderCommand.START, RecorderCommand.PAUSE,
                 RecorderCommand.RESUME, RecorderCommand.PAUSE, RecorderCommand.STOP),
                 commandsIn(all));
-        assertEquals(Arrays.asList(HapticCue.DOUBLE_PULSE, HapticCue.SINGLE_PULSE,
-                HapticCue.LONG_BUZZ), cuesIn(all));
+        assertEquals(Arrays.asList(HapticCue.DOUBLE_PULSE, HapticCue.SUSPEND_DETENT,
+                HapticCue.SINGLE_PULSE, HapticCue.SUSPEND_DETENT, HapticCue.LONG_BUZZ),
+                cuesIn(all));
         assertEquals("exactly one metadata write for the whole session", 1, metadataIn(all).size());
         assertEquals(State.IDLE, machine.state());
     }

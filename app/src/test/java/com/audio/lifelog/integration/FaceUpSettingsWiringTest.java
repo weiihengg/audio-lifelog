@@ -79,7 +79,7 @@ public class FaceUpSettingsWiringTest {
         rig.feedLifted(20.0, 20.0);
 
         assertEquals(Arrays.asList("start", "pause", "stop"), rig.backend.commands());
-        assertEquals(Arrays.asList("double", "long"), rig.vibrator.shapeNames());
+        assertEquals(Arrays.asList("double", "suspend", "long"), rig.vibrator.shapeNames());
         assertEquals(State.IDLE, rig.runtime.state());
     }
 

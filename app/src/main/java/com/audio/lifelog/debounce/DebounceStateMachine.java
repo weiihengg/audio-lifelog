@@ -340,6 +340,7 @@ public final class DebounceStateMachine {
         clearTrigger();
         recording.enter(State.SUSPENDED);
         recording.emit(new Effect.RecorderCommandEmitted(RecorderCommand.PAUSE, currentSessionId));
+        recording.emit(new Effect.HapticCueEmitted(HapticCue.SUSPEND_DETENT));
     }
 
     private void resumeRecording(Recording recording) {

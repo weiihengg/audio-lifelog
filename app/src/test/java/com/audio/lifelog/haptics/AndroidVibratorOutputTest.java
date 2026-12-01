@@ -5,7 +5,13 @@ import static org.junit.Assert.assertEquals;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.content.Context;
+import android.os.VibrationEffect;
 import android.os.Vibrator;
+
+import com.audio.lifelog.debounce.HapticCue;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -36,5 +42,28 @@ public class AndroidVibratorOutputTest {
 
         assertArrayEquals(pattern, shadow.getPattern());
         assertEquals("patterns must play once, never loop", -1, shadow.getRepeat());
+    }
+
+    @Test
+    public void playTactileCue_allLifecycleCues_produceEffects() {
+        Vibrator vibrator = (Vibrator) RuntimeEnvironment.getApplication()
+                .getSystemService(Context.VIBRATOR_SERVICE);
+        shadowOf(vibrator).setSupportedPrimitives(java.util.Arrays.asList(
+                VibrationEffect.Composition.PRIMITIVE_CLICK,
+                VibrationEffect.Composition.PRIMITIVE_TICK,
+                VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
+                VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+                VibrationEffect.Composition.PRIMITIVE_QUICK_FALL,
+                VibrationEffect.Composition.PRIMITIVE_SLOW_RISE,
+                VibrationEffect.Composition.PRIMITIVE_THUD));
+        List<VibrationEffect> emitted = new ArrayList<>();
+        AndroidVibratorOutput output = new AndroidVibratorOutput(vibrator, emitted::add);
+
+        output.playTactileCue(HapticCue.DOUBLE_PULSE, new long[] {0, 120, 120, 120});
+        output.playTactileCue(HapticCue.SINGLE_PULSE, new long[] {0, 120});
+        output.playTactileCue(HapticCue.SUSPEND_DETENT, new long[] {0, 40, 45, 70, 50, 35});
+        output.playTactileCue(HapticCue.LONG_BUZZ, new long[] {0, 600});
+
+        assertEquals(4, emitted.size());
     }
 }

@@ -141,7 +141,7 @@ public class LifelogIntegrationTest {
         assertEquals("pause is not a finalization", 0, filesWith(".json").size());
         assertFalse("pause is silent on the single-pulse shape",
                 vibrator.shapeNames().contains("single"));
-        assertEquals(Arrays.asList("double"), vibrator.shapeNames());
+        assertEquals(Arrays.asList("double", "suspend"), vibrator.shapeNames());
 
         // A later timer tick must not emit a second PAUSE.
         posture(4.0, false, false, STILL_MAGNITUDE);
@@ -170,7 +170,7 @@ public class LifelogIntegrationTest {
         assertEquals(firstPart, backend.startedFiles().get(0));
         assertEquals(1, filesWith(".opus").size());
         assertEquals("nothing to finalize yet", 0, filesWith(".json").size());
-        assertEquals(Arrays.asList("double", "single"), vibrator.shapeNames());
+        assertEquals(Arrays.asList("double", "suspend", "single"), vibrator.shapeNames());
     }
 
     @Test
@@ -197,7 +197,7 @@ public class LifelogIntegrationTest {
                 json.contains("\"sessionId\": \"" + session + "\""));
         assertTrue(json.contains("\"pauseCount\": 1"));
         assertTrue(json.contains("\"fileSize\": " + Files.size(part.toPath())));
-        assertEquals(Arrays.asList("double", "long"), vibrator.shapeNames());
+        assertEquals(Arrays.asList("double", "suspend", "long"), vibrator.shapeNames());
 
         // "Exactly once" is read from the artifact/observable seam: the store commits metadata
         // by atomic rename, so a second write would give the JSON a different file identity.
@@ -234,7 +234,7 @@ public class LifelogIntegrationTest {
         assertEquals(1, filesWith(".opus").size());
         assertEquals(1, filesWith(".json").size());
         assertEquals(0, filesWith(".tmp").size());
-        assertEquals(Arrays.asList("double", "single", "long"), vibrator.shapeNames());
+        assertEquals(Arrays.asList("double", "suspend", "single", "long"), vibrator.shapeNames());
 
         String json = new String(
                 Files.readAllBytes(filesWith(".json").get(0).toPath()), StandardCharsets.UTF_8);

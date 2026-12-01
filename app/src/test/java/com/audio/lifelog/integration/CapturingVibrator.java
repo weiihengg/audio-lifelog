@@ -34,6 +34,8 @@ final class CapturingVibrator implements VibratorOutput {
                 shapes.add("double");
             } else if (Arrays.equals(pattern, new long[] {0, 120})) {
                 shapes.add("single");
+            } else if (Arrays.equals(pattern, new long[] {0, 40, 45, 70, 50, 35})) {
+                shapes.add("suspend");
             } else if (Arrays.equals(pattern, new long[] {0, 600})) {
                 shapes.add("long");
             } else {
