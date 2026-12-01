@@ -43,6 +43,7 @@ import com.audio.lifelog.haptics.AndroidVibratorOutput;
 import com.audio.lifelog.haptics.HapticCuePlayer;
 import com.audio.lifelog.haptics.VibratorOutput;
 import com.audio.lifelog.integration.LifelogRuntime;
+import com.audio.lifelog.integration.LifelogStatusBus;
 import com.audio.lifelog.integration.PostureSensorSampler;
 import com.audio.lifelog.permissions.PermissionChecks;
 import com.audio.lifelog.settings.Settings;
@@ -225,6 +226,9 @@ public final class LifelogForegroundService extends Service {
                     }
                     syncWifiObserver(state != State.DISARMED);
                     refreshNotification();
+                    if (runtime != null) {
+                        LifelogStatusBus.publish(runtime.statusSnapshot());
+                    }
                 },
                 eventStore);
     }
@@ -491,6 +495,7 @@ public final class LifelogForegroundService extends Service {
                 return;
         }
         runtime.pumpSensors();
+        LifelogStatusBus.publish(runtime.statusSnapshot());
     }
 
     private VibratorOutput vibratorOutput() {

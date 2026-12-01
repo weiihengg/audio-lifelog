@@ -13,8 +13,13 @@ import android.provider.Settings;
 import android.view.View;
 import android.widget.TextView;
 
+import com.audio.lifelog.debounce.State;
 import com.audio.lifelog.haptics.UiHapticFeedback;
+import com.audio.lifelog.integration.LifelogStatusBus;
+import com.audio.lifelog.integration.LifelogStatusSnapshot;
 import com.audio.lifelog.permissions.BatteryPromptResponse;
+import com.audio.lifelog.settings.DeskTriggerMode;
+import com.audio.lifelog.settings.SharedPreferencesSettingsRepository;
 import com.audio.lifelog.updates.LaunchUpdateCheck;
 import com.audio.lifelog.permissions.FirstRunGate;
 import com.audio.lifelog.permissions.OnboardingFlagStore;
@@ -23,6 +28,8 @@ import com.audio.lifelog.permissions.ServiceStartPolicy;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.function.Consumer;
 
 /** Onboarding entry point: requests permissions before arming the microphone service. */
 public final class MainActivity extends Activity {
@@ -31,9 +38,17 @@ public final class MainActivity extends Activity {
 
     private OnboardingFlagStore onboardingFlags;
     private TextView statusText;
+    private TextView modeCaption;
     private View statusDot;
+    private View conditionChecklistCard;
+    private TextView checkWifiStatus;
+    private TextView checkMotionStatus;
+    private TextView checkPostureStatus;
+    private TextView checkStillnessStatus;
     private UiHapticFeedback haptics;
     private boolean permissionRequestInFlight;
+    private final Consumer<LifelogStatusSnapshot> statusListener =
+            snapshot -> runOnUiThread(() -> renderSnapshot(snapshot));
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -42,7 +57,13 @@ public final class MainActivity extends Activity {
         haptics = UiHapticFeedback.from(this);
         setContentView(R.layout.activity_main);
         statusText = findViewById(R.id.status_text);
+        modeCaption = findViewById(R.id.mode_caption);
         statusDot = findViewById(R.id.status_dot);
+        conditionChecklistCard = findViewById(R.id.condition_checklist_card);
+        checkWifiStatus = findViewById(R.id.check_wifi_status);
+        checkMotionStatus = findViewById(R.id.check_motion_status);
+        checkPostureStatus = findViewById(R.id.check_posture_status);
+        checkStillnessStatus = findViewById(R.id.check_stillness_status);
 
         findViewById(R.id.arm_button).setOnClickListener(v -> onArmClicked());
         findViewById(R.id.stop_button).setOnClickListener(v -> {
@@ -91,6 +112,23 @@ public final class MainActivity extends Activity {
         // Only acts on an update the user already accepted and left to grant; no check or launch
         // path calls this with a pending result.
         LaunchUpdateCheck.retryPendingInstall(this);
+        LifelogStatusBus.addListener(statusListener);
+        LifelogStatusSnapshot current = LifelogStatusBus.current();
+        if (current.state() == State.DISARMED
+                && new SharedPreferencesArmedStateStore(this).isArmed()) {
+            DeskTriggerMode mode = new SharedPreferencesSettingsRepository(this)
+                    .load().deskTriggerMode();
+            current = new LifelogStatusSnapshot(
+                    State.IDLE, mode, false, true, false, false,
+                    "Waiting", false, false, 0.0, 3.0);
+        }
+        renderSnapshot(current);
+    }
+
+    @Override
+    protected void onPause() {
+        LifelogStatusBus.removeListener(statusListener);
+        super.onPause();
     }
 
     @Override
@@ -190,6 +228,68 @@ public final class MainActivity extends Activity {
     private void setStatusDotColor(int colorResId) {
         if (statusDot != null) {
             statusDot.setBackgroundTintList(ColorStateList.valueOf(getColor(colorResId)));
+        }
+    }
+
+    private void renderSnapshot(LifelogStatusSnapshot snapshot) {
+        if (statusText == null || snapshot == null) {
+            return;
+        }
+        switch (snapshot.state()) {
+            case RECORDING:
+                statusText.setText(R.string.status_recording);
+                setStatusDotColor(R.color.lifelog_accent_recording);
+                break;
+            case SUSPENDED:
+                statusText.setText(R.string.status_suspended);
+                setStatusDotColor(R.color.lifelog_accent_armed);
+                break;
+            case IDLE:
+                statusText.setText(R.string.status_armed);
+                setStatusDotColor(R.color.lifelog_accent_armed);
+                break;
+            case DISARMED:
+            default:
+                statusText.setText(R.string.status_disarmed);
+                setStatusDotColor(R.color.lifelog_accent_disarmed);
+                break;
+        }
+        if (modeCaption != null) {
+            modeCaption.setText(snapshot.state() == State.DISARMED
+                    ? getString(R.string.mic_standby_caption)
+                    : "Mode: " + modeLabel(snapshot.deskMode()));
+        }
+        if (conditionChecklistCard != null) {
+            boolean armed = snapshot.state() != State.DISARMED;
+            conditionChecklistCard.setVisibility(armed ? View.VISIBLE : View.GONE);
+            if (armed) {
+                checkWifiStatus.setText(!snapshot.wifiFilterEnabled()
+                        ? "Wi-Fi: Off"
+                        : (snapshot.wifiAllowed() ? "Wi-Fi: ✓ Allowed" : "Wi-Fi: ✗ Blocked"));
+                checkMotionStatus.setText(!snapshot.transitInhibitEnabled()
+                        ? "Motion: Ready"
+                        : (snapshot.inTransit() ? "Motion: ✗ Transit" : "Motion: ✓ Still"));
+                checkPostureStatus.setText("Posture: "
+                        + (snapshot.postureReady() ? "✓ " : "") + snapshot.postureLabel());
+                checkStillnessStatus.setText(snapshot.stillnessReady()
+                        ? "Stillness: ✓ Ready"
+                        : String.format(Locale.US, "Stillness: %.1f/%.1fs",
+                                Math.min(snapshot.stillnessSeconds(),
+                                        snapshot.stillnessRequiredSeconds()),
+                                snapshot.stillnessRequiredSeconds()));
+            }
+        }
+    }
+
+    private static String modeLabel(DeskTriggerMode mode) {
+        switch (mode) {
+            case FACE_DOWN_ONLY:
+                return "Face-Down Only";
+            case FACE_UP_DESK:
+                return "Face-Up Desk";
+            case FACE_UP_OR_DOWN:
+            default:
+                return "Face-Up or Face-Down";
         }
     }
 

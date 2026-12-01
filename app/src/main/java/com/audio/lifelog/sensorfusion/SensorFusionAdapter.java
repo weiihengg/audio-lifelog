@@ -34,6 +34,7 @@ public final class SensorFusionAdapter {
     private final SensorEventSource source;
     private final DebounceStateMachine machine;
     private final StillnessWindow stillness;
+    private final double stillnessRequiredSeconds;
 
     /** The v0.0.1 face-down shape; retained for pure-domain callers with no stored preference. */
     public SensorFusionAdapter(SensorEventSource source, DebounceStateMachine machine) {
@@ -54,7 +55,16 @@ public final class SensorFusionAdapter {
                 ? Math.max(FACE_UP_STILLNESS_WINDOW_SECONDS,
                         CalibrationThresholds.STILLNESS_WINDOW_SECONDS)
                 : CalibrationThresholds.STILLNESS_WINDOW_SECONDS;
+        this.stillnessRequiredSeconds = window;
         this.stillness = new StillnessWindow(window);
+    }
+
+    public double stillnessSpanSeconds() {
+        return stillness.spanSeconds();
+    }
+
+    public double stillnessRequiredSeconds() {
+        return stillnessRequiredSeconds;
     }
 
     /** Drains the source and forwards every derived event into the state machine. */

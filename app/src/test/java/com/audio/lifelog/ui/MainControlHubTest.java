@@ -11,6 +11,10 @@ import android.widget.TextView;
 
 import com.audio.lifelog.MainActivity;
 import com.audio.lifelog.R;
+import com.audio.lifelog.debounce.State;
+import com.audio.lifelog.integration.LifelogStatusBus;
+import com.audio.lifelog.integration.LifelogStatusSnapshot;
+import com.audio.lifelog.settings.DeskTriggerMode;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -62,5 +66,32 @@ public class MainControlHubTest {
 
         activity.findViewById(R.id.stop_button).performClick();
         assertEquals(activity.getString(R.string.status_disarmed), statusText.getText().toString());
+    }
+
+    @Test
+    public void liveStatusSnapshot_syncsStateDiscAndConditionChecklistOnResume() {
+        LifelogStatusBus.publish(new LifelogStatusSnapshot(
+                State.RECORDING,
+                DeskTriggerMode.FACE_UP_OR_DOWN,
+                false, true,
+                false, false,
+                "Face-down", true,
+                true, 3.0, 3.0));
+
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class)
+                .create().start().resume().get();
+        TextView statusText = activity.findViewById(R.id.status_text);
+        View checklist = activity.findViewById(R.id.condition_checklist_card);
+        TextView posture = activity.findViewById(R.id.check_posture_status);
+        TextView stillness = activity.findViewById(R.id.check_stillness_status);
+
+        assertEquals(activity.getString(R.string.status_recording), statusText.getText().toString());
+        assertEquals(View.VISIBLE, checklist.getVisibility());
+        assertTrue(posture.getText().toString().contains("Face-down"));
+        assertTrue(stillness.getText().toString().contains("Ready"));
+
+        LifelogStatusBus.publish(LifelogStatusSnapshot.disarmed(DeskTriggerMode.FACE_UP_OR_DOWN));
+        assertEquals(activity.getString(R.string.status_disarmed), statusText.getText().toString());
+        assertEquals(View.GONE, checklist.getVisibility());
     }
 }
