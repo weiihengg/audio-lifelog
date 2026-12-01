@@ -24,7 +24,7 @@ public class AcceptanceZeroBloatDefaultsTest {
     @Test
     public void freshDefaults_areTheZeroBloatConfiguration() throws Exception {
         Settings settings = Settings.defaults();
-        assertEquals(DeskTriggerMode.FACE_DOWN_ONLY, settings.deskTriggerMode());
+        assertEquals(DeskTriggerMode.FACE_UP_OR_DOWN, settings.deskTriggerMode());
         assertFalse(settings.wifiFilterEnabled());
         assertTrue(settings.allowedSsids().isEmpty());
         assertFalse(settings.transitInhibitEnabled());

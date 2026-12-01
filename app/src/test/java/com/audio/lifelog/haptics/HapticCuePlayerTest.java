@@ -22,6 +22,7 @@ public class HapticCuePlayerTest {
 
     private static final long[] DOUBLE = {0, 120, 120, 120};
     private static final long[] SINGLE = {0, 120};
+    private static final long[] SUSPEND = {0, 40, 45, 70, 50, 35};
     private static final long[] LONG = {0, 600};
 
     @Test
@@ -57,9 +58,10 @@ public class HapticCuePlayerTest {
         player.play(machine.onEvent(MotionVariance.sample(0.01, 3)));
 
         assertEquals(State.RECORDING, machine.state());
-        assertEquals("start then resume = exactly two vibrations", 2, out.count());
+        assertEquals("start, immediate suspend, then resume = three vibrations", 3, out.count());
         assertArrayEquals(DOUBLE, out.patterns().get(0));
-        assertArrayEquals("resume = one short pulse", SINGLE, out.patterns().get(1));
+        assertArrayEquals("suspend = immediate descending detent", SUSPEND, out.patterns().get(1));
+        assertArrayEquals("resume = one short pulse", SINGLE, out.patterns().get(2));
     }
 
     @Test
@@ -73,9 +75,24 @@ public class HapticCuePlayerTest {
         player.play(machine.onEvent(TimerTick.at(41)));
 
         assertEquals(State.IDLE, machine.state());
-        assertEquals("start then finalize = exactly two vibrations", 2, out.count());
+        assertEquals("start, immediate suspend, then finalize = three vibrations", 3, out.count());
         assertArrayEquals(DOUBLE, out.patterns().get(0));
-        assertArrayEquals("finalize = one long buzz", LONG, out.patterns().get(1));
+        assertArrayEquals(SUSPEND, out.patterns().get(1));
+        assertArrayEquals("finalize = one long buzz", LONG, out.patterns().get(2));
+    }
+
+    @Test
+    public void suspend_emitsImmediateDetentOnLift() {
+        DebounceStateMachine machine = armedMachine();
+        FakeVibratorOutput out = new FakeVibratorOutput();
+        HapticCuePlayer player = new HapticCuePlayer(out);
+
+        reachRecording(machine, player, 10);
+        player.play(machine.onEvent(OrientationEvent.LIFTED));
+
+        assertEquals(State.SUSPENDED, machine.state());
+        assertEquals(2, out.count());
+        assertArrayEquals(SUSPEND, out.patterns().get(1));
     }
 
     @Test

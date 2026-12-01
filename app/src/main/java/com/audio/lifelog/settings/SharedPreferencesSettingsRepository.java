@@ -41,7 +41,7 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
         Settings.Builder builder = Settings.defaults().toBuilder();
         try {
             builder.deskTriggerMode(DeskTriggerMode.valueOf(
-                    prefs.getString(KEY_DESK_MODE, DeskTriggerMode.FACE_DOWN_ONLY.name())));
+                    prefs.getString(KEY_DESK_MODE, DeskTriggerMode.FACE_UP_OR_DOWN.name())));
         } catch (IllegalArgumentException ignored) {
             // keep the default
         }

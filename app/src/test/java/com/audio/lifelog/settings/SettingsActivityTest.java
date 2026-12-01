@@ -50,7 +50,7 @@ public class SettingsActivityTest {
     public void freshLaunch_showsEveryZeroBloatDefault() {
         Activity activity = Robolectric.buildActivity(SettingsActivity.class).create().get();
 
-        assertEquals("Face-down only", selectedSpinner(activity, R.id.desk_mode_spinner));
+        assertEquals("Face-Up or Face-Down (Default)", selectedSpinner(activity, R.id.desk_mode_spinner));
         assertFalse(box(activity, R.id.wifi_filter_toggle).isChecked());
         assertEquals("", text(activity, R.id.allowed_ssids_input));
         assertFalse(box(activity, R.id.transit_inhibit_toggle).isChecked());
@@ -74,7 +74,7 @@ public class SettingsActivityTest {
                 Manifest.permission.ACCESS_FINE_LOCATION);
         Activity first = Robolectric.buildActivity(SettingsActivity.class)
                 .create().start().resume().pause().stop().destroy().get();
-        ((Spinner) first.findViewById(R.id.desk_mode_spinner)).setSelection(1);
+        ((Spinner) first.findViewById(R.id.desk_mode_spinner)).setSelection(2);
         box(first, R.id.wifi_filter_toggle).setChecked(true);
         ((EditText) first.findViewById(R.id.allowed_ssids_input)).setText("Campus, Office");
         box(first, R.id.transit_inhibit_toggle).setChecked(false);

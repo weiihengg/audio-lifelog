@@ -15,6 +15,7 @@ public final class HapticCuePlayer {
     // Android waveform convention: element 0 is the initial wait, then alternating on/off ms.
     private static final long[] DOUBLE_PULSE = {0, 120, 120, 120};
     private static final long[] SINGLE_PULSE = {0, 120};
+    private static final long[] SUSPEND_DETENT = {0, 40, 45, 70, 50, 35};
     private static final long[] LONG_BUZZ = {0, 600};
 
     private final VibratorOutput output;
@@ -41,6 +42,8 @@ public final class HapticCuePlayer {
                 return DOUBLE_PULSE.clone();
             case SINGLE_PULSE:
                 return SINGLE_PULSE.clone();
+            case SUSPEND_DETENT:
+                return SUSPEND_DETENT.clone();
             case LONG_BUZZ:
                 return LONG_BUZZ.clone();
             default:

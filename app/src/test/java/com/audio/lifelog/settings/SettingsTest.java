@@ -18,7 +18,7 @@ public class SettingsTest {
     public void defaults_matchTheZeroBloatConfigurationInTheSpecification() {
         Settings settings = Settings.defaults();
 
-        assertEquals(DeskTriggerMode.FACE_DOWN_ONLY, settings.deskTriggerMode());
+        assertEquals(DeskTriggerMode.FACE_UP_OR_DOWN, settings.deskTriggerMode());
         assertEquals(false, settings.wifiFilterEnabled());
         assertTrue("the optional filter starts with no allowed networks",
                 settings.allowedSsids().isEmpty());
@@ -68,7 +68,7 @@ public class SettingsTest {
                 .build();
 
         assertEquals(DebounceWindow.SECONDS_15, changed.debounceWindow());
-        assertEquals(DeskTriggerMode.FACE_DOWN_ONLY, changed.deskTriggerMode());
+        assertEquals(DeskTriggerMode.FACE_UP_OR_DOWN, changed.deskTriggerMode());
         assertFalse(changed.transitInhibitEnabled());
         assertEquals(RetentionPolicy.PURGE_AFTER_48_HOURS, changed.retentionPolicy());
         assertEquals("local-shared-secret", changed.toBuilder()

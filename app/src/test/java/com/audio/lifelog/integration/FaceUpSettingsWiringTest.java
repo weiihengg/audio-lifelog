@@ -51,8 +51,10 @@ public class FaceUpSettingsWiringTest {
     }
 
     @Test
-    public void defaultSettings_faceUpReadingsNeverStartRecording() {
-        Rig rig = rig(Settings.defaults());
+    public void faceDownOnlySettings_faceUpReadingsNeverStartRecording() {
+        Rig rig = rig(Settings.defaults().toBuilder()
+                .deskTriggerMode(DeskTriggerMode.FACE_DOWN_ONLY)
+                .build());
 
         rig.feedFaceUp(0.0, 4.0);
 
@@ -77,13 +79,15 @@ public class FaceUpSettingsWiringTest {
         rig.feedLifted(20.0, 20.0);
 
         assertEquals(Arrays.asList("start", "pause", "stop"), rig.backend.commands());
-        assertEquals(Arrays.asList("double", "long"), rig.vibrator.shapeNames());
+        assertEquals(Arrays.asList("double", "suspend", "long"), rig.vibrator.shapeNames());
         assertEquals(State.IDLE, rig.runtime.state());
     }
 
     @Test
     public void changingOnlyTheModeInSettings_flipsTheSameSensorFeedFromIdleToRecording() {
-        Settings off = Settings.defaults();
+        Settings off = Settings.defaults().toBuilder()
+                .deskTriggerMode(DeskTriggerMode.FACE_DOWN_ONLY)
+                .build();
         Rig offRig = rig(off);
         offRig.feedFaceUp(0.0, 4.0);
         assertEquals(State.IDLE, offRig.runtime.state());

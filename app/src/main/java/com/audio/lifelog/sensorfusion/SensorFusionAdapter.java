@@ -48,8 +48,12 @@ public final class SensorFusionAdapter {
             DeskTriggerMode mode) {
         this.source = Objects.requireNonNull(source, "source");
         this.machine = Objects.requireNonNull(machine, "machine");
-        double window = Objects.requireNonNull(mode, "mode") == DeskTriggerMode.FACE_UP_DESK
-                ? FACE_UP_STILLNESS_WINDOW_SECONDS : CalibrationThresholds.STILLNESS_WINDOW_SECONDS;
+        Objects.requireNonNull(mode, "mode");
+        double window = (mode == DeskTriggerMode.FACE_UP_DESK
+                || mode == DeskTriggerMode.FACE_UP_OR_DOWN)
+                ? Math.max(FACE_UP_STILLNESS_WINDOW_SECONDS,
+                        CalibrationThresholds.STILLNESS_WINDOW_SECONDS)
+                : CalibrationThresholds.STILLNESS_WINDOW_SECONDS;
         this.stillness = new StillnessWindow(window);
     }
 

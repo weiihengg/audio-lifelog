@@ -178,7 +178,7 @@ public class FaceUpDeskModeTest {
         Transition lifted = machine.onEvent(OrientationEvent.LIFTED);
         assertEquals(State.SUSPENDED, machine.state());
         assertEquals(Arrays.asList(RecorderCommand.PAUSE), commands(lifted));
-        assertTrue(cues(lifted).isEmpty());
+        assertEquals(Arrays.asList(HapticCue.SUSPEND_DETENT), cues(lifted));
 
         machine.onEvent(TimerTick.at(29));
         goodFaceUpPlacement(machine);

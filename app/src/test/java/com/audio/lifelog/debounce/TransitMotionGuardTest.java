@@ -89,7 +89,7 @@ public class TransitMotionGuardTest {
                 State.SUSPENDED, machine.state());
         assertEquals(Arrays.asList(State.SUSPENDED), t.statesVisited());
         assertEquals(Arrays.asList(RecorderCommand.PAUSE), commands(t));
-        assertTrue("pausing is silent", t.hapticCues().isEmpty());
+        assertEquals(Arrays.asList(HapticCue.SUSPEND_DETENT), cues(t));
         assertTrue(t.metadataWrites().isEmpty());
         assertEquals(session, sessionIdOf(t));
         assertEquals(session, machine.currentSessionId());

@@ -189,7 +189,7 @@ public class SensorFusionAdapterTest {
 
         assertEquals(State.SUSPENDED, machine.state());
         assertEquals(Arrays.asList(RecorderCommand.PAUSE), allCommands(afterLift));
-        assertTrue("pausing is silent", allCues(afterLift).isEmpty());
+        assertEquals(Arrays.asList(HapticCue.SUSPEND_DETENT), allCues(afterLift));
     }
 
     // --- helpers -----------------------------------------------------------------------------

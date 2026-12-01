@@ -93,7 +93,7 @@ public class AndroidContextTagSourceTest {
                 .setAction(LifelogForegroundService.ACTION_DISARM), 0, 0);
 
         String json = onlyCompanionJson(new File(app.getFilesDir(), RecordingStore.DIRECTORY_NAME));
-        assertEquals("FACE_DOWN_ONLY", MetadataJson.optionalStringField(json, "orientationMode"));
+        assertEquals("FACE_UP_OR_DOWN", MetadataJson.optionalStringField(json, "orientationMode"));
         assertEquals("Campus", MetadataJson.optionalStringField(json, "networkName"));
         assertEquals(AndroidContextTagSource.CHARGING,
                 MetadataJson.optionalStringField(json, "batteryImpact"));
@@ -121,7 +121,7 @@ public class AndroidContextTagSourceTest {
         String json = onlyCompanionJson(new File(files.getRoot(), RecordingStore.DIRECTORY_NAME));
         assertEquals(AndroidContextTagSource.SSID_NOT_AVAILABLE,
                 MetadataJson.optionalStringField(json, "networkName"));
-        assertEquals("FACE_DOWN_ONLY", MetadataJson.optionalStringField(json, "orientationMode"));
+        assertEquals("FACE_UP_OR_DOWN", MetadataJson.optionalStringField(json, "orientationMode"));
         assertEquals(AndroidContextTagSource.ON_BATTERY,
                 MetadataJson.optionalStringField(json, "batteryImpact"));
         assertNull("the capture path must never request location while the filter is off",

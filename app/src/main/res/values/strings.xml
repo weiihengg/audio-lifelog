@@ -95,7 +95,9 @@
     <string name="export_status_idle">Nothing exported yet.</string>
     <string name="export_status_done">Exported %1$d events to %2$s.</string>
 
+    <string name="settings_desk_mode_either">Face-Up or Face-Down (Default)</string>
     <string-array name="desk_modes">
+        <item>@string/settings_desk_mode_either</item>
         <item>@string/settings_desk_mode_face_down</item>
         <item>@string/settings_desk_mode_face_up</item>
     </string-array>

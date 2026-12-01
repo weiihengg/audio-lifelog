@@ -4,5 +4,6 @@ package com.audio.lifelog.debounce;
 public enum HapticCue {
     DOUBLE_PULSE,
     SINGLE_PULSE,
+    SUSPEND_DETENT,
     LONG_BUZZ
 }

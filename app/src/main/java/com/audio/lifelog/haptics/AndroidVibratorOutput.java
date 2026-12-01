@@ -1,5 +1,7 @@
 package com.audio.lifelog.haptics;
 
+import android.os.Build;
+import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 
@@ -17,7 +19,7 @@ public final class AndroidVibratorOutput implements VibratorOutput {
     private final Consumer<VibrationEffect> effectSink;
 
     public AndroidVibratorOutput(Vibrator vibrator) {
-        this(vibrator, Objects.requireNonNull(vibrator, "vibrator")::vibrate);
+        this(vibrator, defaultSink(Objects.requireNonNull(vibrator, "vibrator")));
     }
 
     AndroidVibratorOutput(Vibrator vibrator, Consumer<VibrationEffect> effectSink) {
@@ -25,9 +27,27 @@ public final class AndroidVibratorOutput implements VibratorOutput {
         this.effectSink = Objects.requireNonNull(effectSink, "effectSink");
     }
 
+    private static Consumer<VibrationEffect> defaultSink(Vibrator vibrator) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            VibrationAttributes attrs = new VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_NOTIFICATION)
+                    .build();
+            return effect -> vibrator.vibrate(effect, attrs);
+        }
+        return vibrator::vibrate;
+    }
+
     @Override
     public void vibrate(long[] pattern) {
-        vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1));
+        VibrationEffect effect = VibrationEffect.createWaveform(pattern, -1);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            VibrationAttributes attrs = new VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_NOTIFICATION)
+                    .build();
+            vibrator.vibrate(effect, attrs);
+        } else {
+            vibrator.vibrate(effect);
+        }
     }
 
     @Override
@@ -74,29 +94,51 @@ public final class AndroidVibratorOutput implements VibratorOutput {
         switch (cue) {
             case DOUBLE_PULSE:
                 if (vibrator.areAllPrimitivesSupported(
+                        VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
                         VibrationEffect.Composition.PRIMITIVE_CLICK)) {
                     return VibrationEffect.startComposition()
-                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f)
-                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f, 60)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.45f)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.95f, 35)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f, 75)
                             .compose();
                 }
                 return null;
             case SINGLE_PULSE:
                 if (vibrator.areAllPrimitivesSupported(
-                        VibrationEffect.Composition.PRIMITIVE_TICK)) {
+                        VibrationEffect.Composition.PRIMITIVE_TICK,
+                        VibrationEffect.Composition.PRIMITIVE_CLICK)) {
                     return VibrationEffect.startComposition()
-                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 1.0f)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.65f)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.9f, 30)
                             .compose();
+                }
+                return null;
+            case SUSPEND_DETENT:
+                if (vibrator.areAllPrimitivesSupported(
+                        VibrationEffect.Composition.PRIMITIVE_CLICK,
+                        VibrationEffect.Composition.PRIMITIVE_QUICK_FALL)) {
+                    VibrationEffect.Composition comp = VibrationEffect.startComposition()
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.75f)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_FALL, 0.85f, 45);
+                    if (vibrator.areAllPrimitivesSupported(
+                            VibrationEffect.Composition.PRIMITIVE_LOW_TICK)) {
+                        comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.5f, 50);
+                    }
+                    return comp.compose();
                 }
                 return null;
             case LONG_BUZZ:
                 if (vibrator.areAllPrimitivesSupported(
                         VibrationEffect.Composition.PRIMITIVE_SLOW_RISE,
                         VibrationEffect.Composition.PRIMITIVE_THUD)) {
-                    return VibrationEffect.startComposition()
-                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_SLOW_RISE, 0.6f)
-                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 1.0f)
-                            .compose();
+                    VibrationEffect.Composition comp = VibrationEffect.startComposition()
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_SLOW_RISE, 0.55f)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 1.0f, 20);
+                    if (vibrator.areAllPrimitivesSupported(
+                            VibrationEffect.Composition.PRIMITIVE_LOW_TICK)) {
+                        comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.45f, 90);
+                    }
+                    return comp.compose();
                 }
                 return null;
             default:

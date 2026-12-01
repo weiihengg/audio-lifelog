@@ -185,19 +185,28 @@ public final class DebounceStateMachine {
             // Losing the mode's armed orientation (or its proximity state) is the lift signal;
             // losing stillness, light or lateral calm alone is not: a brief shadow or tap is not a
             // lift. Flipping to the other flat orientation is still a lift, in either mode.
-            boolean armedOrientation = mode == DeskTriggerMode.FACE_UP_DESK ? faceUp : faceDown;
+            boolean armedOrientation = mode == DeskTriggerMode.FACE_UP_OR_DOWN
+                    ? (faceDown || faceUp)
+                    : (mode == DeskTriggerMode.FACE_UP_DESK ? faceUp : faceDown);
             onPostureSignal(armedOrientation, true, recording);
         } else if (event instanceof ProximityEvent) {
             ProximityEvent proximity = (ProximityEvent) event;
             covered = proximity == ProximityEvent.COVERED;
             // Face-down rests against a surface; face-up needs an unblocked sensor.
-            onPostureSignal(mode == DeskTriggerMode.FACE_UP_DESK ? !covered : covered,
-                    true, recording);
+            boolean proximityOk;
+            if (mode == DeskTriggerMode.FACE_UP_OR_DOWN) {
+                proximityOk = faceDown ? covered : !covered;
+            } else {
+                proximityOk = mode == DeskTriggerMode.FACE_UP_DESK ? !covered : covered;
+            }
+            onPostureSignal(proximityOk, true, recording);
         } else if (event instanceof MotionVariance) {
             MotionVariance sample = (MotionVariance) event;
-            double varianceLimit = mode == DeskTriggerMode.FACE_UP_DESK
+            boolean useFaceUpBounds = mode == DeskTriggerMode.FACE_UP_DESK
+                    || (mode == DeskTriggerMode.FACE_UP_OR_DOWN && faceUp);
+            double varianceLimit = useFaceUpBounds
                     ? FACE_UP_VARIANCE_LIMIT : CalibrationThresholds.STILLNESS_VARIANCE_LIMIT;
-            double windowSeconds = mode == DeskTriggerMode.FACE_UP_DESK
+            double windowSeconds = useFaceUpBounds
                     ? FACE_UP_STILLNESS_WINDOW_SECONDS
                     : CalibrationThresholds.STILLNESS_WINDOW_SECONDS;
             still = sample.variance() < varianceLimit && sample.windowSeconds() >= windowSeconds;
@@ -310,6 +319,10 @@ public final class DebounceStateMachine {
         if (transitInhibitEnabled && inTransit) {
             return false;
         }
+        if (mode == DeskTriggerMode.FACE_UP_OR_DOWN) {
+            return (faceDown && covered && still)
+                    || (faceUp && lateralWithinLimit && !covered && lightAdequate && still);
+        }
         if (mode == DeskTriggerMode.FACE_UP_DESK) {
             return faceUp && lateralWithinLimit && !covered && lightAdequate && still;
         }
@@ -327,6 +340,7 @@ public final class DebounceStateMachine {
         clearTrigger();
         recording.enter(State.SUSPENDED);
         recording.emit(new Effect.RecorderCommandEmitted(RecorderCommand.PAUSE, currentSessionId));
+        recording.emit(new Effect.HapticCueEmitted(HapticCue.SUSPEND_DETENT));
     }
 
     private void resumeRecording(Recording recording) {
