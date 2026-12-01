@@ -105,6 +105,7 @@ public final class PostureSensorSampler implements SensorEventSource {
                 lateralAcceleration, ambientLux));
         accelerometerSeen = false;
         gravitySeen = false;
-        proximitySeen = false;
+        // Proximity is an on-change sensor on Android: keep the latest reading latched so
+        // continuous accelerometer/gravity streams continue feeding StillnessWindow.
     }
 }
