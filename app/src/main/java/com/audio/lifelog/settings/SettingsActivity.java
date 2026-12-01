@@ -3,9 +3,14 @@ package com.audio.lifelog.settings;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.os.Vibrator;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
@@ -19,7 +24,13 @@ import android.widget.TextView;
 
 import com.audio.lifelog.R;
 import com.audio.lifelog.LifelogForegroundService;
+import com.audio.lifelog.SensorListenerController;
+import com.audio.lifelog.haptics.AndroidVibratorOutput;
+import com.audio.lifelog.haptics.HapticCuePlayer;
 import com.audio.lifelog.haptics.UiHapticFeedback;
+import com.audio.lifelog.integration.LifelogStatusSnapshot;
+import com.audio.lifelog.integration.PostureSensorSampler;
+import com.audio.lifelog.integration.TriggerTestSession;
 import com.audio.lifelog.updates.LaunchUpdateCheck;
 import com.audio.lifelog.permissions.PermissionChecks;
 import com.audio.lifelog.wifi.WifiSsidReader;
@@ -102,6 +113,15 @@ public final class SettingsActivity extends Activity {
 
         render(repository.load());
         attachListeners();
+        View testTrigger = findViewById(R.id.test_trigger_button);
+        if (testTrigger != null) {
+            testTrigger.setOnClickListener(v -> {
+                if (haptics != null) {
+                    haptics.performClick();
+                }
+                openTriggerTestDialog();
+            });
+        }
     }
 
     private void render(Settings settings) {
@@ -219,6 +239,76 @@ public final class SettingsActivity extends Activity {
         workstationHost.addTextChangedListener(onText);
         workstationPort.addTextChangedListener(onText);
         preSharedToken.addTextChangedListener(onText);
+    }
+
+    private void openTriggerTestDialog() {
+        DeskTriggerMode mode = deskModeFrom(deskMode.getSelectedItemPosition());
+        PostureSensorSampler sampler = new PostureSensorSampler(
+                SystemClock.elapsedRealtimeNanos(), SystemClock::elapsedRealtimeNanos);
+        Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+        HapticCuePlayer cuePlayer = (vibrator != null && vibrator.hasVibrator())
+                ? new HapticCuePlayer(new AndroidVibratorOutput(vibrator))
+                : new HapticCuePlayer(pattern -> { });
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Testing Trigger & Sensors")
+                .setMessage("Place your phone flat on a desk and keep it still...\n\n"
+                        + "Posture: Waiting\nStillness: 0.0 / 3.0s")
+                .setNegativeButton("Close", null)
+                .create();
+
+        TriggerTestSession session = new TriggerTestSession(mode, sampler, cuePlayer, snapshot ->
+                runOnUiThread(() -> {
+                    if (!dialog.isShowing()) {
+                        return;
+                    }
+                    if (snapshot.state() == com.audio.lifelog.debounce.State.RECORDING) {
+                        dialog.setTitle("✓ System Working");
+                        dialog.setMessage("Trigger verified (" + snapshot.postureLabel()
+                                + ").\n\nNo audio file was saved (dry-run test).");
+                    } else {
+                        dialog.setMessage(formatTestStatus(snapshot));
+                    }
+                }));
+
+        SensorListenerController testSensors = new SensorListenerController(this, event -> {
+            long ts = event.timestamp;
+            switch (event.sensor.getType()) {
+                case Sensor.TYPE_ACCELEROMETER:
+                    sampler.onAccelerometer(event.values, ts);
+                    break;
+                case Sensor.TYPE_GRAVITY:
+                    sampler.onGravity(event.values, ts);
+                    break;
+                case Sensor.TYPE_PROXIMITY:
+                    sampler.onProximity(event.values, ts);
+                    break;
+                case Sensor.TYPE_LIGHT:
+                    sampler.onLight(event.values);
+                    break;
+                default:
+                    return;
+            }
+            if (!session.isPassed()) {
+                session.pump();
+            }
+        });
+
+        dialog.setOnDismissListener(d -> testSensors.setArmed(false));
+        dialog.show();
+        testSensors.setArmed(true);
+    }
+
+    private static String formatTestStatus(LifelogStatusSnapshot snapshot) {
+        String stillness = snapshot.stillnessReady()
+                ? "✓ Ready"
+                : String.format(java.util.Locale.US, "%.1f / %.1fs",
+                        Math.min(snapshot.stillnessSeconds(),
+                                snapshot.stillnessRequiredSeconds()),
+                        snapshot.stillnessRequiredSeconds());
+        return "Place your phone flat on a desk and keep it still...\n\n"
+                + "Posture: " + (snapshot.postureReady() ? "✓ " : "") + snapshot.postureLabel()
+                + "\nStillness: " + stillness;
     }
 
     private static int deskModeIndex(DeskTriggerMode mode) {

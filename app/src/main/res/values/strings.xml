@@ -106,6 +106,7 @@
     <string name="privacy_trust_badge">Sandboxed · Local Ingestion Only · 0 Cloud Telemetry</string>
     <string name="mic_standby_caption">Microphone inactive until desk trigger conditions are met</string>
     <string name="main_header_title">Audio-Lifelog</string>
+    <string name="settings_test_trigger">Test Trigger &amp; Sensors</string>
     <string name="settings_section_posture">Detection Posture</string>
     <string name="settings_section_wifi">Location &amp; Wi-Fi</string>
     <string name="settings_section_sync">Sync &amp; Storage</string>
