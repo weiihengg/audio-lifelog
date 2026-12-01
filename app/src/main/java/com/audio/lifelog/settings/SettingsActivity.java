@@ -105,7 +105,7 @@ public final class SettingsActivity extends Activity {
     }
 
     private void render(Settings settings) {
-        deskMode.setSelection(settings.deskTriggerMode() == DeskTriggerMode.FACE_UP_DESK ? 1 : 0);
+        deskMode.setSelection(deskModeIndex(settings.deskTriggerMode()));
         wifiFilter.setChecked(settings.wifiFilterEnabled());
         wifiAutoArm.setChecked(settings.wifiAutoArmOnRejoin());
         allowedSsids.setText(String.join(", ", settings.allowedSsids()));
@@ -221,12 +221,35 @@ public final class SettingsActivity extends Activity {
         preSharedToken.addTextChangedListener(onText);
     }
 
+    private static int deskModeIndex(DeskTriggerMode mode) {
+        switch (mode) {
+            case FACE_DOWN_ONLY:
+                return 1;
+            case FACE_UP_DESK:
+                return 2;
+            case FACE_UP_OR_DOWN:
+            default:
+                return 0;
+        }
+    }
+
+    private static DeskTriggerMode deskModeFrom(int position) {
+        switch (position) {
+            case 1:
+                return DeskTriggerMode.FACE_DOWN_ONLY;
+            case 2:
+                return DeskTriggerMode.FACE_UP_DESK;
+            case 0:
+            default:
+                return DeskTriggerMode.FACE_UP_OR_DOWN;
+        }
+    }
+
     /** Commits the whole snapshot in one transaction; the repository is the only owner. */
     private void saveFromViews() {
         Settings current = repository.load();
         Settings.Builder builder = current.toBuilder()
-                .deskTriggerMode(deskMode.getSelectedItemPosition() == 1
-                        ? DeskTriggerMode.FACE_UP_DESK : DeskTriggerMode.FACE_DOWN_ONLY)
+                .deskTriggerMode(deskModeFrom(deskMode.getSelectedItemPosition()))
                 .wifiFilterEnabled(wifiFilterEffective())
                 .wifiAutoArmOnRejoin(wifiFilterEffective() && wifiAutoArm.isChecked())
                 .allowedSsids(parseSsids(allowedSsids.getText().toString()))

@@ -32,7 +32,7 @@ public class AcceptanceZeroBloatTest {
     public void freshDefaults_areTheZeroBloatConfiguration() throws Exception {
         Path root = AcceptanceArtifacts.v003Root(fallback.getRoot().toPath());
         Settings settings = Settings.defaults();
-        assertEquals(DeskTriggerMode.FACE_DOWN_ONLY, settings.deskTriggerMode());
+        assertEquals(DeskTriggerMode.FACE_UP_OR_DOWN, settings.deskTriggerMode());
         assertFalse(settings.wifiFilterEnabled());
         assertTrue(settings.allowedSsids().isEmpty());
         assertFalse(settings.transitInhibitEnabled());

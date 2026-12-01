@@ -10,7 +10,7 @@ import java.util.Objects;
  */
 public final class Settings {
     private static final Settings DEFAULTS = new Settings(
-            DeskTriggerMode.FACE_DOWN_ONLY,
+            DeskTriggerMode.FACE_UP_OR_DOWN,
             false,
             Collections.emptyList(),
             false,

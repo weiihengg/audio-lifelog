@@ -51,8 +51,10 @@ public class FaceUpSettingsWiringTest {
     }
 
     @Test
-    public void defaultSettings_faceUpReadingsNeverStartRecording() {
-        Rig rig = rig(Settings.defaults());
+    public void faceDownOnlySettings_faceUpReadingsNeverStartRecording() {
+        Rig rig = rig(Settings.defaults().toBuilder()
+                .deskTriggerMode(DeskTriggerMode.FACE_DOWN_ONLY)
+                .build());
 
         rig.feedFaceUp(0.0, 4.0);
 
@@ -83,7 +85,9 @@ public class FaceUpSettingsWiringTest {
 
     @Test
     public void changingOnlyTheModeInSettings_flipsTheSameSensorFeedFromIdleToRecording() {
-        Settings off = Settings.defaults();
+        Settings off = Settings.defaults().toBuilder()
+                .deskTriggerMode(DeskTriggerMode.FACE_DOWN_ONLY)
+                .build();
         Rig offRig = rig(off);
         offRig.feedFaceUp(0.0, 4.0);
         assertEquals(State.IDLE, offRig.runtime.state());
