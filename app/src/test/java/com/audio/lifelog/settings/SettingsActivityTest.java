@@ -200,6 +200,22 @@ public class SettingsActivityTest {
         assertEquals(expected.autoCheckUpdatesOnLaunch(), actual.autoCheckUpdatesOnLaunch());
     }
 
+    @Test
+    public void testTriggerButton_opensDryRunDiagnosticDialog() {
+        Activity activity = Robolectric.buildActivity(SettingsActivity.class)
+                .create().start().resume().get();
+        android.view.View button = activity.findViewById(R.id.test_trigger_button);
+        assertEquals(android.view.View.VISIBLE, button.getVisibility());
+
+        button.performClick();
+
+        android.app.AlertDialog dialog =
+                org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        org.junit.Assert.assertNotNull("Test Trigger dialog should open", dialog);
+        org.junit.Assert.assertTrue(dialog.isShowing());
+        dialog.dismiss();
+    }
+
     private static CompoundButton box(Activity activity, int id) {
         return (CompoundButton) activity.findViewById(id);
     }
