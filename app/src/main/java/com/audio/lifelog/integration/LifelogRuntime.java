@@ -11,6 +11,7 @@ import com.audio.lifelog.debounce.SessionMetadata;
 import com.audio.lifelog.debounce.State;
 import com.audio.lifelog.debounce.TimerTick;
 import com.audio.lifelog.debounce.Transition;
+import com.audio.lifelog.events.TriggerEventStore;
 import com.audio.lifelog.focus.FocusDecisionSink;
 import com.audio.lifelog.focus.FocusOutcome;
 import com.audio.lifelog.haptics.HapticCuePlayer;
@@ -49,6 +50,7 @@ public final class LifelogRuntime implements FocusDecisionSink {
     private final AudioCaptureCoordinator audio;
     private final HapticCuePlayer haptics;
     private final Consumer<State> stateSink;
+    private final TriggerEventStore eventStore;
 
     private SessionMetadata lastFinalizedSession;
 
@@ -74,12 +76,19 @@ public final class LifelogRuntime implements FocusDecisionSink {
      */
     public LifelogRuntime(Settings settings, DebounceStateMachine machine, SensorEventSource source,
             AudioCaptureCoordinator audio, HapticCuePlayer haptics, Consumer<State> stateSink) {
+        this(settings, machine, source, audio, haptics, stateSink, null);
+    }
+
+    public LifelogRuntime(Settings settings, DebounceStateMachine machine, SensorEventSource source,
+            AudioCaptureCoordinator audio, HapticCuePlayer haptics, Consumer<State> stateSink,
+            TriggerEventStore eventStore) {
         this.settings = Objects.requireNonNull(settings, "settings");
         this.machine = Objects.requireNonNull(machine, "machine");
         this.fusion = new SensorFusionAdapter(source, machine, settings.deskTriggerMode());
         this.audio = Objects.requireNonNull(audio, "audio");
         this.haptics = Objects.requireNonNull(haptics, "haptics");
         this.stateSink = Objects.requireNonNull(stateSink, "stateSink");
+        this.eventStore = eventStore;
     }
 
     /**
@@ -172,6 +181,16 @@ public final class LifelogRuntime implements FocusDecisionSink {
     }
 
     private void apply(Transition transition) {
+        if (eventStore != null) {
+            if (transition.fromState() != transition.toState()) {
+                eventStore.recordTransition(
+                        transition.fromState(), transition.toState(), transition.detail());
+            } else if (transition.toState() == State.IDLE
+                    && transition.guardRejection() != null) {
+                eventStore.recordGuardRejection(
+                        transition.guardRejection(), State.IDLE, transition.guardDetail());
+            }
+        }
         for (Effect effect : transition.effects()) {
             if (effect instanceof Effect.RecorderCommandEmitted) {
                 Effect.RecorderCommandEmitted command = (Effect.RecorderCommandEmitted) effect;

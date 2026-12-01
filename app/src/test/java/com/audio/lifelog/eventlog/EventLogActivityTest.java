@@ -169,7 +169,8 @@ public class EventLogActivityTest {
         assertTrue(oldest, oldest.contains("Disarmed → Idle"));
         assertTrue(oldest, oldest.contains("State changed"));
 
-        assertTrue("every row carries a UTC timestamp", newest.matches("(?s).*Z.*"));
+        assertTrue("every row carries a human-readable local timestamp",
+                newest.matches("(?s).*\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}.*"));
         assertTrue("newest row must sort before the oldest one",
                 newest.compareTo(oldest) > 0);
     }

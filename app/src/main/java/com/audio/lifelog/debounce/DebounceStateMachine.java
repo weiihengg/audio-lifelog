@@ -1,6 +1,7 @@
 package com.audio.lifelog.debounce;
 
 import com.audio.lifelog.calibration.CalibrationThresholds;
+import com.audio.lifelog.events.GuardReason;
 import com.audio.lifelog.settings.DeskTriggerMode;
 import com.audio.lifelog.settings.Settings;
 
@@ -161,6 +162,7 @@ public final class DebounceStateMachine {
         if (event instanceof ArmEvent) {
             if (state == State.DISARMED) {
                 recording.enter(State.IDLE);
+                recording.detail("Armed (" + modeLabel(mode) + ")");
             }
         } else if (event instanceof DisarmEvent) {
             // Disarming is defined here, once, for every caller (Activity, tile, service):
@@ -170,6 +172,7 @@ public final class DebounceStateMachine {
                     finalizeSession(recording, State.DISARMED);
                 } else {
                     recording.enter(State.DISARMED);
+                    recording.detail("Disarmed");
                     clearSession();
                 }
             }
@@ -225,7 +228,11 @@ public final class DebounceStateMachine {
                 // still looks flat (bag, cupholder, pocket). A repeated event while already
                 // suspended only refreshes the classification; it must not restart the window.
                 if (nowInTransit && state == State.RECORDING) {
-                    suspendRecording(recording, false);
+                    suspendRecording(recording, false, "Transit detected");
+                }
+                if (nowInTransit && state == State.IDLE) {
+                    recording.guardRejection(GuardReason.TRANSIT_DETECTED,
+                            "Activity: " + activity.kind().name());
                 }
                 inTransit = nowInTransit;
             }
@@ -245,9 +252,12 @@ public final class DebounceStateMachine {
                     // app disarms, an active session follows the same PAUSE/finalize window as a
                     // lift. A session already suspended stays suspended until the window expires.
                     if (state == State.RECORDING) {
-                        suspendRecording(recording, false);
+                        suspendRecording(recording, false, "Wi-Fi network not allowed");
                     } else if (state == State.IDLE) {
                         recording.enter(State.DISARMED);
+                        recording.detail("Disarmed (Wi-Fi left whitelist)");
+                        recording.guardRejection(GuardReason.WIFI_NOT_ALLOWED,
+                                network.isConnected() ? network.ssid() : "disconnected");
                         clearSession();
                     }
                 } else {
@@ -330,6 +340,11 @@ public final class DebounceStateMachine {
     }
 
     private void suspendRecording(Recording recording, boolean fromFocus) {
+        suspendRecording(recording, fromFocus,
+                fromFocus ? "Audio focus / call interruption" : "Phone lifted / posture lost");
+    }
+
+    private void suspendRecording(Recording recording, boolean fromFocus, String reason) {
         recordedSeconds += nowSeconds - segmentStartSecond;
         pauseCount++;
         suspendedAtSecond = nowSeconds;
@@ -339,14 +354,19 @@ public final class DebounceStateMachine {
         // gain resumes through the dedicated focusSuspended flag instead of that latch.
         clearTrigger();
         recording.enter(State.SUSPENDED);
+        recording.detail("Paused: " + reason);
         recording.emit(new Effect.RecorderCommandEmitted(RecorderCommand.PAUSE, currentSessionId));
         recording.emit(new Effect.HapticCueEmitted(HapticCue.SUSPEND_DETENT));
     }
 
     private void resumeRecording(Recording recording) {
+        boolean wasFocus = focusSuspended;
         focusSuspended = false;
         segmentStartSecond = nowSeconds;
         recording.enter(State.RECORDING);
+        recording.detail(wasFocus
+                ? "Resumed: Audio focus returned"
+                : "Resumed: " + (faceDown ? "Face-down on desk" : "Face-up on desk"));
         recording.emit(new Effect.RecorderCommandEmitted(RecorderCommand.RESUME, currentSessionId));
         recording.emit(new Effect.HapticCueEmitted(HapticCue.SINGLE_PULSE));
     }
@@ -365,6 +385,8 @@ public final class DebounceStateMachine {
         recording.emit(new Effect.HapticCueEmitted(HapticCue.LONG_BUZZ));
         recording.emit(new Effect.MetadataWritten(metadata));
         recording.enter(afterFinalize);
+        recording.detail("Finalized " + currentSessionId + " (" + recordedSeconds
+                + "s recorded, " + pauseCount + (pauseCount == 1 ? " pause)" : " pauses)"));
         // The session boundary also resets the last activity classification: a source that goes
         // quiet after a trip must not leave the next desk session blocked. A producer that is
         // still in transit re-asserts its classification and re-latches the guard.
@@ -379,8 +401,21 @@ public final class DebounceStateMachine {
         recordedSeconds = 0;
         pauseCount = 0;
         recording.enter(State.RECORDING);
+        recording.detail("Triggered: " + (faceDown ? "Face-down on desk" : "Face-up on desk"));
         recording.emit(new Effect.RecorderCommandEmitted(RecorderCommand.START, currentSessionId));
         recording.emit(new Effect.HapticCueEmitted(HapticCue.DOUBLE_PULSE));
+    }
+
+    private static String modeLabel(DeskTriggerMode mode) {
+        switch (mode) {
+            case FACE_DOWN_ONLY:
+                return "Face-Down Only";
+            case FACE_UP_DESK:
+                return "Face-Up Desk";
+            case FACE_UP_OR_DOWN:
+            default:
+                return "Face-Up or Face-Down";
+        }
     }
 
     private void clearTrigger() {
@@ -405,6 +440,9 @@ public final class DebounceStateMachine {
         private final State from;
         private final List<State> visited = new ArrayList<>();
         private final List<Effect> effects = new ArrayList<>();
+        private String detail;
+        private GuardReason guardRejection;
+        private String guardDetail;
 
         Recording(State from) {
             this.from = from;
@@ -419,8 +457,18 @@ public final class DebounceStateMachine {
             effects.add(effect);
         }
 
+        void detail(String value) {
+            this.detail = value;
+        }
+
+        void guardRejection(GuardReason reason, String details) {
+            this.guardRejection = reason;
+            this.guardDetail = details;
+        }
+
         Transition finish(State currentState) {
-            return new Transition(from, currentState, visited, effects);
+            return new Transition(from, currentState, visited, effects,
+                    detail, guardRejection, guardDetail);
         }
     }
 }
