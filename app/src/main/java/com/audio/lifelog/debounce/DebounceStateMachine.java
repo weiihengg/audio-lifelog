@@ -2,6 +2,7 @@ package com.audio.lifelog.debounce;
 
 import com.audio.lifelog.calibration.CalibrationThresholds;
 import com.audio.lifelog.events.GuardReason;
+import com.audio.lifelog.integration.LifelogStatusSnapshot;
 import com.audio.lifelog.settings.DeskTriggerMode;
 import com.audio.lifelog.settings.Settings;
 
@@ -129,6 +130,41 @@ public final class DebounceStateMachine {
 
     public State state() {
         return state;
+    }
+
+    /** Builds an immutable status snapshot for live UI & notification observability. */
+    public LifelogStatusSnapshot statusSnapshot(double stillnessSeconds,
+            double stillnessRequiredSeconds) {
+        String postureLabel;
+        boolean postureReady;
+        if (faceDown && covered) {
+            postureLabel = "Face-down";
+            postureReady = mode != DeskTriggerMode.FACE_UP_DESK;
+        } else if (faceUp && !covered && lightAdequate && lateralWithinLimit) {
+            postureLabel = "Face-up";
+            postureReady = mode != DeskTriggerMode.FACE_DOWN_ONLY;
+        } else if (faceUp && !covered) {
+            postureLabel = lightAdequate ? "Face-up" : "Face-up (low light)";
+            postureReady = false;
+        } else if (faceDown) {
+            postureLabel = "Face-down (uncovered)";
+            postureReady = false;
+        } else {
+            postureLabel = "Lifted / Waiting";
+            postureReady = false;
+        }
+        return new LifelogStatusSnapshot(
+                state,
+                mode,
+                wifiFilterEnabled,
+                networkAllowed,
+                transitInhibitEnabled,
+                inTransit,
+                postureLabel,
+                postureReady,
+                still,
+                stillnessSeconds,
+                stillnessRequiredSeconds);
     }
 
     /** Null unless a capture session is currently open (recording or suspended). */

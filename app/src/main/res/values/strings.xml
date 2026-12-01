@@ -3,11 +3,13 @@
     <string name="app_name">Audio Lifelog</string>
     <string name="status_disarmed">Disarmed — microphone permission not yet used</string>
     <string name="status_armed">Armed — foreground service running with microphone type</string>
+    <string name="status_recording">Recording — capturing ambient audio</string>
+    <string name="status_suspended">Suspended — paused on movement</string>
     <string name="status_denied">RECORD_AUDIO denied — service remains disarmed</string>
     <string name="status_ready">RECORD_AUDIO granted — press Arm service</string>
     <string name="status_permission_requested">Waiting for RECORD_AUDIO permission…</string>
     <string name="status_notifications_denied">Notifications denied — enable them in Settings to arm (a persistent notification is required)</string>
-    <string name="notification_armed">Armed — waiting for face-down placement</string>
+    <string name="notification_armed">Armed — waiting for desk placement</string>
     <string name="notification_recording">Recording — audio session in progress</string>
     <string name="notification_suspended">Recording paused — replace the phone before the chosen pause window expires</string>
     <string name="notification_disarmed">Disarmed — sensors off</string>

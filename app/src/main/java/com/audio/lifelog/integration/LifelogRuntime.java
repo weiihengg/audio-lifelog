@@ -180,6 +180,12 @@ public final class LifelogRuntime implements FocusDecisionSink {
         return lastFinalizedSession;
     }
 
+    public synchronized LifelogStatusSnapshot statusSnapshot() {
+        return machine.statusSnapshot(
+                fusion.stillnessSpanSeconds(),
+                fusion.stillnessRequiredSeconds());
+    }
+
     private void apply(Transition transition) {
         if (eventStore != null) {
             if (transition.fromState() != transition.toState()) {
