@@ -7,8 +7,11 @@ import com.audio.lifelog.events.GuardReason;
 import com.audio.lifelog.events.Interruption;
 
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 
 /**
@@ -22,15 +25,26 @@ import java.util.Objects;
  * and never invents an entry to fill a gap.
  */
 public final class EventLogFormatter {
+    private static final DateTimeFormatter LOCAL_SECOND =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss z", Locale.US);
+    private static final DateTimeFormatter LOCAL_MILLIS =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS z", Locale.US);
+
     private final int maxEntries;
     private final long maxAgeDays;
+    private final ZoneId zone;
 
     public EventLogFormatter(int maxEntries, long maxAgeDays) {
+        this(maxEntries, maxAgeDays, ZoneId.systemDefault());
+    }
+
+    public EventLogFormatter(int maxEntries, long maxAgeDays, ZoneId zone) {
         if (maxEntries <= 0 || maxAgeDays <= 0) {
             throw new IllegalArgumentException("bounds must be positive");
         }
         this.maxEntries = maxEntries;
         this.maxAgeDays = maxAgeDays;
+        this.zone = Objects.requireNonNull(zone, "zone");
     }
 
     /** The same entries the store returned (oldest-first) become rows newest-first. */
@@ -46,7 +60,8 @@ public final class EventLogFormatter {
     /** A readable full timeline in exactly the order the viewer shows it. */
     public String exportText(List<EventEntry> fileOrder) {
         StringBuilder text = new StringBuilder();
-        text.append("Audio Lifelog event log (UTC) — newest first").append('\n');
+        text.append("Audio Lifelog event log (Local time: ").append(zone.getId())
+                .append(") — newest first").append('\n');
         text.append("Retention: ").append(retention()).append('\n');
         text.append("Events in this export: ").append(fileOrder.size()).append('\n');
         text.append('\n');
@@ -86,8 +101,11 @@ public final class EventLogFormatter {
         }
     }
 
-    private static EventRow rowFor(EventEntry entry) {
-        String timestamp = Instant.ofEpochMilli(entry.timestampUtc()).toString();
+    private EventRow rowFor(EventEntry entry) {
+        Instant instant = Instant.ofEpochMilli(entry.timestampUtc());
+        DateTimeFormatter fmt = (entry.timestampUtc() % 1000L == 0L ? LOCAL_SECOND : LOCAL_MILLIS)
+                .withZone(zone);
+        String timestamp = fmt.format(instant);
         return new EventRow(timestamp, typeLabel(entry), stateLabel(entry),
                 reasonLabel(entry), detailLabel(entry));
     }

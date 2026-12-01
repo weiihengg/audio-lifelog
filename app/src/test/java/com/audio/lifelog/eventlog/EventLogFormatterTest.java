@@ -13,6 +13,8 @@ import com.audio.lifelog.events.Interruption;
 import org.junit.Test;
 
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -25,7 +27,7 @@ public class EventLogFormatterTest {
     private static final long T2 = T0 + 2_000L;
     private static final long T3 = T0 + 3_000L;
 
-    private final EventLogFormatter formatter = new EventLogFormatter(2000, 7);
+    private final EventLogFormatter formatter = new EventLogFormatter(2000, 7, ZoneOffset.UTC);
 
     private static EventEntry entry(long time, EventType type, State from, State to,
             String reason, Integer battery, String details) {
@@ -44,15 +46,18 @@ public class EventLogFormatterTest {
         List<EventRow> rows = formatter.rows(fileOrder);
 
         assertEquals(3, rows.size());
-        assertEquals("2026-11-25T10:15:32Z", rows.get(0).timestampLabel());
+        assertTrue(rows.get(0).timestampLabel(),
+                rows.get(0).timestampLabel().startsWith("2026-11-25 10:15:32"));
         assertEquals("Audio interrupted", rows.get(0).typeLabel());
         assertEquals("Phone call started", rows.get(0).reasonLabel());
-        assertEquals("2026-11-25T10:15:31Z", rows.get(1).timestampLabel());
+        assertTrue(rows.get(1).timestampLabel(),
+                rows.get(1).timestampLabel().startsWith("2026-11-25 10:15:31"));
         assertEquals("Recording blocked", rows.get(1).typeLabel());
         assertEquals("While Idle", rows.get(1).stateChangeLabel());
         assertEquals("Ambient light too low", rows.get(1).reasonLabel());
         assertEquals("desk surface", rows.get(1).detailLabel());
-        assertEquals("2026-11-25T10:15:30Z", rows.get(2).timestampLabel());
+        assertTrue(rows.get(2).timestampLabel(),
+                rows.get(2).timestampLabel().startsWith("2026-11-25 10:15:30"));
         assertEquals("State changed", rows.get(2).typeLabel());
         assertEquals("Disarmed → Idle", rows.get(2).stateChangeLabel());
     }
@@ -99,8 +104,19 @@ public class EventLogFormatterTest {
                 entry(base + 1, EventType.STATE_TRANSITION, State.IDLE, State.RECORDING,
                         null, null, null)));
 
-        assertEquals("2026-11-25T10:15:30.001Z", rows.get(0).timestampLabel());
-        assertEquals("2026-11-25T10:15:30Z", rows.get(1).timestampLabel());
+        assertTrue(rows.get(0).timestampLabel(),
+                rows.get(0).timestampLabel().startsWith("2026-11-25 10:15:30.001"));
+        assertTrue(rows.get(1).timestampLabel(),
+                rows.get(1).timestampLabel().startsWith("2026-11-25 10:15:30"));
+    }
+
+    @Test
+    public void localTimezoneFormatting_convertsUtcToDeviceZone() {
+        EventLogFormatter klFormatter = new EventLogFormatter(2000, 7, ZoneId.of("Asia/Kuala_Lumpur"));
+        List<EventRow> rows = klFormatter.rows(Collections.singletonList(
+                entry(T0, EventType.STATE_TRANSITION, State.DISARMED, State.IDLE, null, null, null)));
+        assertTrue(rows.get(0).timestampLabel(),
+                rows.get(0).timestampLabel().startsWith("2026-11-25 18:15:30"));
     }
 
     @Test
@@ -126,7 +142,7 @@ public class EventLogFormatterTest {
         List<EventRow> rows = formatter.rows(fileOrder);
         String text = formatter.exportText(fileOrder);
 
-        assertTrue(text, text.contains("Audio Lifelog event log (UTC)"));
+        assertTrue(text, text.contains("Audio Lifelog event log (Local time:"));
         assertTrue(text, text.contains("Events in this export: 4"));
         int cursor = 0;
         for (EventRow row : rows) {
@@ -141,8 +157,8 @@ public class EventLogFormatterTest {
             cursor = at + row.timestampLabel().length();
         }
         assertTrue("oldest event must not lead the export",
-                text.indexOf("2026-11-25T10:15:33Z")
-                        < text.indexOf("2026-11-25T10:15:30Z"));
+                text.indexOf("2026-11-25 10:15:33")
+                        < text.indexOf("2026-11-25 10:15:30"));
     }
 
     @Test

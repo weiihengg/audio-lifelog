@@ -1,5 +1,7 @@
 package com.audio.lifelog.debounce;
 
+import com.audio.lifelog.events.GuardReason;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -10,12 +12,23 @@ public final class Transition {
     private final State toState;
     private final List<State> statesVisited;
     private final List<Effect> effects;
+    private final String detail;
+    private final GuardReason guardRejection;
+    private final String guardDetail;
 
     Transition(State fromState, State toState, List<State> statesVisited, List<Effect> effects) {
+        this(fromState, toState, statesVisited, effects, null, null, null);
+    }
+
+    Transition(State fromState, State toState, List<State> statesVisited, List<Effect> effects,
+            String detail, GuardReason guardRejection, String guardDetail) {
         this.fromState = fromState;
         this.toState = toState;
         this.statesVisited = Collections.unmodifiableList(new ArrayList<>(statesVisited));
         this.effects = Collections.unmodifiableList(new ArrayList<>(effects));
+        this.detail = detail;
+        this.guardRejection = guardRejection;
+        this.guardDetail = guardDetail;
     }
 
     public State fromState() {
@@ -24,6 +37,18 @@ public final class Transition {
 
     public State toState() {
         return toState;
+    }
+
+    public String detail() {
+        return detail;
+    }
+
+    public GuardReason guardRejection() {
+        return guardRejection;
+    }
+
+    public String guardDetail() {
+        return guardDetail;
     }
 
     /** States entered while handling this event, in order, excluding the origin state. */

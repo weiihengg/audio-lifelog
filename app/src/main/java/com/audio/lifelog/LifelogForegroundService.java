@@ -225,7 +225,8 @@ public final class LifelogForegroundService extends Service {
                     }
                     syncWifiObserver(state != State.DISARMED);
                     refreshNotification();
-                });
+                },
+                eventStore);
     }
 
     /**
