@@ -192,6 +192,31 @@ public class SensorFusionAdapterTest {
         assertEquals(Arrays.asList(HapticCue.SUSPEND_DETENT), allCues(afterLift));
     }
 
+    @Test
+    public void realDeviceJitter_faceUpPlacement_reachesStillnessAndStartsRecording() {
+        List<SensorReading> queue = new java.util.ArrayList<>();
+        SensorEventSource source = () -> {
+            List<SensorReading> batch = new java.util.ArrayList<>(queue);
+            queue.clear();
+            return batch;
+        };
+        com.audio.lifelog.settings.DeskTriggerMode mode =
+                com.audio.lifelog.settings.DeskTriggerMode.FACE_UP_OR_DOWN;
+        DebounceStateMachine machine = new DebounceStateMachine(30, mode);
+        machine.onEvent(ArmEvent.ARM);
+        SensorFusionAdapter adapter = new SensorFusionAdapter(source, machine, mode);
+
+        // Simulate ~205ms Android SENSOR_DELAY_NORMAL samples: without a retention margin,
+        // t0=0.0 is evicted at t=4.100, leaving span=3.895 (< 4.0) forever.
+        for (int i = 0; i <= 30; i++) {
+            double t = i * 0.205;
+            queue.add(SensorReading.at(t, 9.81, 5.0, STILL_MAGNITUDE, 0.1, 150.0));
+            adapter.pump();
+        }
+
+        assertEquals(State.RECORDING, machine.state());
+    }
+
     // --- helpers -----------------------------------------------------------------------------
 
     private static SensorReading reading(double t, double gravityZ, double proximityCm,
