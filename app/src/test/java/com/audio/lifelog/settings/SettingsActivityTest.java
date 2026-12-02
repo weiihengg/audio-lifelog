@@ -216,6 +216,20 @@ public class SettingsActivityTest {
         dialog.dismiss();
     }
 
+    @Test
+    public void materialSwitchTrackTint_distinguishesCheckedFromUnchecked() {
+        Activity activity = Robolectric.buildActivity(SettingsActivity.class)
+                .create().start().resume().get();
+        com.google.android.material.materialswitch.MaterialSwitch toggle =
+                activity.findViewById(R.id.wifi_filter_toggle);
+        android.content.res.ColorStateList trackTint = toggle.getTrackTintList();
+        org.junit.Assert.assertNotNull(trackTint);
+        int unchecked = trackTint.getColorForState(new int[] {}, 0);
+        int checked = trackTint.getColorForState(new int[] {android.R.attr.state_checked}, 0);
+        org.junit.Assert.assertNotEquals(
+                "Unchecked and checked switch track colors must differ", unchecked, checked);
+    }
+
     private static CompoundButton box(Activity activity, int id) {
         return (CompoundButton) activity.findViewById(id);
     }

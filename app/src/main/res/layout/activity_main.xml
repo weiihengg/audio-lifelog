@@ -90,14 +90,14 @@
         </com.google.android.material.card.MaterialCardView>
     </FrameLayout>
 
-    <!-- Live Condition Checklist (visible when armed) -->
+    <!-- Live Condition Checklist -->
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/condition_checklist_card"
         style="@style/Widget.Lifelog.Card"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginBottom="14dp"
-        android:visibility="gone">
+        android:visibility="visible">
 
         <LinearLayout
             android:layout_width="match_parent"

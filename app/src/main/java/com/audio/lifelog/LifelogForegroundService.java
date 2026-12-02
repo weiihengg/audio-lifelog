@@ -44,6 +44,7 @@ import com.audio.lifelog.haptics.HapticCuePlayer;
 import com.audio.lifelog.haptics.VibratorOutput;
 import com.audio.lifelog.integration.LifelogRuntime;
 import com.audio.lifelog.integration.LifelogStatusBus;
+import com.audio.lifelog.integration.LifelogStatusSnapshot;
 import com.audio.lifelog.integration.PostureSensorSampler;
 import com.audio.lifelog.permissions.PermissionChecks;
 import com.audio.lifelog.settings.Settings;
@@ -299,6 +300,9 @@ public final class LifelogForegroundService extends Service {
             // The tile sends TOGGLE; the domain decides what that means from the current state.
             // The shared owner ticks the clock and disarms; its sink unregisters and refreshes.
             runtime.finalizeOpenSession(sampler.nowSeconds());
+            armedState.setArmed(false);
+            LifelogStatusBus.publish(
+                    LifelogStatusSnapshot.disarmed(runtime.settings().deskTriggerMode()));
             unregisterObservers();
             if (runtime.settings().wifiAutoArmEffective()) {
                 // Opt-in rejoin arming needs the ONE existing observer to stay live while

@@ -56,6 +56,6 @@
 
     <style name="Widget.Lifelog.Switch" parent="Widget.Material3.CompoundButton.MaterialSwitch">
         <item name="thumbTint">@color/lifelog_canvas</item>
-        <item name="trackTint">@color/lifelog_ink_primary</item>
+        <item name="trackTint">@color/selector_switch_track</item>
     </style>
 </resources>
