@@ -73,8 +73,12 @@ public final class MainActivity extends Activity {
                 haptics.performDestructiveWarning();
             }
             LifelogCommands.disarm(this);
-            statusText.setText(R.string.status_disarmed);
-            setStatusDotColor(R.color.lifelog_accent_disarmed);
+            new SharedPreferencesArmedStateStore(this).setArmed(false);
+            DeskTriggerMode mode = new SharedPreferencesSettingsRepository(this)
+                    .load().deskTriggerMode();
+            LifelogStatusSnapshot disarmed = LifelogStatusSnapshot.disarmed(mode);
+            LifelogStatusBus.publish(disarmed);
+            renderSnapshot(disarmed);
         });
         findViewById(R.id.dashboard_button).setOnClickListener(v -> {
             if (haptics != null) {
@@ -114,13 +118,13 @@ public final class MainActivity extends Activity {
         LaunchUpdateCheck.retryPendingInstall(this);
         LifelogStatusBus.addListener(statusListener);
         LifelogStatusSnapshot current = LifelogStatusBus.current();
-        if (current.state() == State.DISARMED
-                && new SharedPreferencesArmedStateStore(this).isArmed()) {
+        if (current.state() == State.DISARMED) {
+            // If no live service has published an armed state, ensure stale persisted flag is
+            // cleared so the UI never falsely shows Armed on a cold launch.
+            new SharedPreferencesArmedStateStore(this).setArmed(false);
             DeskTriggerMode mode = new SharedPreferencesSettingsRepository(this)
                     .load().deskTriggerMode();
-            current = new LifelogStatusSnapshot(
-                    State.IDLE, mode, false, true, false, false,
-                    "Waiting", false, false, 0.0, 3.0);
+            current = LifelogStatusSnapshot.disarmed(mode);
         }
         renderSnapshot(current);
     }
@@ -217,8 +221,13 @@ public final class MainActivity extends Activity {
                     haptics.performArmEscalation();
                 }
                 LifelogCommands.arm(this);
-                statusText.setText(R.string.status_armed);
-                setStatusDotColor(R.color.lifelog_accent_armed);
+                DeskTriggerMode mode = new SharedPreferencesSettingsRepository(this)
+                        .load().deskTriggerMode();
+                LifelogStatusSnapshot armed = new LifelogStatusSnapshot(
+                        State.IDLE, mode, false, true, false, false,
+                        "Waiting", false, false, 0.0, 3.0);
+                LifelogStatusBus.publish(armed);
+                renderSnapshot(armed);
                 break;
             default:
                 throw new IllegalStateException("Unhandled permission decision");
@@ -254,15 +263,30 @@ public final class MainActivity extends Activity {
                 setStatusDotColor(R.color.lifelog_accent_disarmed);
                 break;
         }
+        View armButton = findViewById(R.id.arm_button);
+        View stopButton = findViewById(R.id.stop_button);
+        boolean armed = snapshot.state() != State.DISARMED;
+        if (armButton != null) {
+            armButton.setEnabled(!armed);
+            armButton.setAlpha(armed ? 0.45f : 1.0f);
+        }
+        if (stopButton != null) {
+            stopButton.setEnabled(armed);
+            stopButton.setAlpha(armed ? 1.0f : 0.45f);
+        }
         if (modeCaption != null) {
-            modeCaption.setText(snapshot.state() == State.DISARMED
-                    ? getString(R.string.mic_standby_caption)
-                    : "Mode: " + modeLabel(snapshot.deskMode()));
+            modeCaption.setText(armed
+                    ? "Mode: " + modeLabel(snapshot.deskMode())
+                    : getString(R.string.mic_standby_caption));
         }
         if (conditionChecklistCard != null) {
-            boolean armed = snapshot.state() != State.DISARMED;
-            conditionChecklistCard.setVisibility(armed ? View.VISIBLE : View.GONE);
-            if (armed) {
+            conditionChecklistCard.setVisibility(View.VISIBLE);
+            if (!armed) {
+                checkWifiStatus.setText("Wi-Fi: Standby");
+                checkMotionStatus.setText("Motion: Standby");
+                checkPostureStatus.setText("Posture: Disarmed");
+                checkStillnessStatus.setText("Stillness: --");
+            } else {
                 checkWifiStatus.setText(!snapshot.wifiFilterEnabled()
                         ? "Wi-Fi: Off"
                         : (snapshot.wifiAllowed() ? "Wi-Fi: ✓ Allowed" : "Wi-Fi: ✗ Blocked"));

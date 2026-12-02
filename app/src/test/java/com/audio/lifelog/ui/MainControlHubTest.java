@@ -92,6 +92,7 @@ public class MainControlHubTest {
 
         LifelogStatusBus.publish(LifelogStatusSnapshot.disarmed(DeskTriggerMode.FACE_UP_OR_DOWN));
         assertEquals(activity.getString(R.string.status_disarmed), statusText.getText().toString());
-        assertEquals(View.GONE, checklist.getVisibility());
+        assertEquals(View.VISIBLE, checklist.getVisibility());
+        assertTrue(posture.getText().toString().contains("Disarmed"));
     }
 }
