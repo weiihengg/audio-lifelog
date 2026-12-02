@@ -95,4 +95,22 @@ public class MainControlHubTest {
         assertEquals(View.VISIBLE, checklist.getVisibility());
         assertTrue(posture.getText().toString().contains("Disarmed"));
     }
+
+    @Test
+    public void coldResumeWithStaleArmedFlag_clearsFlagAndDisablesStopButton() {
+        com.audio.lifelog.SharedPreferencesArmedStateStore store =
+                new com.audio.lifelog.SharedPreferencesArmedStateStore(
+                        RuntimeEnvironment.getApplication());
+        store.setArmed(true);
+        LifelogStatusBus.publish(LifelogStatusSnapshot.disarmed(DeskTriggerMode.FACE_UP_OR_DOWN));
+
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class)
+                .create().start().resume().get();
+
+        assertEquals(false, store.isArmed());
+        assertEquals(activity.getString(R.string.status_disarmed),
+                ((TextView) activity.findViewById(R.id.status_text)).getText().toString());
+        assertTrue(activity.findViewById(R.id.arm_button).isEnabled());
+        assertEquals(false, activity.findViewById(R.id.stop_button).isEnabled());
+    }
 }
