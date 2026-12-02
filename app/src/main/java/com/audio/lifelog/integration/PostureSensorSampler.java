@@ -26,6 +26,7 @@ public final class PostureSensorSampler implements SensorEventSource {
     private final long originNanos;
     private final LongSupplier nowNanos;
     private final Deque<SensorReading> pending = new ArrayDeque<>();
+    private Long sensorOriginNanos;
 
     private Double gravityZ;
     private Double proximityCm;
@@ -100,7 +101,10 @@ public final class PostureSensorSampler implements SensorEventSource {
         if (gravityZ == null || proximityCm == null || accelerationMagnitude == null) {
             return;
         }
-        double seconds = Math.max(0.0, (timestampNanos - originNanos) / 1_000_000_000.0);
+        if (sensorOriginNanos == null) {
+            sensorOriginNanos = (timestampNanos >= originNanos) ? originNanos : timestampNanos;
+        }
+        double seconds = Math.max(0.0, (timestampNanos - sensorOriginNanos) / 1_000_000_000.0);
         pending.addLast(SensorReading.at(seconds, gravityZ, proximityCm, accelerationMagnitude,
                 lateralAcceleration, ambientLux));
         accelerometerSeen = false;

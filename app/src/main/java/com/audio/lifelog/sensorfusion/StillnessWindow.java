@@ -21,7 +21,9 @@ final class StillnessWindow {
 
     void add(double timestampSeconds, double accelerationMagnitude) {
         samples.addLast(new Sample(timestampSeconds, accelerationMagnitude));
-        double cutoff = timestampSeconds - windowSeconds - EPSILON;
+        // Keep a 0.25s margin beyond windowSeconds so normal ~200ms sensor-period jitter cannot
+        // evict the anchor sample right before spanSeconds() reaches windowSeconds.
+        double cutoff = timestampSeconds - windowSeconds - 0.25 - EPSILON;
         while (!samples.isEmpty() && samples.peekFirst().timestampSeconds < cutoff) {
             samples.removeFirst();
         }
