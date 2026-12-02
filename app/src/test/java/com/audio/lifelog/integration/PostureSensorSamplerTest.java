@@ -98,4 +98,23 @@ public class PostureSensorSamplerTest {
 
         assertEquals(State.RECORDING, machine.state());
     }
+
+    @Test
+    public void sensorTimestampsFromDifferentClockBase_stillAdvanceReadingTimestamps() {
+        // Suppose originNanos was captured from elapsedRealtimeNanos (e.g. 5_000_000_000L),
+        // while HAL SensorEvent.timestamp uses a smaller clock base (e.g. 1_000_000_000L).
+        PostureSensorSampler sampler = new PostureSensorSampler(5_000_000_000L, () -> 5_000_000_000L);
+
+        sampler.onProximity(new float[] {0f}, 1_000_000_000L);
+        sampler.onGravity(new float[] {0f, 0f, -9.81f}, 1_000_000_000L);
+        sampler.onAccelerometer(new float[] {0f, 0f, 9.81f}, 1_000_000_000L);
+        List<SensorReading> first = sampler.read();
+
+        sampler.onGravity(new float[] {0f, 0f, -9.81f}, 4_500_000_000L);
+        sampler.onAccelerometer(new float[] {0f, 0f, 9.81f}, 4_500_000_000L);
+        List<SensorReading> second = sampler.read();
+
+        assertEquals(0.0, first.get(0).timestampSeconds(), 1e-6);
+        assertEquals(3.5, second.get(0).timestampSeconds(), 1e-6);
+    }
 }
