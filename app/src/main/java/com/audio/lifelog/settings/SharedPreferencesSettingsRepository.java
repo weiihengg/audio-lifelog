@@ -3,9 +3,14 @@ package com.audio.lifelog.settings;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.nio.charset.StandardCharsets;
+import java.time.DayOfWeek;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * SharedPreferences adapter for {@link SettingsRepository}. All fields are written in one editor
@@ -19,6 +24,7 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
     private static final String KEY_SSIDS = "allowed_ssids_csv";
     private static final String KEY_TRANSIT = "transit_inhibit_enabled";
     private static final String KEY_DEBOUNCE = "debounce_seconds";
+    private static final String KEY_LIFT_GRACE = "lift_grace_seconds";
     private static final String KEY_NIGHTLY_SYNC = "nightly_sync_enabled";
     private static final String KEY_WORKSTATION_AUTO = "workstation_auto_mdns";
     private static final String KEY_HOST = "workstation_host";
@@ -28,6 +34,7 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
     private static final String KEY_CHUNK = "chunk_duration_minutes";
     private static final String KEY_WIFI_AUTO_ARM = "wifi_auto_arm_on_rejoin";
     private static final String KEY_AUTO_UPDATE = "auto_check_updates_on_launch";
+    private static final String KEY_QUIET_SCHEDULES = "quiet_schedules_v1";
 
     private final SharedPreferences prefs;
 
@@ -57,8 +64,10 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
         }
         builder.allowedSsids(ssids);
         builder.transitInhibitEnabled(prefs.getBoolean(KEY_TRANSIT, false));
-        builder.debounceWindow(DebounceWindow.fromSeconds(
-                prefs.getLong(KEY_DEBOUNCE, DebounceWindow.SECONDS_30.seconds())));
+        long storedDebounce = prefs.getLong(KEY_DEBOUNCE, Settings.defaults().debounceSeconds());
+        builder.debounceSeconds(storedDebounce > 0 ? storedDebounce : Settings.defaults().debounceSeconds());
+        long storedLiftGrace = prefs.getLong(KEY_LIFT_GRACE, Settings.defaults().liftGraceSeconds());
+        builder.liftGraceSeconds(storedLiftGrace >= 0 ? storedLiftGrace : Settings.defaults().liftGraceSeconds());
         builder.nightlySyncEnabled(prefs.getBoolean(KEY_NIGHTLY_SYNC, true));
         boolean autoMdns = prefs.getBoolean(KEY_WORKSTATION_AUTO, true);
         if (autoMdns) {
@@ -88,6 +97,7 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
                 Settings.defaults().wifiAutoArmOnRejoin()));
         builder.autoCheckUpdatesOnLaunch(prefs.getBoolean(KEY_AUTO_UPDATE,
                 Settings.defaults().autoCheckUpdatesOnLaunch()));
+        builder.quietSchedules(decodeQuietSchedules(prefs.getString(KEY_QUIET_SCHEDULES, "")));
         return builder.build();
     }
 
@@ -100,7 +110,8 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
                 .putBoolean(KEY_WIFI_FILTER, settings.wifiFilterEnabled())
                 .putString(KEY_SSIDS, String.join("\n", settings.allowedSsids()))
                 .putBoolean(KEY_TRANSIT, settings.transitInhibitEnabled())
-                .putLong(KEY_DEBOUNCE, settings.debounceWindow().seconds())
+                .putLong(KEY_DEBOUNCE, settings.debounceSeconds())
+                .putLong(KEY_LIFT_GRACE, settings.liftGraceSeconds())
                 .putBoolean(KEY_NIGHTLY_SYNC, settings.nightlySyncEnabled())
                 .putBoolean(KEY_WORKSTATION_AUTO, workstation.autoMdns())
                 .putString(KEY_HOST, workstation.host())
@@ -109,9 +120,71 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
                 .putString(KEY_TOKEN, settings.preSharedToken())
                 .putInt(KEY_CHUNK, settings.chunkDurationMinutes())
                 .putBoolean(KEY_WIFI_AUTO_ARM, settings.wifiAutoArmOnRejoin())
-                .putBoolean(KEY_AUTO_UPDATE, settings.autoCheckUpdatesOnLaunch());
+                .putBoolean(KEY_AUTO_UPDATE, settings.autoCheckUpdatesOnLaunch())
+                .putString(KEY_QUIET_SCHEDULES, encodeQuietSchedules(settings.quietSchedules()));
         if (!editor.commit()) {
             throw new IllegalStateException("Failed to persist settings");
         }
+    }
+
+    private static String encodeQuietSchedules(List<QuietSchedule> schedules) {
+        if (schedules.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (QuietSchedule s : schedules) {
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            StringBuilder daysCsv = new StringBuilder();
+            for (DayOfWeek d : s.days()) {
+                if (daysCsv.length() > 0) {
+                    daysCsv.append(',');
+                }
+                daysCsv.append(d.getValue());
+            }
+            String encodedId = Base64.getEncoder().encodeToString(s.id().getBytes(StandardCharsets.UTF_8));
+            String encodedLabel = Base64.getEncoder().encodeToString(s.label().getBytes(StandardCharsets.UTF_8));
+            sb.append(encodedId).append('|')
+                    .append(encodedLabel).append('|')
+                    .append(s.startMinuteOfDay()).append('|')
+                    .append(s.endMinuteOfDay()).append('|')
+                    .append(daysCsv).append('|')
+                    .append(s.enabled());
+        }
+        return sb.toString();
+    }
+
+    private static List<QuietSchedule> decodeQuietSchedules(String raw) {
+        List<QuietSchedule> result = new ArrayList<>();
+        if (raw == null || raw.isEmpty()) {
+            return result;
+        }
+        for (String line : raw.split("\n")) {
+            if (line.isEmpty()) {
+                continue;
+            }
+            String[] parts = line.split("\\|", -1);
+            if (parts.length != 6) {
+                continue;
+            }
+            try {
+                String id = new String(Base64.getDecoder().decode(parts[0]), StandardCharsets.UTF_8);
+                String label = new String(Base64.getDecoder().decode(parts[1]), StandardCharsets.UTF_8);
+                int start = Integer.parseInt(parts[2]);
+                int end = Integer.parseInt(parts[3]);
+                Set<DayOfWeek> days = EnumSet.noneOf(DayOfWeek.class);
+                if (!parts[4].isEmpty()) {
+                    for (String dayVal : parts[4].split(",")) {
+                        days.add(DayOfWeek.of(Integer.parseInt(dayVal)));
+                    }
+                }
+                boolean enabled = Boolean.parseBoolean(parts[5]);
+                result.add(QuietSchedule.ofMinutes(id, label, start, end, days, enabled));
+            } catch (IllegalArgumentException ignored) {
+                // Ignore malformed row rather than dropping the entire settings snapshot.
+            }
+        }
+        return result;
     }
 }

@@ -1,0 +1,5 @@
+# ADR 0009 — Three-Gate Lift Grace and Tap Tolerance
+
+**Status:** Accepted for v0.0.6
+
+Immediate suspension on the first `LIFTED` or proximity-loss sample caused quick screen taps, time checks, and brief desk disturbances to interrupt active Sessions and fire `SUSPEND_DETENT` haptics prematurely. We chose a **three-gate continuity model** over a short pre-suspend dwell filter (e.g., 1.5 s): while `RECORDING`, posture/tap tolerance is widened and any sustained posture loss enters **Lift Grace** (default 30 s, user-configurable via presets or custom seconds) where recording continues uninterrupted with zero haptics and a silent heads-up system notification. Returning the phone to a valid desk posture cancels and resets Lift Grace; only when Lift Grace expires without replacement does the Session transition to `SUSPENDED` (emitting `SUSPEND_DETENT` and pausing audio) and then `FINALIZED` after the `Debounce Window`. This deliberately trades up to one Lift Grace window of post-lift audio for continuous conversational context and zero false-tap interruptions.

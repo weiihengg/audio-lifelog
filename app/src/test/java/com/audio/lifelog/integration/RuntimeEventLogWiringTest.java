@@ -40,6 +40,7 @@ public class RuntimeEventLogWiringTest {
                 temp.newFolder("files"), () -> baseUtc, () -> 85, 2000, 7L * 24 * 60 * 60 * 1000);
         ScriptedSensorSource source = new ScriptedSensorSource();
         Settings settings = Settings.defaults().toBuilder()
+                .liftGraceSeconds(0L)
                 .deskTriggerMode(DeskTriggerMode.FACE_UP_OR_DOWN)
                 .build();
         AudioCaptureCoordinator audio = new AudioCaptureCoordinator(

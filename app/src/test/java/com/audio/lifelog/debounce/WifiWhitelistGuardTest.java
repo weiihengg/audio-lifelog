@@ -212,6 +212,7 @@ public class WifiWhitelistGuardTest {
 
     private static Settings wifiSettings(boolean filterEnabled, List<String> allowed) {
         return Settings.defaults().toBuilder()
+                .liftGraceSeconds(0L)
                 .wifiFilterEnabled(filterEnabled)
                 .allowedSsids(allowed)
                 .build();

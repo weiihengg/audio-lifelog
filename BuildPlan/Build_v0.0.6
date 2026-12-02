@@ -1,0 +1,96 @@
+# Specification: Three-Gate Lift Grace, Quiet Schedules & Color-Coded Event Log (v0.0.6)
+
+## Problem Statement
+
+After shipping trigger reliability, live observability, and sculpted haptics in v0.0.5 (tracked in Issue #64), real-world desk usage exposed three usability gaps:
+
+1. **Hair-Trigger Suspend & Haptics on Quick Taps**: A single light tap on the screen, checking the time, or a brief finger pass over the proximity sensor immediately breaks posture and triggers `SUSPEND_DETENT` and a recording pause. Even brief pickups to glance at the phone fragment continuous context.
+2. **No Scheduled Quiet Hours (Sleep / Commute Mode)**: Users cannot define recurring time windows (such as overnight sleep or daily commutes) during which recording must stay cleanly off, leading to unwanted overnight or commute captures.
+3. **Low-Contrast Event Log Scanning**: While the Event Log follows the monochrome Quiet Instrument aesthetic, its timeline pips do not clearly distinguish between all lifecycle event types (such as chunk rotation, battery updates, transitions, interruptions, and guard rejections) at a glance.
+
+---
+
+## Solution
+
+Version `0.0.6` refines the capture lifecycle and UI without compromising the Quiet Instrument design language:
+
+1. **Three-Gate Recording Continuity & Tap Tolerance**:
+   - **Gate 1 — Active Recording + Tap Tolerance**: While a Session is `RECORDING`, widen gravity-Z hysteresis and tolerate brief screen taps / momentary proximity flickers so routine phone checks do not disturb capture or emit haptics.
+   - **Gate 2 — Lift Grace (Keep Recording)**: When the phone is genuinely picked up, keep the Session `RECORDING` continuously for a user-configured **Lift Grace** duration (presets `15 s`, `30 s`, `60 s`, or any custom integer seconds; default `30 s`) with **no haptic feedback** and a **silent heads-up system notification** (`IMPORTANCE_HIGH` with sound and vibration disabled) so the user sees the active grace countdown over any app. Putting the phone back down before Lift Grace expires cancels and resets the timer to a full window.
+   - **Gate 3 — Suspended → Finalized**: Only when Lift Grace expires without returning to desk posture does the Session transition to `SUSPENDED`, pause the recorder, emit `SUSPEND_DETENT`, and start the `Debounce Window` (`15 s`, `30 s`, `60 s`, or custom seconds) before finalization.
+2. **User-Controlled Multi-Period Quiet Schedules**:
+   - Allow users to add, edit, enable/disable, and delete multiple **Quiet Schedule** entries, each with a start time, end time (supporting overnight wrap such as `19:00 → 06:00`), and per-day-of-week toggles.
+   - When an active Quiet Schedule window begins, any active or suspended Session is cleanly finalized and the Desk Trigger remains inhibited (zero captures, zero haptics) until all overlapping active windows end.
+3. **Minimalistic Semantic Color-Coded Event Log**:
+   - Preserve monochrome row cards and body typography while mapping the existing semantic accent palette cleanly onto the timeline pip (and optional subtle type badge) across all `EventType` values and transition outcomes.
+
+---
+
+## User Stories
+
+### Three-Gate Lift Grace & Tap Tolerance
+1. As a user tapping my phone screen to check notifications or the time while it rests on my desk, I want brief taps and momentary proximity flickers to be ignored, so that recording does not pause or vibrate needlessly.
+2. As a user picking up my phone briefly from the desk during a conversation, I want recording to continue uninterrupted throughout the Lift Grace window, so that no conversational context is lost.
+3. As a user holding my phone during Lift Grace, I want zero vibration/haptic buzzes so the experience feels calm and non-intrusive.
+4. As a user holding my phone during Lift Grace, I want a silent heads-up system notification banner to appear over whatever app I am using, so that I know recording is still active and how much grace time remains.
+5. As a user who puts my phone back on the desk before Lift Grace expires, I want the Lift Grace timer to cancel and reset to a full window, so that a subsequent pickup later in the same Session still receives the full grace duration.
+6. As a user who keeps my phone off the desk past the Lift Grace expiration, I want the Session to transition cleanly to `Suspended`, pause audio capture, and emit `SUSPEND_DETENT`, so that I get clear tactile confirmation that recording has paused.
+7. As a user who leaves my phone off the desk past both Lift Grace and the Debounce Window, I want the Session to finalize cleanly and stop audio capture, so that pocket/away time is not recorded indefinitely.
+8. As a user, I want to configure both Lift Grace and Debounce Window durations in Settings using quick presets (`15 s`, `30 s`, `60 s`) or by typing a custom duration in seconds, so that the timing matches my personal workflow.
+
+### Quiet Schedules (Sleep & Commute Mode)
+9. As a user, I want to create multiple Quiet Schedule periods (for example, `23:00–07:00` for sleep and `08:30–09:15` for commute), so that I have complete control over when recording is inhibited.
+10. As a user creating a Quiet Schedule, I want overnight ranges (where end time is earlier than start time) to work seamlessly across midnight, so that sleep schedules behave naturally.
+11. As a user, I want to select which days of the week each Quiet Schedule applies to, so that weekday commutes and weekend sleep schedules can differ.
+12. As a user, I want to toggle individual Quiet Schedules on or off or delete them without losing my other periods, so that I can adjust for exceptions easily.
+13. As a user whose Quiet Schedule begins while a Session is currently `Recording` or `Suspended`, I want the app to finalize the active Session cleanly and stay inhibited until the schedule window ends, so that no recording leaks into quiet hours.
+14. As a user glancing at the Control Hub during a Quiet Schedule, I want to see clearly that the Desk Trigger is inhibited by an active Quiet Schedule (and when it resumes), so that I know the system is working as configured.
+
+### Color-Coded Minimalistic Event Log
+15. As a user reviewing the Event Log, I want each event's timeline pip to be color-coded by semantic category (recording/active, armed/suspended/warning, guard rejection/interruption/error, neutral system/battery/chunk), so that I can scan Session history at a glance.
+16. As a user who values the Quiet Instrument aesthetic, I want row backgrounds and text to remain clean monochrome while only the micro-dot pip (and optional subtle type indicator) carries semantic color, so that the log stays calm and readable.
+
+---
+
+## Implementation Decisions
+
+- **Debounce State Machine & Three-Gate Lifecycle**:
+  - Extend the pure-JVM debounce state machine with an explicit Lift Grace phase active only while `state == RECORDING`:
+    - While `RECORDING`, apply gravity-Z hysteresis (`±1.0 m/s²` wider exit threshold than entry) and a short tap-glitch tolerance before starting Lift Grace.
+    - Entering Lift Grace keeps `state == RECORDING` (no `PAUSE` command, no `SUSPEND_DETENT` haptic) and starts counting elapsed seconds via `TimerTick`.
+    - Restoring valid desk posture during Lift Grace cancels and resets the Lift Grace elapsed counter back to zero.
+    - When Lift Grace elapsed seconds reach the configured `liftGraceSeconds` threshold, transition to `SUSPENDED`, emit `RecorderCommand.PAUSE` and `HapticCue.SUSPEND_DETENT`, and begin the `Debounce Window` countdown.
+    - Explicit safety/focus guards (Audio Focus loss, Transit detected, Wi-Fi left whitelist, Quiet Schedule active) bypass Lift Grace and suspend or finalize immediately as before.
+- **Silent Heads-Up Lift Grace Notification**:
+  - Add a dedicated silent `NotificationChannel` (`IMPORTANCE_HIGH`, `setSound(null, null)`, `enableVibration(false)`) in the foreground service layer to surface a non-intrusive heads-up notification while Lift Grace is active, updating or dismissing it immediately when posture is restored or `SUSPENDED` is reached.
+- **Configurable Durations (Presets + Custom Seconds)**:
+  - Extend the canonical `Settings` record and repository to store `liftGraceSeconds` (default `30`, positive integer) alongside `debounceSeconds` (default `30`, positive integer), supporting both preset pills (`15 s`, `30 s`, `60 s`) and a validated custom-seconds input in Settings.
+- **Quiet Schedule Domain Model & Evaluator**:
+  - Introduce a pure-JVM `QuietSchedule` value type (id, label, start minute-of-day, end minute-of-day, enabled day-of-week set, enabled flag) and `QuietScheduleEvaluator` that evaluates whether any enabled schedule covers a given local `ZonedDateTime` (handling overnight wrap and union of multiple periods).
+  - Persist the schedule list in the canonical `SettingsRepository` and wire schedule transitions into the runtime/state machine so entering a quiet window emits a clean finalize event and inhibits placement triggers until the window ends.
+- **Event Log Semantic Pip Mapping**:
+  - Update the Event Log pip color mapping to cover all `EventType` variants and transition outcomes using the existing 4 semantic accent colors (`lifelog_accent_recording`, `lifelog_accent_armed`, `lifelog_accent_synced`, `lifelog_accent_disarmed`), keeping all card surfaces and text monochrome.
+
+---
+
+## Testing Decisions
+
+- **Testing Philosophy**: Test external observable behavior at the highest pure-JVM domain and boundary seams (transitions, emitted `Effect`s, schedule evaluation, formatted rows), not private fields or internal timers.
+- **Modules & Seams Tested**:
+  - **Debounce State Machine** (extending existing pure-JVM state-machine unit tests): Verify quick taps/flickers do not trigger Lift Grace or `SUSPEND_DETENT`; verify Lift Grace keeps `RECORDING` with zero haptics for `X` seconds; verify returning to desk resets the Lift Grace timer to a full `X` seconds on the next pickup; verify expiry after `X` enters `SUSPENDED` with `SUSPEND_DETENT` and finalizes after `Y`; verify custom positive durations and Quiet Schedule inhibition.
+  - **Quiet Schedule Evaluator** (new pure-JVM unit tests): Verify single-day, overnight wrap (`19:00 → 06:00`), day-of-week boundaries (e.g., Friday night into Saturday morning), overlapping multiple periods, and disabled schedules.
+  - **Settings Repository & Event Log Formatter** (extending existing unit tests): Verify persistence round-trip for custom `liftGraceSeconds`, `debounceSeconds`, and `QuietSchedule` lists; verify semantic color-pip mapping across all `EventType`s.
+
+---
+
+## Out of Scope
+
+- **Dead-Air Guard (Silence / Constant-Background-Noise Auto-Suspend & Cooldown)**: Deferred to **v0.0.7** (captured in `BuildPlan/Build_v0.0.7`).
+- Dark mode or custom user color themes.
+
+---
+
+## Further Notes
+
+- ADR 0009 (`docs/adr/0009-three-gate-lift-grace.md`) documents the Three-Gate Lift Grace trade-off and why a silent heads-up notification is used instead of a short pre-suspend dwell.
+- `GLOSSARY.md` has been updated with canonical definitions for **Lift Grace**, **Quiet Schedule**, and the updated **Debounce Window**.

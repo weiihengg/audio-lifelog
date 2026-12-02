@@ -31,6 +31,7 @@ public final class DebounceStateMachine {
     static final long FACE_UP_STILLNESS_WINDOW_SECONDS = 4;
 
     private final long debounceSeconds;
+    private final long liftGraceSeconds;
     private final DeskTriggerMode mode;
     private final boolean transitInhibitEnabled;
     private State state = State.DISARMED;
@@ -41,6 +42,8 @@ public final class DebounceStateMachine {
     private long recordedSeconds;
     private int pauseCount;
     private long suspendedAtSecond;
+    private boolean inLiftGrace;
+    private long liftGraceStartedAtSecond;
     /** True only while the open suspension was caused by audio focus, not a lift/transit guard. */
     private boolean focusSuspended;
     private boolean faceDown;
@@ -68,6 +71,7 @@ public final class DebounceStateMachine {
      * replaces the latch, and enabling/changing the filter requires a fresh confirmation.
      */
     private boolean networkAllowed;
+    private boolean quietScheduleActive;
     private int sessionCounter;
 
     /**
@@ -76,8 +80,8 @@ public final class DebounceStateMachine {
      */
     public DebounceStateMachine(Settings settings) {
         this(settings.debounceSeconds(), settings.deskTriggerMode(),
-                settings.transitInhibitEnabled(), settings.wifiFilterEnabled(),
-                settings.allowedSsids());
+                settings.transitInhibitEnabled(), settings.liftGraceSeconds(),
+                settings.wifiFilterEnabled(), settings.allowedSsids());
     }
 
     /** The v0.0.1 behaviour: face-down only, 30 s window, transit guard off. */
@@ -112,20 +116,45 @@ public final class DebounceStateMachine {
      */
     public DebounceStateMachine(long debounceSeconds, DeskTriggerMode mode,
             boolean transitInhibitEnabled) {
-        this(debounceSeconds, mode, transitInhibitEnabled, false, Collections.emptyList());
+        this(debounceSeconds, mode, transitInhibitEnabled, 0L, false, Collections.emptyList());
+    }
+
+    public DebounceStateMachine(long debounceSeconds, DeskTriggerMode mode,
+            boolean transitInhibitEnabled, long liftGraceSeconds) {
+        this(debounceSeconds, mode, transitInhibitEnabled, liftGraceSeconds,
+                false, Collections.emptyList());
     }
 
     private DebounceStateMachine(long debounceSeconds, DeskTriggerMode mode,
-            boolean transitInhibitEnabled, boolean wifiFilterEnabled,
+            boolean transitInhibitEnabled, long liftGraceSeconds, boolean wifiFilterEnabled,
             List<String> allowedSsids) {
         if (debounceSeconds <= 0) {
             throw new IllegalArgumentException("debounce window must be positive: " + debounceSeconds);
         }
+        if (liftGraceSeconds < 0) {
+            throw new IllegalArgumentException("lift grace must be non-negative: " + liftGraceSeconds);
+        }
         this.debounceSeconds = debounceSeconds;
+        this.liftGraceSeconds = liftGraceSeconds;
         this.mode = Objects.requireNonNull(mode, "mode");
         this.transitInhibitEnabled = transitInhibitEnabled;
         this.wifiFilterEnabled = wifiFilterEnabled;
         this.allowedSsids = List.copyOf(Objects.requireNonNull(allowedSsids, "allowedSsids"));
+    }
+
+    public boolean isInLiftGrace() {
+        return inLiftGrace && state == State.RECORDING;
+    }
+
+    public long liftGraceRemainingSeconds() {
+        if (!isInLiftGrace()) {
+            return 0L;
+        }
+        return Math.max(0L, liftGraceSeconds - (nowSeconds - liftGraceStartedAtSecond));
+    }
+
+    public boolean isQuietScheduleActive() {
+        return quietScheduleActive;
     }
 
     public State state() {
@@ -214,7 +243,11 @@ public final class DebounceStateMachine {
             }
         } else if (event instanceof TimerTick) {
             nowSeconds = Math.max(nowSeconds, ((TimerTick) event).seconds());
-            if (state == State.SUSPENDED && nowSeconds - suspendedAtSecond >= debounceSeconds) {
+            if (state == State.RECORDING && inLiftGrace
+                    && nowSeconds - liftGraceStartedAtSecond >= liftGraceSeconds) {
+                inLiftGrace = false;
+                suspendRecording(recording, false);
+            } else if (state == State.SUSPENDED && nowSeconds - suspendedAtSecond >= debounceSeconds) {
                 finalizeSession(recording, State.IDLE);
             }
         } else if (event instanceof OrientationEvent) {
@@ -303,6 +336,18 @@ public final class DebounceStateMachine {
                 }
             }
             // With the guard off every network event is inert, including a disconnect.
+        } else if (event instanceof QuietScheduleEvent) {
+            QuietScheduleEvent scheduleEvent = (QuietScheduleEvent) event;
+            boolean active = scheduleEvent == QuietScheduleEvent.ACTIVE;
+            quietScheduleActive = active;
+            if (active) {
+                if (state == State.RECORDING || state == State.SUSPENDED) {
+                    finalizeSession(recording, State.IDLE);
+                    recording.detail("Finalized: Quiet Schedule active");
+                }
+            } else {
+                evaluateTrigger(recording);
+            }
         }
 
         return recording.finish(state);
@@ -310,11 +355,35 @@ public final class DebounceStateMachine {
 
     private void onPostureSignal(boolean placementConfirmed, boolean absenceIsLift,
             Recording recording) {
+        if (state == State.RECORDING) {
+            if (deskPostureHeld()) {
+                inLiftGrace = false;
+            } else if (absenceIsLift) {
+                if (liftGraceSeconds > 0) {
+                    if (!inLiftGrace) {
+                        inLiftGrace = true;
+                        liftGraceStartedAtSecond = nowSeconds;
+                        recording.detail("Lift Grace (" + liftGraceSeconds + "s)");
+                    }
+                } else {
+                    suspendRecording(recording, false);
+                }
+            }
+            return;
+        }
         if (placementConfirmed) {
             evaluateTrigger(recording);
-        } else if (absenceIsLift && state == State.RECORDING) {
-            suspendRecording(recording, false);
         }
+    }
+
+    private boolean deskPostureHeld() {
+        if (mode == DeskTriggerMode.FACE_UP_OR_DOWN) {
+            return (faceDown && covered) || (faceUp && !covered);
+        }
+        if (mode == DeskTriggerMode.FACE_UP_DESK) {
+            return faceUp && !covered;
+        }
+        return faceDown && covered;
     }
 
     /**
@@ -355,6 +424,9 @@ public final class DebounceStateMachine {
 
     /** Face-down and face-up are alternative rule sets, selected by the one settings mode. */
     private boolean placementConfirmed() {
+        if (quietScheduleActive) {
+            return false;
+        }
         // Network is checked before either posture rule set: without a confirmed whitelisted
         // network no posture can open a session while the optional guard is on.
         if (wifiFilterEnabled && !networkAllowed) {
@@ -381,6 +453,7 @@ public final class DebounceStateMachine {
     }
 
     private void suspendRecording(Recording recording, boolean fromFocus, String reason) {
+        inLiftGrace = false;
         recordedSeconds += nowSeconds - segmentStartSecond;
         pauseCount++;
         suspendedAtSecond = nowSeconds;
@@ -466,6 +539,7 @@ public final class DebounceStateMachine {
     private void clearSession() {
         currentSessionId = null;
         clearTrigger();
+        inLiftGrace = false;
         focusSuspended = false;
         pauseCount = 0;
         recordedSeconds = 0;
