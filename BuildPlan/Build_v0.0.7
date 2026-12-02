@@ -1,0 +1,23 @@
+# Planned Scope Notes: Dead-Air Guard (v0.0.7)
+
+> Deferred from Issue #64 / v0.0.6 grilling session.
+
+## Problem Statement
+
+When a **Quiet Schedule** ends in the morning (e.g., `06:00`), the user may still be asleep for hours (e.g., until `08:00`), causing the Desk Trigger to record hours of silence or constant fan/AC background noise.
+
+## Proposed Behaviour (from v0.0.6 Interview)
+
+1. **Periodic Dead-Air Check**: While a Session is `RECORDING`, periodically inspect the trailing audio window (e.g., check every `10–20 min` over a `1–2 min` window) for silence or constant, unchanging background noise.
+2. **Auto-Suspend (No Deletion)**: If dead air / constant background noise is detected, cleanly suspend/finalize the Session **without deleting** the recorded file.
+3. **User-Configurable Cooldown**: After a Dead-Air Guard trigger, inhibit auto-recording for a user-configurable cooldown (default `60 min`, selectable/customizable), resetting early if the user manually interacts or picks up and re-places the phone.
+
+## Candidate Detection Models (Decision Matrix)
+
+| Option | Mechanism | Size / CPU / Battery | Constant Fan/AC vs. Speech | Code Impact |
+|---|---|---|---|---|
+| **A. Amplitude + Variance/Crest-Factor (`MediaRecorder.getMaxAmplitude()`)** | Poll `getMaxAmplitude()` (~2 Hz); compute rolling energy + variance over check window. | **0 KB** model, **~0% CPU** | Good for silence & steady fan/AC; cannot distinguish speech from TV/music | **Minimal**: works on existing `MediaRecorder` behind a `SilenceDetector` seam |
+| **B. Silero VAD (ONNX / TFLite)** | Decode periodic `Part` (or `AudioRecord` PCM) and measure % speech frames. | **~1.8 MB** model + **~10–15 MB** runtime | **Best** at separating speech from fan/AC/white noise | **Moderate**: needs `MediaCodec` PCM decode or `AudioRecord` refactor |
+| **C. WebRTC VAD (`libfvad` JNI)** | Classic GMM sub-band VAD on 16 kHz PCM frames. | **~100 KB** native lib | **Good** on steady noise vs. speech | **Moderate**: needs PCM frames |
+
+**Recommended starting point for v0.0.7**: Option A behind a `SilenceDetector` seam, with Option B/C available as drop-in upgrades if steady-noise false positives occur.

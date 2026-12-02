@@ -60,6 +60,10 @@ public final class SettingsActivity extends Activity {
     private static final int[] DEBOUNCE_RADIO_IDS = {
             R.id.debounce_15_radio, R.id.debounce_30_radio, R.id.debounce_60_radio
     };
+    private static final int[] LIFT_GRACE_RADIO_IDS = {
+            View.generateViewId(), View.generateViewId(), View.generateViewId()
+    };
+    private static final long[] TIMING_PRESET_SECONDS = {15L, 30L, 60L};
     /** Orders match ChunkDuration's declaration and the radio layout; never re-sort one alone. */
     private static final int[] CHUNK_RADIO_IDS = {
             R.id.chunk_30_radio, R.id.chunk_60_radio, R.id.chunk_off_radio
@@ -75,6 +79,10 @@ public final class SettingsActivity extends Activity {
     private WifiSsidReader ssidReader;
     private CompoundButton transitInhibit;
     private RadioGroup debounceGroup;
+    private EditText debounceCustom;
+    private RadioGroup liftGraceGroup;
+    private EditText liftGraceCustom;
+    private android.widget.LinearLayout quietSchedulesList;
     private RadioGroup chunkGroup;
     private CompoundButton nightlySync;
     private CompoundButton workstationAuto;
@@ -102,6 +110,10 @@ public final class SettingsActivity extends Activity {
         ssidReader = new WifiSsidReader(this);
         transitInhibit = findViewById(R.id.transit_inhibit_toggle);
         debounceGroup = findViewById(R.id.debounce_group);
+        debounceCustom = buildCustomSecondsInput(debounceGroup, "Custom debounce (seconds)");
+        liftGraceGroup = buildLiftGraceGroup(debounceGroup);
+        liftGraceCustom = buildCustomSecondsInput(liftGraceGroup, "Custom lift grace (seconds)");
+        quietSchedulesList = buildQuietSchedulesSection(liftGraceCustom);
         chunkGroup = findViewById(R.id.chunk_group);
         nightlySync = findViewById(R.id.nightly_sync_toggle);
         workstationAuto = findViewById(R.id.workstation_auto_toggle);
@@ -130,7 +142,14 @@ public final class SettingsActivity extends Activity {
         wifiAutoArm.setChecked(settings.wifiAutoArmOnRejoin());
         allowedSsids.setText(String.join(", ", settings.allowedSsids()));
         transitInhibit.setChecked(settings.transitInhibitEnabled() && motionAccessGranted());
-        debounceGroup.check(DEBOUNCE_RADIO_IDS[settings.debounceWindow().ordinal()]);
+        suppressToggleSave = true;
+        try {
+            syncTimingControls(debounceGroup, DEBOUNCE_RADIO_IDS, debounceCustom, settings.debounceSeconds());
+            syncTimingControls(liftGraceGroup, LIFT_GRACE_RADIO_IDS, liftGraceCustom, settings.liftGraceSeconds());
+        } finally {
+            suppressToggleSave = false;
+        }
+        renderQuietSchedules(settings.quietSchedules());
         chunkGroup.check(CHUNK_RADIO_IDS[settings.chunkDuration().ordinal()]);
         nightlySync.setChecked(settings.nightlySyncEnabled());
         WorkstationAddress workstation = settings.workstation();
@@ -210,7 +229,38 @@ public final class SettingsActivity extends Activity {
             }
             checkForUpdates();
         });
-        debounceGroup.setOnCheckedChangeListener(onRadio);
+        debounceGroup.setOnCheckedChangeListener((group, checkedId) -> {
+            if (suppressToggleSave || checkedId == -1) {
+                return;
+            }
+            if (haptics != null) {
+                haptics.performTick();
+            }
+            long preset = presetSecondsFor(checkedId, DEBOUNCE_RADIO_IDS, 30L);
+            suppressToggleSave = true;
+            try {
+                debounceCustom.setText(Long.toString(preset));
+            } finally {
+                suppressToggleSave = false;
+            }
+            saveFromViews();
+        });
+        liftGraceGroup.setOnCheckedChangeListener((group, checkedId) -> {
+            if (suppressToggleSave || checkedId == -1) {
+                return;
+            }
+            if (haptics != null) {
+                haptics.performTick();
+            }
+            long preset = presetSecondsFor(checkedId, LIFT_GRACE_RADIO_IDS, 30L);
+            suppressToggleSave = true;
+            try {
+                liftGraceCustom.setText(Long.toString(preset));
+            } finally {
+                suppressToggleSave = false;
+            }
+            saveFromViews();
+        });
         chunkGroup.setOnCheckedChangeListener(onRadio);
         retention.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
@@ -236,6 +286,8 @@ public final class SettingsActivity extends Activity {
             public void afterTextChanged(Editable s) { }
         };
         allowedSsids.addTextChangedListener(onText);
+        debounceCustom.addTextChangedListener(customTimingWatcher(debounceGroup, DEBOUNCE_RADIO_IDS));
+        liftGraceCustom.addTextChangedListener(customTimingWatcher(liftGraceGroup, LIFT_GRACE_RADIO_IDS));
         workstationHost.addTextChangedListener(onText);
         workstationPort.addTextChangedListener(onText);
         preSharedToken.addTextChangedListener(onText);
@@ -345,7 +397,10 @@ public final class SettingsActivity extends Activity {
                 .allowedSsids(parseSsids(allowedSsids.getText().toString()))
                 .transitInhibitEnabled(transitGuardEffective())
                 .nightlySyncEnabled(nightlySync.isChecked())
-                .debounceWindow(debounceFromCheckedId(debounceGroup.getCheckedRadioButtonId()))
+                .debounceSeconds(parsePositiveSeconds(debounceCustom.getText().toString(),
+                        current.debounceSeconds(), 1L))
+                .liftGraceSeconds(parsePositiveSeconds(liftGraceCustom.getText().toString(),
+                        current.liftGraceSeconds(), 0L))
                 .chunkDuration(chunkFromCheckedId(chunkGroup.getCheckedRadioButtonId()))
                 .retentionPolicy(retentionFrom(retention.getSelectedItemPosition()))
                 .autoCheckUpdatesOnLaunch(autoUpdate.isChecked())
@@ -608,5 +663,337 @@ public final class SettingsActivity extends Activity {
             }
         }
         return Settings.defaults().chunkDuration();
+    }
+
+    private void syncTimingControls(RadioGroup group, int[] radioIds, EditText input, long seconds) {
+        int match = -1;
+        for (int i = 0; i < TIMING_PRESET_SECONDS.length; i++) {
+            if (TIMING_PRESET_SECONDS[i] == seconds) {
+                match = radioIds[i];
+                break;
+            }
+        }
+        if (match != -1) {
+            group.check(match);
+        } else {
+            group.clearCheck();
+        }
+        input.setText(Long.toString(seconds));
+    }
+
+    private static long presetSecondsFor(int checkedId, int[] radioIds, long fallback) {
+        for (int i = 0; i < radioIds.length; i++) {
+            if (radioIds[i] == checkedId) {
+                return TIMING_PRESET_SECONDS[i];
+            }
+        }
+        return fallback;
+    }
+
+    private TextWatcher customTimingWatcher(RadioGroup group, int[] radioIds) {
+        return new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (suppressToggleSave) {
+                    return;
+                }
+                long parsed = parsePositiveSeconds(s.toString(), -1L, 0L);
+                if (parsed >= 0) {
+                    suppressToggleSave = true;
+                    try {
+                        int match = -1;
+                        for (int i = 0; i < TIMING_PRESET_SECONDS.length; i++) {
+                            if (TIMING_PRESET_SECONDS[i] == parsed) {
+                                match = radioIds[i];
+                                break;
+                            }
+                        }
+                        if (match != -1) {
+                            group.check(match);
+                        } else {
+                            group.clearCheck();
+                        }
+                    } finally {
+                        suppressToggleSave = false;
+                    }
+                    saveFromViews();
+                }
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) { }
+        };
+    }
+
+    private static long parsePositiveSeconds(String raw, long fallback, long minAllowed) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return fallback;
+        }
+        try {
+            long value = Long.parseLong(raw.trim());
+            return value >= minAllowed ? value : fallback;
+        } catch (NumberFormatException invalid) {
+            return fallback;
+        }
+    }
+
+    EditText debounceCustomInput() {
+        return debounceCustom;
+    }
+
+    EditText liftGraceCustomInput() {
+        return liftGraceCustom;
+    }
+
+    private EditText buildCustomSecondsInput(View anchor, String hint) {
+        android.view.ViewGroup parent = (android.view.ViewGroup) anchor.getParent();
+        EditText input = new EditText(this);
+        input.setHint(hint);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setBackgroundResource(R.drawable.bg_pill_outline);
+        input.setTextColor(getColor(R.color.lifelog_ink_primary));
+        input.setHintTextColor(getColor(R.color.lifelog_ink_tertiary));
+        input.setTextSize(13f);
+        int padH = dp(12);
+        int padV = dp(8);
+        input.setPadding(padH, padV, padH, padV);
+        android.widget.LinearLayout.LayoutParams params = new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(8);
+        int index = parent.indexOfChild(anchor) + 1;
+        parent.addView(input, index, params);
+        return input;
+    }
+
+    private RadioGroup buildLiftGraceGroup(View anchor) {
+        android.view.ViewGroup parent = (android.view.ViewGroup) anchor.getParent();
+        int insertIndex = parent.indexOfChild(anchor) + 2;
+
+        TextView label = new TextView(this);
+        label.setText("Lift Grace (keep recording silently on pickup)");
+        label.setTextColor(getColor(R.color.lifelog_ink_primary));
+        label.setTextSize(14f);
+        android.widget.LinearLayout.LayoutParams labelParams = new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        labelParams.topMargin = dp(16);
+        parent.addView(label, insertIndex, labelParams);
+
+        RadioGroup group = new RadioGroup(this);
+        group.setOrientation(RadioGroup.HORIZONTAL);
+        android.widget.LinearLayout.LayoutParams groupParams = new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        groupParams.topMargin = dp(8);
+        String[] labels = {"15s", "30s", "60s"};
+        for (int i = 0; i < LIFT_GRACE_RADIO_IDS.length; i++) {
+            android.widget.RadioButton radio = new android.widget.RadioButton(this);
+            radio.setId(LIFT_GRACE_RADIO_IDS[i]);
+            radio.setButtonDrawable(null);
+            radio.setBackgroundResource(R.drawable.bg_segmented_pill);
+            radio.setGravity(android.view.Gravity.CENTER);
+            radio.setText(labels[i]);
+            radio.setTextColor(getColorStateList(R.color.selector_segmented_pill_text));
+            radio.setTextSize(13f);
+            RadioGroup.LayoutParams rp = new RadioGroup.LayoutParams(0, dp(38), 1f);
+            rp.setMarginEnd(i < 2 ? dp(4) : 0);
+            group.addView(radio, rp);
+        }
+        parent.addView(group, insertIndex + 1, groupParams);
+        return group;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private android.widget.LinearLayout buildQuietSchedulesSection(View anchor) {
+        android.view.ViewGroup parent = (android.view.ViewGroup) anchor.getParent();
+        int insertIndex = parent.indexOfChild(anchor) + 1;
+
+        TextView header = new TextView(this);
+        header.setText("Quiet Schedules (Sleep / Commute)");
+        header.setTextColor(getColor(R.color.lifelog_ink_primary));
+        header.setTextSize(14f);
+        android.widget.LinearLayout.LayoutParams hp = new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        hp.topMargin = dp(16);
+        parent.addView(header, insertIndex, hp);
+
+        android.widget.LinearLayout list = new android.widget.LinearLayout(this);
+        list.setOrientation(android.widget.LinearLayout.VERTICAL);
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        parent.addView(list, insertIndex + 1, lp);
+
+        Button addBtn = new Button(this);
+        addBtn.setText("Add Quiet Schedule");
+        addBtn.setBackgroundResource(R.drawable.bg_pill_outline);
+        addBtn.setTextColor(getColor(R.color.lifelog_ink_primary));
+        addBtn.setAllCaps(false);
+        addBtn.setOnClickListener(v -> {
+            if (haptics != null) {
+                haptics.performClick();
+            }
+            openAddQuietScheduleDialog();
+        });
+        android.widget.LinearLayout.LayoutParams bp = new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        bp.topMargin = dp(8);
+        parent.addView(addBtn, insertIndex + 2, bp);
+
+        return list;
+    }
+
+    private void renderQuietSchedules(List<QuietSchedule> schedules) {
+        if (quietSchedulesList == null) {
+            return;
+        }
+        quietSchedulesList.removeAllViews();
+        for (QuietSchedule schedule : schedules) {
+            android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+            row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setBackgroundResource(R.drawable.bg_pill_outline);
+            row.setPadding(dp(12), dp(8), dp(12), dp(8));
+            android.widget.LinearLayout.LayoutParams rp = new android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+            rp.topMargin = dp(6);
+
+            TextView info = new TextView(this);
+            info.setText(schedule.label() + " · " + schedule.timeRangeLabel());
+            info.setTextColor(getColor(R.color.lifelog_ink_primary));
+            info.setTextSize(13f);
+            row.addView(info, new android.widget.LinearLayout.LayoutParams(
+                    0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            android.widget.Switch toggle = new android.widget.Switch(this);
+            toggle.setChecked(schedule.enabled());
+            toggle.setOnCheckedChangeListener((b, checked) -> {
+                updateQuietScheduleEnabled(schedule.id(), checked);
+            });
+            row.addView(toggle);
+
+            Button remove = new Button(this);
+            remove.setText("×");
+            remove.setTextColor(getColor(R.color.lifelog_ink_secondary));
+            remove.setBackground(null);
+            remove.setOnClickListener(v -> removeQuietSchedule(schedule.id()));
+            row.addView(remove);
+
+            quietSchedulesList.addView(row, rp);
+        }
+    }
+
+    private void openAddQuietScheduleDialog() {
+        android.widget.LinearLayout body = new android.widget.LinearLayout(this);
+        body.setOrientation(android.widget.LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(8), dp(16), dp(8));
+
+        EditText labelInput = new EditText(this);
+        labelInput.setHint("Label (e.g. Sleep, Commute)");
+        labelInput.setText("Sleep");
+        body.addView(labelInput);
+
+        EditText startInput = new EditText(this);
+        startInput.setHint("Start HH:mm (e.g. 22:30)");
+        startInput.setText("22:30");
+        body.addView(startInput);
+
+        EditText endInput = new EditText(this);
+        endInput.setHint("End HH:mm (e.g. 06:30)");
+        endInput.setText("06:30");
+        body.addView(endInput);
+
+        java.time.DayOfWeek[] allDays = java.time.DayOfWeek.values();
+        android.widget.CheckBox[] dayBoxes = new android.widget.CheckBox[allDays.length];
+        for (int i = 0; i < allDays.length; i++) {
+            android.widget.CheckBox cb = new android.widget.CheckBox(this);
+            cb.setText(allDays[i].name().substring(0, 3));
+            cb.setChecked(true);
+            dayBoxes[i] = cb;
+            body.addView(cb);
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("Add Quiet Schedule")
+                .setView(body)
+                .setPositiveButton("Add", (d, w) -> {
+                    int startMin = parseHhMm(startInput.getText().toString(), 22 * 60 + 30);
+                    int endMin = parseHhMm(endInput.getText().toString(), 6 * 60 + 30);
+                    java.util.Set<java.time.DayOfWeek> days =
+                            java.util.EnumSet.noneOf(java.time.DayOfWeek.class);
+                    for (int i = 0; i < allDays.length; i++) {
+                        if (dayBoxes[i].isChecked()) {
+                            days.add(allDays[i]);
+                        }
+                    }
+                    String label = labelInput.getText().toString().trim();
+                    if (label.isEmpty()) {
+                        label = "Quiet";
+                    }
+                    QuietSchedule created = QuietSchedule.ofMinutes(
+                            "qs-" + System.currentTimeMillis(), label, startMin, endMin, days, true);
+                    Settings current = repository.load();
+                    List<QuietSchedule> next = new ArrayList<>(current.quietSchedules());
+                    next.add(created);
+                    repository.save(current.toBuilder().quietSchedules(next).build());
+                    renderQuietSchedules(next);
+                    notifySettingsChanged();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void updateQuietScheduleEnabled(String id, boolean enabled) {
+        Settings current = repository.load();
+        List<QuietSchedule> next = new ArrayList<>();
+        for (QuietSchedule s : current.quietSchedules()) {
+            next.add(s.id().equals(id) ? s.withEnabled(enabled) : s);
+        }
+        repository.save(current.toBuilder().quietSchedules(next).build());
+        notifySettingsChanged();
+    }
+
+    private void removeQuietSchedule(String id) {
+        Settings current = repository.load();
+        List<QuietSchedule> next = new ArrayList<>();
+        for (QuietSchedule s : current.quietSchedules()) {
+            if (!s.id().equals(id)) {
+                next.add(s);
+            }
+        }
+        repository.save(current.toBuilder().quietSchedules(next).build());
+        renderQuietSchedules(next);
+        notifySettingsChanged();
+    }
+
+    private static int parseHhMm(String raw, int fallback) {
+        if (raw == null) {
+            return fallback;
+        }
+        String[] parts = raw.trim().split(":");
+        if (parts.length != 2) {
+            return fallback;
+        }
+        try {
+            int h = Integer.parseInt(parts[0].trim());
+            int m = Integer.parseInt(parts[1].trim());
+            if (h < 0 || h > 23 || m < 0 || m > 59) {
+                return fallback;
+            }
+            return h * 60 + m;
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
     }
 }

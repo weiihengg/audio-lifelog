@@ -35,6 +35,7 @@ public final class SensorFusionAdapter {
     private final DebounceStateMachine machine;
     private final StillnessWindow stillness;
     private final double stillnessRequiredSeconds;
+    private OrientationEvent lastOrientation = OrientationEvent.LIFTED;
 
     /** The v0.0.1 face-down shape; retained for pure-domain callers with no stored preference. */
     public SensorFusionAdapter(SensorEventSource source, DebounceStateMachine machine) {
@@ -81,14 +82,8 @@ public final class SensorFusionAdapter {
         List<Transition> transitions = new ArrayList<>();
 
         transitions.add(machine.onEvent(TimerTick.at((long) reading.timestampSeconds())));
-        OrientationEvent orientation;
-        if (reading.gravityZ() >= GRAVITY_Z_FACE_UP_LIMIT) {
-            orientation = OrientationEvent.FACE_UP;
-        } else if (reading.gravityZ() <= CalibrationThresholds.GRAVITY_Z_FACE_DOWN_LIMIT) {
-            orientation = OrientationEvent.FACE_DOWN;
-        } else {
-            orientation = OrientationEvent.LIFTED;
-        }
+        OrientationEvent orientation = classifyOrientation(reading.gravityZ());
+        lastOrientation = orientation;
         transitions.add(machine.onEvent(orientation));
         transitions.add(machine.onEvent(reading.proximityCm()
                 <= CalibrationThresholds.PROXIMITY_NEAR_CM
@@ -101,5 +96,24 @@ public final class SensorFusionAdapter {
                 stillness.variance(), stillness.spanSeconds())));
 
         return transitions;
+    }
+
+    private OrientationEvent classifyOrientation(double gravityZ) {
+        if (gravityZ >= GRAVITY_Z_FACE_UP_LIMIT) {
+            return OrientationEvent.FACE_UP;
+        }
+        if (gravityZ <= CalibrationThresholds.GRAVITY_Z_FACE_DOWN_LIMIT) {
+            return OrientationEvent.FACE_DOWN;
+        }
+        if (lastOrientation == OrientationEvent.FACE_UP
+                && gravityZ >= GRAVITY_Z_FACE_UP_LIMIT - CalibrationThresholds.GRAVITY_Z_HYSTERESIS) {
+            return OrientationEvent.FACE_UP;
+        }
+        if (lastOrientation == OrientationEvent.FACE_DOWN
+                && gravityZ <= CalibrationThresholds.GRAVITY_Z_FACE_DOWN_LIMIT
+                        + CalibrationThresholds.GRAVITY_Z_HYSTERESIS) {
+            return OrientationEvent.FACE_DOWN;
+        }
+        return OrientationEvent.LIFTED;
     }
 }

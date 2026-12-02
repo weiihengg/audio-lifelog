@@ -121,7 +121,8 @@ public class AcceptanceJoinedScenarioTest {
     }
 
     private static void recordPureGuardChain(Path root) throws IOException {
-        DebounceStateMachine machine = new DebounceStateMachine(Settings.defaults());
+        DebounceStateMachine machine = new DebounceStateMachine(
+                Settings.defaults().toBuilder().liftGraceSeconds(0L).build());
         List<Transition> transitions = new ArrayList<>();
         send(machine, transitions, ArmEvent.ARM, TimerTick.at(0),
                 OrientationEvent.FACE_DOWN, ProximityEvent.COVERED,
