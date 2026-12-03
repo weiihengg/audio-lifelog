@@ -36,7 +36,7 @@ Audio-Lifelog adopts the design philosophy of **"The Quiet Instrument"**: an und
   - Unambiguous status indicators so the user can verify microphone inactivity from across a room.
 * **Modernized Component Controls:**
   - Standard checkboxes replaced by smooth `MaterialSwitch` widgets.
-  - Radio buttons replaced by high-contrast segmented pill selectors (`[15s] [30s] [60s]`) paired with custom-seconds inputs where timing is user-tunable.
+  - Radio buttons replaced by high-contrast segmented pill selectors (`[15s] [30s] [60s]`).
   - Cards with 16dp rounded corners (`shapeAppearanceCornerLarge`).
 * **Adaptive & Themed App Icon (Android 13+ API 33):**
   - Minimalist acoustic wave/instrument silhouette.
@@ -50,7 +50,7 @@ Replaces crude millisecond buzz waveforms with sculpted, Nothing-style Android A
 1. **State Transition Waveforms (Sculpted Tactile Signatures):**
    - **Arm Service:** Ascending rise (`PRIMITIVE_QUICK_RISE`) followed by a crisp `PRIMITIVE_CLICK`.
    - **Recording Triggered ("Mechanical Lock-In"):** `PRIMITIVE_QUICK_RISE` → `35ms` → `PRIMITIVE_CLICK` → `75ms` → `PRIMITIVE_CLICK`.
-   - **Interrupted / Suspended ("Descending Release"):** `PRIMITIVE_CLICK` → `45ms` → `PRIMITIVE_QUICK_FALL` → `50ms` → `PRIMITIVE_LOW_TICK`, emitted when entering `SUSPENDED` (immediately on transit/focus loss, or after Lift Grace expires on pickup). During **Lift Grace**, zero haptics fire; instead, a silent heads-up system notification (`IMPORTANCE_HIGH`, no sound/vibration) indicates remaining grace seconds.
+   - **Interrupted / Suspended ("Descending Release", on Lift Grace expiry or guard/focus pause):** `PRIMITIVE_CLICK` → `45ms` → `PRIMITIVE_QUICK_FALL` → `50ms` → `PRIMITIVE_LOW_TICK`. Remains completely silent during Lift Grace (brief taps/pickups) and emits only once Lift Grace expires into `SUSPENDED` or an immediate focus/transit/Wi-Fi guard trips.
    - **Resumed ("Crisp Snap"):** `PRIMITIVE_TICK` → `30ms` → `PRIMITIVE_CLICK`.
    - **Finalized ("Weighted Seal"):** `PRIMITIVE_SLOW_RISE` → `20ms` → `PRIMITIVE_THUD` → `90ms` → `PRIMITIVE_LOW_TICK`.
 2. **Interactive UI Touchpoints:**
@@ -73,8 +73,11 @@ Replaces crude millisecond buzz waveforms with sculpted, Nothing-style Android A
    - Fixed bottom playback deck with waveform scrubber, tabular timestamps, and circular control buttons.
 3. **Settings Screen (`SettingsActivity`):**
    - 4 thematic card groups: *Detection Posture*, *Location & Wi-Fi*, *Sync & Storage*, and *About & Updates*.
-   - Preset pills (`15s / 30s / 60s`) plus custom-seconds inputs for both **Debounce Window** and **Lift Grace**, and a multi-period **Quiet Schedules** manager (add, toggle, delete sleep/commute windows).
+   - Preset segmented pills (`15s / 30s / 60s`) plus custom integer seconds inputs for both **Debounce Window** and **Lift Grace**.
+   - **Quiet Schedules** management allowing users to add, enable/disable, and delete multiple recurring sleep/commute windows (start/end time + day-of-week selection).
    - Interactive **"Test Trigger & Sensors"** dry-run diagnostic dialog in *Detection Posture* that shows live sensor readiness, fires the start haptic and a green checkmark (`✓ System Working`) when triggered, and writes zero audio files.
    - In-app update check with download progress and verified APK install prompt.
 4. **Event & Diagnostics Log Screen (`EventLogActivity`):**
-   - Chronological timeline with exact local phone timestamps (`ZoneId.systemDefault()`), trigger/guard details, monochrome cards/text with semantic color-coded `timeline_pip` micro-dots across all `EventType`s (`STATE_TRANSITION`, `GUARD_REJECTION`, `INTERRUPTION`, `CHUNK_ROTATED`, `BATTERY_CHANGED`), event counter, and floating export pill button.
+   - Chronological timeline with exact local phone timestamps (`ZoneId.systemDefault()`), trigger/guard details, monochrome row cards/text with deterministic semantic `timeline_pip` color-coding across all `EventType`s (`STATE_TRANSITION`, `GUARD_REJECTION`, `INTERRUPTION`, `CHUNK_ROTATED`, `BATTERY_CHANGED`), event counter, and floating export pill button.
+5. **Silent Heads-Up Lift Grace Notification (`LifelogForegroundService`):**
+   - Dedicated `IMPORTANCE_HIGH` silent `NotificationChannel` (no sound, no vibration) that surfaces a non-intrusive heads-up banner over any active app during Lift Grace showing remaining seconds, and dismisses immediately upon desk return or suspension.
