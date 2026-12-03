@@ -20,7 +20,7 @@ The system splits strictly between **Edge Capture (Mobile Phone)** and **Compute
    │    ├─ Wi-Fi SSID Matcher (Campus / Office / Home)
    │    ├─ Activity Recognition (`DetectedActivity.STILL`)
    │    └─ Gravity / Proximity Sensor (Face-down on desk)
-   ├─ Debounce State Machine (30s threshold)
+   ├─ Lift Grace & Debounce State Machine (configurable 30s defaults + Quiet Schedules)
    ├─ Audio Recording Service (`MediaRecorder` / Opus 16kHz mono)
    └─ Nightly Sync Worker (`WorkManager`: Charging + Unmetered Wi-Fi)
        │
@@ -73,15 +73,19 @@ Trigger Condition = [Connected to Whitelisted Wi-Fi]
 * **Power Cost:** Negligible (<0.5% battery/day); managed entirely by the hardware sensor hub.
 
 ### C. Surface Placement (Desk / Tabletop Mode)
-* **Mechanism:** `Sensor.TYPE_GRAVITY` + `Sensor.TYPE_PROXIMITY`.
-* **Contract:** 
-  * Gravity vector $Z \approx -9.8 \text{ m/s}^2$ (Screen Face-Down) OR $Z \approx +9.8 \text{ m/s}^2$ (Screen Face-Up on Table).
-  * Accelerometer variance $< 0.05 \text{ m/s}^2$ for $\ge 5$ continuous seconds (confirming it is on a rigid surface, not held in hand).
+* **Mechanism:** `Sensor.TYPE_GRAVITY` + `Sensor.TYPE_PROXIMITY` (+ `Sensor.TYPE_LIGHT` for face-up desk mode), with on-change proximity/light latching so stationary accelerometer/gravity streams continuously feed the stillness window.
+* **Configurable Modes:**
+  * **Face-Up or Face-Down (Default):** Triggers on either Face-Down or Face-Up Desk placement.
+  * **Face-Down Only:** Gravity vector $Z \le -8.5 \text{ m/s}^2$ + Proximity `NEAR` + stillness.
+  * **Face-Up Desk:** Gravity vector $Z \ge +8.5 \text{ m/s}^2$ + Proximity `FAR` + ambient light $\ge 10\text{ lx}$ + stillness.
+* **Contract:**
+  * Accelerometer variance $< 0.05 \text{ m/s}^2$ (face-down) or $< 0.03 \text{ m/s}^2$ (face-up) continuously over the stillness window, confirming it rests on a rigid surface rather than held in hand.
+  * While `RECORDING`, a $\pm 1.0 \text{ m/s}^2$ gravity-Z hysteresis band prevents quick screen taps or minor desk nudges from breaking settled posture.
 
-### D. The Debounce Buffer (The 30-Second Rule)
-* If the user lifts the phone from the desk to check a notification or move seats, the recording enters `SUSPENDED` state.
-* If returned to the desk within **30 seconds**, the audio session continues uninterrupted into the same file.
-* If the phone remains off the desk for $> 30$ seconds, the session is closed, encoded, and saved to internal storage.
+### D. Three-Gate Lift Grace, Debounce Buffer & Quiet Schedules
+* **Lift Grace (Gate 2):** If the user picks up the phone while `RECORDING`, capture continues silently (zero haptics, silent heads-up system notification) for the configured **Lift Grace** duration (`15s`, `30s` default, `60s`, or custom seconds). Putting the phone back on the desk before expiry cancels and resets the timer to a full window.
+* **Debounce Window (Gate 3):** If the phone remains off the desk past Lift Grace, it enters `SUSPENDED` (pauses audio and emits `SUSPEND_DETENT`) for the configured **Debounce Window** (`15s`, `30s` default, `60s`, or custom seconds). Returning within that window resumes into the same Session; otherwise the Session is finalized and saved.
+* **Quiet Schedules:** Users can configure multiple recurring time windows (e.g., sleep, commute; overnight-safe with per-day-of-week toggles) during which any active Session is cleanly finalized and new triggers are inhibited until the window ends.
 
 ---
 
