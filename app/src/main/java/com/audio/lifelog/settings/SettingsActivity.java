@@ -55,6 +55,8 @@ public final class SettingsActivity extends Activity {
     private static final int REQUEST_TRANSIT_ACTIVITY = 7;
     /** Distinct from the transit request; only the Wi-Fi filter uses it. */
     private static final int REQUEST_WIFI_LOCATION = 8;
+    /** Distinct from permission codes; used for external QR scanner activity result. */
+    private static final int REQUEST_QR_SCAN = 9;
 
     /** Orders match DebounceWindow's declaration and the radio layout; never re-sort one alone. */
     private static final int[] DEBOUNCE_RADIO_IDS = {
@@ -80,6 +82,7 @@ public final class SettingsActivity extends Activity {
     private CompoundButton workstationAuto;
     private EditText workstationHost;
     private EditText workstationPort;
+    private Button scanPairingQrButton;
     private Spinner retention;
     private EditText preSharedToken;
     private CompoundButton autoUpdate;
@@ -107,12 +110,16 @@ public final class SettingsActivity extends Activity {
         workstationAuto = findViewById(R.id.workstation_auto_toggle);
         workstationHost = findViewById(R.id.workstation_host_input);
         workstationPort = findViewById(R.id.workstation_port_input);
+        scanPairingQrButton = findViewById(R.id.scan_pairing_qr_button);
         retention = findViewById(R.id.retention_spinner);
         preSharedToken = findViewById(R.id.pre_shared_token_input);
         autoUpdate = findViewById(R.id.auto_update_toggle);
 
         render(repository.load());
         attachListeners();
+        if (scanPairingQrButton != null) {
+            scanPairingQrButton.setOnClickListener(v -> onScanPairingQr());
+        }
         View testTrigger = findViewById(R.id.test_trigger_button);
         if (testTrigger != null) {
             testTrigger.setOnClickListener(v -> {
@@ -474,6 +481,57 @@ public final class SettingsActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == LaunchUpdateCheck.REQUEST_INSTALL) {
             LaunchUpdateCheck.reportInstallResult(resultCode);
+        } else if (requestCode == REQUEST_QR_SCAN && resultCode == RESULT_OK && data != null) {
+            String scanned = data.getStringExtra("SCAN_RESULT");
+            if (scanned != null) {
+                applyPairingPayload(scanned);
+            }
+        }
+    }
+
+    private void onScanPairingQr() {
+        if (haptics != null) {
+            haptics.performClick();
+        }
+        Intent scanIntent = new Intent("com.google.zxing.client.android.SCAN");
+        scanIntent.putExtra("SCAN_MODE", "QR_CODE_MODE");
+        if (scanIntent.resolveActivity(getPackageManager()) != null) {
+            startActivityForResult(scanIntent, REQUEST_QR_SCAN);
+            return;
+        }
+        EditText input = new EditText(this);
+        input.setHint(R.string.settings_pairing_qr_paste_hint);
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.settings_pairing_qr_paste_title)
+                .setView(input)
+                .setPositiveButton(android.R.string.ok,
+                        (dialog, which) -> applyPairingPayload(input.getText().toString()))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    boolean applyPairingPayload(String rawJson) {
+        try {
+            PairingQrPayload payload = PairingQrPayload.parse(rawJson);
+            Settings updated = repository.load().toBuilder()
+                    .workstation(payload.address())
+                    .preSharedToken(payload.token())
+                    .build();
+            repository.save(updated);
+            suppressToggleSave = true;
+            try {
+                render(updated);
+            } finally {
+                suppressToggleSave = false;
+            }
+            return true;
+        } catch (IllegalArgumentException invalid) {
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.settings_pairing_qr_invalid_title)
+                    .setMessage(invalid.getMessage())
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+            return false;
         }
     }
 

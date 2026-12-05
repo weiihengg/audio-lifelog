@@ -340,6 +340,15 @@
                     android:textColorHint="@color/lifelog_ink_tertiary"
                     android:textSize="13sp" />
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/scan_pairing_qr_button"
+                    style="@style/Widget.Lifelog.Button.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/settings_scan_pairing_qr"
+                    android:textSize="12sp" />
+
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
