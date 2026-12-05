@@ -16,6 +16,8 @@ import java.util.regex.Pattern;
  */
 public final class HttpSyncTransport implements SyncTransport {
     public static final String UPLOAD_PATH = "/api/v1/sessions/upload";
+    public static final String HEALTH_PATH = "/health";
+    private static final Pattern VERSION_FIELD = Pattern.compile("\"version\"\\s*:\\s*\"([^\"]+)\"");
     public static final String HEADER_TOKEN = "X-Lifelog-Token";
     public static final String HEADER_SHA256 = "X-Lifelog-SHA256";
     public static final String HEADER_METADATA_SHA256 = "X-Lifelog-Metadata-SHA256";
@@ -87,6 +89,53 @@ public final class HttpSyncTransport implements SyncTransport {
             throw new TransportTimeoutException("sync request timed out", e);
         } catch (IOException e) {
             throw new SyncTransportException("sync request failed", e);
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    /**
+     * Lightweight {@code GET /health} Connection Probe. Fails closed on disallowed destinations
+     * without opening a socket.
+     */
+    public ProbeResult probe(SyncTarget target, String token) {
+        Objects.requireNonNull(target, "target");
+        if (!target.resolved()) {
+            return ProbeResult.unreachable("Workstation address not configured");
+        }
+        String safeToken = token == null ? "" : token;
+        if (!LocalHostPolicy.isAllowed(target.scheme(), target.host(), safeToken)) {
+            return ProbeResult.unreachable("Blocked by transport security policy");
+        }
+        String url = target.scheme() + "://" + authority(target.host()) + ":"
+                + target.port() + HEALTH_PATH;
+        long startNs = System.nanoTime();
+        HttpConnection connection = null;
+        try {
+            connection = opener.open(url);
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(connectTimeoutMillis);
+            connection.setReadTimeout(readTimeoutMillis);
+            if (!safeToken.isEmpty()) {
+                connection.setRequestProperty(HEADER_TOKEN, safeToken);
+            }
+            int statusCode = connection.getResponseCode();
+            long latencyMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
+            if (statusCode >= 200 && statusCode < 300) {
+                String body = readBody(connection.getInputStream());
+                Matcher matcher = VERSION_FIELD.matcher(body);
+                String version = matcher.find() ? matcher.group(1) : "unknown";
+                return ProbeResult.connected(version, latencyMs);
+            }
+            consume(connection.getErrorStream());
+            if (statusCode == 401 || statusCode == 403) {
+                return ProbeResult.unauthorized();
+            }
+            return ProbeResult.unreachable("HTTP " + statusCode);
+        } catch (IOException e) {
+            return ProbeResult.unreachable(e.getMessage());
         } finally {
             if (connection != null) {
                 connection.disconnect();

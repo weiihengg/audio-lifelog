@@ -64,8 +64,10 @@
     <string name="settings_debounce_60">60 s</string>
     <string name="settings_nightly_sync">Nightly workstation sync (charging, unmetered Wi-Fi)</string>
     <string name="settings_workstation_auto">Auto-discover workstation (mDNS)</string>
-    <string name="settings_workstation_host">Manual host</string>
-    <string name="settings_workstation_port">Manual port</string>
+    <string name="settings_workstation_host">Workstation URL or host (e.g. 100.x.y.z:8765)</string>
+    <string name="settings_workstation_port">Manual port (optional if included in URL)</string>
+    <string name="settings_test_connection">Test Connection</string>
+    <string name="settings_testing_connection">Testing connection…</string>
     <string name="settings_retention_label">Local audio retention</string>
     <string name="settings_retention_24">24 hours</string>
     <string name="settings_retention_48">48 hours</string>
