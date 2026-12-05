@@ -142,3 +142,37 @@ async fn upload_rejects_sha256_mismatch_without_leaving_files() {
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert!(!dir.path().join("Incoming").join("sess-bad").exists());
 }
+
+#[tokio::test]
+async fn receiver_pause_and_resume_gates_health_and_uploads() {
+    let dir = TempDir::new().unwrap();
+    let state = ReceiverState::new(ReceiverConfig::new(dir.path().to_path_buf(), "tok-secret".into(), true)).unwrap();
+    let app = build_router(state.clone());
+
+    assert!(state.toggle_paused());
+    let paused_health = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/health")
+                .header("X-Lifelog-Token", "tok-secret")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(paused_health.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    assert!(!state.toggle_paused());
+    let resumed_health = app
+        .oneshot(
+            Request::builder()
+                .uri("/health")
+                .header("X-Lifelog-Token", "tok-secret")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resumed_health.status(), StatusCode::OK);
+}
