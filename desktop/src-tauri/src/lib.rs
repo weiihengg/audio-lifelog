@@ -4,7 +4,11 @@ use lifelog_receiver::{
 };
 use serde::Serialize;
 use std::path::PathBuf;
-use tauri::State;
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::TrayIconBuilder,
+    Manager, State, WindowEvent,
+};
 
 pub const DEFAULT_PORT: u16 = 8765;
 
@@ -128,7 +132,45 @@ pub fn run() {
             set_storage_root,
             reveal_session_dir
         ])
-        .setup(move |_app| {
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .setup(move |app| {
+            let open_item = MenuItem::with_id(app, "open", "Open Workstation", true, None::<&str>)?;
+            let pause_item = MenuItem::with_id(app, "toggle_pause", "Pause Receiver", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open_item, &pause_item, &quit_item])?;
+
+            let tray_pause_item = pause_item.clone();
+            TrayIconBuilder::new()
+                .menu(&menu)
+                .on_menu_event(move |app, event| match event.id.as_ref() {
+                    "open" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                    "toggle_pause" => {
+                        let st = app.state::<ReceiverState>();
+                        let now_paused = st.toggle_paused();
+                        let label = if now_paused {
+                            "Resume Receiver"
+                        } else {
+                            "Pause Receiver"
+                        };
+                        let _ = tray_pause_item.set_text(label);
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .build(app)?;
+
             tauri::async_runtime::spawn(async move {
                 let addr = format!("0.0.0.0:{DEFAULT_PORT}");
                 if let Ok(listener) = tokio::net::TcpListener::bind(&addr).await {

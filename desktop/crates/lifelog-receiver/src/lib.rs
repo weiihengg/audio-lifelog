@@ -224,6 +224,11 @@ impl ReceiverState {
         self.paused.store(paused, Ordering::SeqCst);
     }
 
+    pub fn toggle_paused(&self) -> bool {
+        let was_paused = self.paused.fetch_xor(true, Ordering::SeqCst);
+        !was_paused
+    }
+
     pub fn transfers(&self) -> Vec<TransferRecord> {
         self.transfers.read().expect("transfers lock").clone()
     }
