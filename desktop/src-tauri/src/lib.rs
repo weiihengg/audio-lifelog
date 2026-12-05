@@ -1,8 +1,10 @@
 use lifelog_receiver::{
-    build_router, generate_ingestion_token, ReceiverConfig, ReceiverState,
+    build_router, detect_endpoints, load_or_create_token, render_pairing_qr_svg, PairingPayload,
+    ReceiverConfig, ReceiverState, TransferRecord, APP_VERSION,
 };
+use serde::Serialize;
 use std::path::PathBuf;
-use tauri::Manager;
+use tauri::State;
 
 pub const DEFAULT_PORT: u16 = 8765;
 
@@ -14,15 +16,118 @@ fn default_storage_root() -> PathBuf {
         .join("Lifelog")
 }
 
+#[derive(Serialize)]
+struct WorkstationSnapshot {
+    version: &'static str,
+    paused: bool,
+    port: u16,
+    storage_root: String,
+    tailscale_url: Option<String>,
+    lan_url: Option<String>,
+    all_urls: Vec<String>,
+    require_token: bool,
+    transfers: Vec<TransferRecord>,
+}
+
+#[derive(Serialize)]
+struct PairingQrResponse {
+    payload_json: String,
+    svg: String,
+}
+
+#[tauri::command]
+fn get_workstation_snapshot(state: State<'_, ReceiverState>) -> WorkstationSnapshot {
+    let config = state.config();
+    let endpoints = detect_endpoints(DEFAULT_PORT);
+    WorkstationSnapshot {
+        version: APP_VERSION,
+        paused: state.is_paused(),
+        port: DEFAULT_PORT,
+        storage_root: config.storage_root.to_string_lossy().to_string(),
+        tailscale_url: endpoints.tailscale_url,
+        lan_url: endpoints.lan_url,
+        all_urls: endpoints.all_urls,
+        require_token: config.require_token,
+        transfers: state.transfers(),
+    }
+}
+
+#[tauri::command]
+fn get_pairing_qr(state: State<'_, ReceiverState>, url: Option<String>) -> Result<PairingQrResponse, String> {
+    let config = state.config();
+    let endpoints = detect_endpoints(DEFAULT_PORT);
+    let chosen_url = url
+        .filter(|u| !u.trim().is_empty())
+        .or(endpoints.tailscale_url)
+        .or(endpoints.lan_url)
+        .unwrap_or_else(|| format!("http://127.0.0.1:{DEFAULT_PORT}"));
+    let token = if config.require_token {
+        config.ingestion_token
+    } else {
+        String::new()
+    };
+    let payload = PairingPayload {
+        url: chosen_url,
+        token,
+    };
+    let payload_json = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
+    let svg = render_pairing_qr_svg(&payload)?;
+    Ok(PairingQrResponse { payload_json, svg })
+}
+
+#[tauri::command]
+fn set_require_token(state: State<'_, ReceiverState>, require_token: bool) {
+    state.set_require_token(require_token);
+}
+
+#[tauri::command]
+fn set_storage_root(state: State<'_, ReceiverState>, path: String) -> Result<String, String> {
+    let layout = state
+        .set_storage_root(PathBuf::from(path))
+        .map_err(|e| e.to_string())?;
+    Ok(layout.root.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn reveal_session_dir(path: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(&path);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("explorer");
+        c.arg(&path);
+        c
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(&path);
+        c
+    };
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let token = generate_ingestion_token();
-    let config = ReceiverConfig::new(default_storage_root(), token, true);
+    let root = default_storage_root();
+    let token = load_or_create_token(&root).expect("failed to load or create ingestion token");
+    let config = ReceiverConfig::new(root, token, true);
     let state = ReceiverState::new(config).expect("failed to initialize 3-stage Lifelog storage");
 
     let server_state = state.clone();
     tauri::Builder::default()
         .manage(state)
+        .invoke_handler(tauri::generate_handler![
+            get_workstation_snapshot,
+            get_pairing_qr,
+            set_require_token,
+            set_storage_root,
+            reveal_session_dir
+        ])
         .setup(move |_app| {
             tauri::async_runtime::spawn(async move {
                 let addr = format!("0.0.0.0:{DEFAULT_PORT}");
