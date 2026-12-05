@@ -7,8 +7,9 @@ use std::path::PathBuf;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    Manager, State, WindowEvent,
+    AppHandle, Manager, State, WindowEvent,
 };
+use tauri_plugin_updater::UpdaterExt;
 
 pub const DEFAULT_PORT: u16 = 8765;
 
@@ -115,6 +116,22 @@ fn reveal_session_dir(path: String) -> Result<(), String> {
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn check_for_updates(app: AppHandle) -> Result<String, String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    match updater.check().await.map_err(|e| e.to_string())? {
+        Some(update) => {
+            let version = update.version.clone();
+            update
+                .download_and_install(|_, _| {}, || {})
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(format!("Updated to v{version}. Restart to apply."))
+        }
+        None => Ok("Up to date.".to_string()),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let root = default_storage_root();
@@ -124,13 +141,15 @@ pub fn run() {
 
     let server_state = state.clone();
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             get_workstation_snapshot,
             get_pairing_qr,
             set_require_token,
             set_storage_root,
-            reveal_session_dir
+            reveal_session_dir,
+            check_for_updates
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -170,6 +189,13 @@ pub fn run() {
                     _ => {}
                 })
                 .build(app)?;
+
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                if let Ok(updater) = handle.updater() {
+                    let _ = updater.check().await;
+                }
+            });
 
             tauri::async_runtime::spawn(async move {
                 let addr = format!("0.0.0.0:{DEFAULT_PORT}");
