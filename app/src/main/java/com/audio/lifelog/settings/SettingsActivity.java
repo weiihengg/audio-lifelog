@@ -31,6 +31,9 @@ import com.audio.lifelog.haptics.UiHapticFeedback;
 import com.audio.lifelog.integration.LifelogStatusSnapshot;
 import com.audio.lifelog.integration.PostureSensorSampler;
 import com.audio.lifelog.integration.TriggerTestSession;
+import com.audio.lifelog.sync.HttpSyncTransport;
+import com.audio.lifelog.sync.ProbeResult;
+import com.audio.lifelog.sync.SyncTarget;
 import com.audio.lifelog.updates.LaunchUpdateCheck;
 import com.audio.lifelog.permissions.PermissionChecks;
 import com.audio.lifelog.wifi.WifiSsidReader;
@@ -80,6 +83,14 @@ public final class SettingsActivity extends Activity {
     private CompoundButton workstationAuto;
     private EditText workstationHost;
     private EditText workstationPort;
+    private Button testConnectionButton;
+    private TextView connectionProbeStatus;
+    private ConnectionProber connectionProber = (target, token, callback) -> {
+        new Thread(() -> {
+            ProbeResult result = new HttpSyncTransport().probe(target, token);
+            callback.onResult(result);
+        }, "lifelog-connection-probe").start();
+    };
     private Spinner retention;
     private EditText preSharedToken;
     private CompoundButton autoUpdate;
@@ -107,12 +118,17 @@ public final class SettingsActivity extends Activity {
         workstationAuto = findViewById(R.id.workstation_auto_toggle);
         workstationHost = findViewById(R.id.workstation_host_input);
         workstationPort = findViewById(R.id.workstation_port_input);
+        testConnectionButton = findViewById(R.id.test_connection_button);
+        connectionProbeStatus = findViewById(R.id.connection_probe_status);
         retention = findViewById(R.id.retention_spinner);
         preSharedToken = findViewById(R.id.pre_shared_token_input);
         autoUpdate = findViewById(R.id.auto_update_toggle);
 
         render(repository.load());
         attachListeners();
+        if (testConnectionButton != null) {
+            testConnectionButton.setOnClickListener(v -> onTestConnection());
+        }
         View testTrigger = findViewById(R.id.test_trigger_button);
         if (testTrigger != null) {
             testTrigger.setOnClickListener(v -> {
@@ -555,16 +571,63 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    interface ProbeCallback {
+        void onResult(ProbeResult result);
+    }
+
+    interface ConnectionProber {
+        void probe(SyncTarget target, String token, ProbeCallback callback);
+    }
+
+    void setConnectionProberForTest(ConnectionProber prober) {
+        this.connectionProber = prober;
+    }
+
+    private void onTestConnection() {
+        if (haptics != null) {
+            haptics.performClick();
+        }
+        saveFromViews();
+        Settings current = repository.load();
+        SyncTarget target = SyncTarget.resolve(current.workstation(), null);
+        if (!target.resolved()) {
+            showProbeStatus(ProbeResult.unreachable("Configure a manual URL or host:port first").formatSummary());
+            return;
+        }
+        showProbeStatus(getString(R.string.settings_testing_connection));
+        connectionProber.probe(target, current.preSharedToken(),
+                result -> runOnUiThread(() -> showProbeStatus(result.formatSummary())));
+    }
+
+    private void showProbeStatus(String message) {
+        if (connectionProbeStatus != null) {
+            connectionProbeStatus.setVisibility(View.VISIBLE);
+            connectionProbeStatus.setText(message);
+        }
+    }
+
     private WorkstationAddress readWorkstation(WorkstationAddress previous) {
         if (workstationAuto.isChecked()) {
             return WorkstationAddress.automatic();
         }
         String host = workstationHost.getText().toString().trim();
         String portText = workstationPort.getText().toString().trim();
-        if (host.isEmpty() || portText.isEmpty()) {
+        if (host.isEmpty()) {
             return previous.autoMdns() ? WorkstationAddress.manualUnconfigured() : previous;
         }
+        if (portText.isEmpty()) {
+            try {
+                return WorkstationAddress.parse(host);
+            } catch (IllegalArgumentException invalidInput) {
+                return previous.autoMdns() ? WorkstationAddress.manualUnconfigured() : previous;
+            }
+        }
         try {
+            if (host.contains("://")) {
+                WorkstationAddress parsed = WorkstationAddress.parse(host);
+                return WorkstationAddress.manual(parsed.scheme(), parsed.host(),
+                        Integer.parseInt(portText));
+            }
             return WorkstationAddress.manual(host, Integer.parseInt(portText));
         } catch (IllegalArgumentException invalidInput) {
             // Partial typing or a bad port must not erase the last complete override.
