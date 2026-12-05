@@ -62,7 +62,22 @@
     <string name="settings_debounce_15">15 s</string>
     <string name="settings_debounce_30">30 s</string>
     <string name="settings_debounce_60">60 s</string>
-    <string name="settings_nightly_sync">Nightly workstation sync (charging, unmetered Wi-Fi)</string>
+    <string name="settings_nightly_sync">Enable Auto-Sync</string>
+    <string name="settings_sync_frequency_label">Auto-Sync Schedule</string>
+    <string name="settings_sync_freq_off">Off</string>
+    <string name="settings_sync_freq_daily">Daily</string>
+    <string name="settings_sync_freq_weekly">Weekly</string>
+    <string name="settings_sync_require_charging">Require Charging</string>
+    <string name="settings_sync_require_unmetered">Require Unmetered Wi-Fi</string>
+    <string-array name="weekly_sync_days">
+        <item>Monday</item>
+        <item>Tuesday</item>
+        <item>Wednesday</item>
+        <item>Thursday</item>
+        <item>Friday</item>
+        <item>Saturday</item>
+        <item>Sunday</item>
+    </string-array>
     <string name="settings_workstation_auto">Auto-discover workstation (mDNS)</string>
     <string name="settings_workstation_host">Workstation URL or host (e.g. 100.x.y.z:8765)</string>
     <string name="settings_workstation_port">Manual port (optional if included in URL)</string>
