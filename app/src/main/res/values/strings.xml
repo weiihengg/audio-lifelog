@@ -83,6 +83,10 @@
     <string name="settings_workstation_port">Manual port (optional if included in URL)</string>
     <string name="settings_test_connection">Test Connection</string>
     <string name="settings_testing_connection">Testing connection…</string>
+    <string name="settings_scan_pairing_qr">Scan Pairing QR</string>
+    <string name="settings_pairing_qr_paste_title">Pair Workstation</string>
+    <string name="settings_pairing_qr_paste_hint">Paste pairing JSON ({"url":"…","token":"…"})</string>
+    <string name="settings_pairing_qr_invalid_title">Invalid Pairing QR</string>
     <string name="settings_retention_label">Local audio retention</string>
     <string name="settings_retention_24">24 hours</string>
     <string name="settings_retention_48">48 hours</string>
