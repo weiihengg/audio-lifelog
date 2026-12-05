@@ -99,6 +99,8 @@ public final class LifelogForegroundService extends Service {
 
     private static final String CHANNEL_ID = "lifelog_armed";
     private static final int NOTIFICATION_ID = 1;
+    static final String LIFT_GRACE_CHANNEL_ID = "lifelog_lift_grace";
+    static final int LIFT_GRACE_NOTIFICATION_ID = 2;
 
     private SettingsRepository settings;
     private LifelogRuntime runtime;
@@ -269,7 +271,11 @@ public final class LifelogForegroundService extends Service {
             // repository remains the owner; the runtime copies only its Wi-Fi policy (keeping the
             // saved list when the master toggle goes off).
             if (runtime != null) {
-                runtime.applyWifiFilter(settings.load());
+                Settings reloaded = settings.load();
+                runtime.applyWifiFilter(reloaded);
+                runtime.applyQuietSchedules(reloaded);
+                runtime.onQuietScheduleActive(com.audio.lifelog.settings.QuietScheduleEvaluator
+                        .isQuietAt(reloaded.quietSchedules(), java.time.ZonedDateTime.now()));
                 syncWifiObserver(runtime.state() != State.DISARMED);
                 if (wifiObserver != null) {
                     wifiObserver.publishCurrent();
@@ -498,6 +504,8 @@ public final class LifelogForegroundService extends Service {
             default:
                 return;
         }
+        runtime.onQuietScheduleActive(com.audio.lifelog.settings.QuietScheduleEvaluator
+                .isQuietAt(runtime.settings().quietSchedules(), java.time.ZonedDateTime.now()));
         runtime.pumpSensors();
         LifelogStatusBus.publish(runtime.statusSnapshot());
     }
@@ -516,6 +524,7 @@ public final class LifelogForegroundService extends Service {
         }
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.notify(NOTIFICATION_ID, buildNotification(runtime.state()));
+        syncLiftGraceNotification(runtime.isInLiftGrace(), runtime.liftGraceRemainingSeconds());
     }
 
     @Override
@@ -555,7 +564,47 @@ public final class LifelogForegroundService extends Service {
                     NotificationManager.IMPORTANCE_LOW);
             channel.setDescription("Persistent state while the lifelog service is armed");
             manager.createNotificationChannel(channel);
+            createLiftGraceChannel();
         }
+    }
+
+    void createLiftGraceChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            NotificationChannel graceChannel = new NotificationChannel(
+                    LIFT_GRACE_CHANNEL_ID,
+                    "Lift Grace",
+                    NotificationManager.IMPORTANCE_HIGH);
+            graceChannel.setDescription("Silent heads-up notice while recording continues during Lift Grace");
+            graceChannel.setSound(null, null);
+            graceChannel.enableVibration(false);
+            manager.createNotificationChannel(graceChannel);
+        }
+    }
+
+    void syncLiftGraceNotification(boolean inLiftGrace, long remainingSeconds) {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (!inLiftGrace) {
+            manager.cancel(LIFT_GRACE_NOTIFICATION_ID);
+            return;
+        }
+        Intent openApp = new Intent(this, MainActivity.class);
+        int pendingIntentFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            pendingIntentFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent contentIntent = PendingIntent.getActivity(this, 0, openApp, pendingIntentFlags);
+        Notification notice = new Notification.Builder(this, LIFT_GRACE_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("Recording continuing (Lift Grace)")
+                .setContentText("Put phone back on desk within " + remainingSeconds + "s to avoid pausing")
+                .setContentIntent(contentIntent)
+                .setOnlyAlertOnce(true)
+                .setOngoing(true)
+                .setCategory(Notification.CATEGORY_STATUS)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .build();
+        manager.notify(LIFT_GRACE_NOTIFICATION_ID, notice);
     }
 
     private Notification buildNotification(State state) {

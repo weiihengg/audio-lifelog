@@ -99,6 +99,29 @@ public final class LifelogRuntime implements FocusDecisionSink {
         return settings;
     }
 
+    public synchronized boolean isInLiftGrace() {
+        return machine.isInLiftGrace();
+    }
+
+    public synchronized long liftGraceRemainingSeconds() {
+        return machine.liftGraceRemainingSeconds();
+    }
+
+    public synchronized void onQuietScheduleActive(boolean active) {
+        if (machine.isQuietScheduleActive() == active) {
+            return;
+        }
+        apply(machine.onEvent(active
+                ? com.audio.lifelog.debounce.QuietScheduleEvent.ACTIVE
+                : com.audio.lifelog.debounce.QuietScheduleEvent.INACTIVE));
+    }
+
+    public synchronized void applyQuietSchedules(Settings latestSettings) {
+        this.settings = this.settings.toBuilder()
+                .quietSchedules(latestSettings.quietSchedules())
+                .build();
+    }
+
     /**
      * Applies a newly saved settings record's Wi-Fi policy to this live session: the master
      * filter, its whitelist and the rejoin opt-in are the one record's Wi-Fi half. The repository
