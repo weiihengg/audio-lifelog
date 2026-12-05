@@ -12,3 +12,5 @@ app/build/
 __pycache__/
 *.pyc
 .scratch/audio-lifelog-v003/evidence/acceptance/
+desktop/target/
+desktop/src-tauri/target/
