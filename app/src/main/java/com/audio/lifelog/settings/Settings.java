@@ -1,5 +1,6 @@
 package com.audio.lifelog.settings;
 
+import java.time.DayOfWeek;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -21,6 +22,10 @@ public final class Settings {
             "",
             ChunkDuration.DEFAULT,
             false,
+            true,
+            SyncFrequency.DAILY,
+            DayOfWeek.SUNDAY,
+            true,
             true);
 
     private final DeskTriggerMode deskTriggerMode;
@@ -35,13 +40,18 @@ public final class Settings {
     private final ChunkDuration chunkDuration;
     private final boolean wifiAutoArmOnRejoin;
     private final boolean autoCheckUpdatesOnLaunch;
+    private final SyncFrequency syncFrequency;
+    private final DayOfWeek weeklySyncDay;
+    private final boolean syncRequireCharging;
+    private final boolean syncRequireUnmetered;
 
     private Settings(DeskTriggerMode deskTriggerMode, boolean wifiFilterEnabled,
             List<String> allowedSsids, boolean transitInhibitEnabled,
             DebounceWindow debounceWindow, boolean nightlySyncEnabled,
             WorkstationAddress workstation, RetentionPolicy retentionPolicy,
             String preSharedToken, ChunkDuration chunkDuration, boolean wifiAutoArmOnRejoin,
-            boolean autoCheckUpdatesOnLaunch) {
+            boolean autoCheckUpdatesOnLaunch, SyncFrequency syncFrequency,
+            DayOfWeek weeklySyncDay, boolean syncRequireCharging, boolean syncRequireUnmetered) {
         this.deskTriggerMode = deskTriggerMode;
         this.wifiFilterEnabled = wifiFilterEnabled;
         this.allowedSsids = allowedSsids;
@@ -54,6 +64,10 @@ public final class Settings {
         this.chunkDuration = chunkDuration;
         this.wifiAutoArmOnRejoin = wifiAutoArmOnRejoin;
         this.autoCheckUpdatesOnLaunch = autoCheckUpdatesOnLaunch;
+        this.syncFrequency = syncFrequency;
+        this.weeklySyncDay = weeklySyncDay;
+        this.syncRequireCharging = syncRequireCharging;
+        this.syncRequireUnmetered = syncRequireUnmetered;
     }
 
     public static Settings defaults() {
@@ -125,6 +139,22 @@ public final class Settings {
         return autoCheckUpdatesOnLaunch;
     }
 
+    public SyncFrequency syncFrequency() {
+        return syncFrequency;
+    }
+
+    public DayOfWeek weeklySyncDay() {
+        return weeklySyncDay;
+    }
+
+    public boolean syncRequireCharging() {
+        return syncRequireCharging;
+    }
+
+    public boolean syncRequireUnmetered() {
+        return syncRequireUnmetered;
+    }
+
     public Builder toBuilder() {
         return new Builder(this);
     }
@@ -143,6 +173,10 @@ public final class Settings {
         private ChunkDuration chunkDuration;
         private boolean wifiAutoArmOnRejoin;
         private boolean autoCheckUpdatesOnLaunch;
+        private SyncFrequency syncFrequency;
+        private DayOfWeek weeklySyncDay;
+        private boolean syncRequireCharging;
+        private boolean syncRequireUnmetered;
 
         private Builder(Settings source) {
             this.deskTriggerMode = source.deskTriggerMode;
@@ -157,6 +191,10 @@ public final class Settings {
             this.chunkDuration = source.chunkDuration;
             this.wifiAutoArmOnRejoin = source.wifiAutoArmOnRejoin;
             this.autoCheckUpdatesOnLaunch = source.autoCheckUpdatesOnLaunch;
+            this.syncFrequency = source.syncFrequency;
+            this.weeklySyncDay = source.weeklySyncDay;
+            this.syncRequireCharging = source.syncRequireCharging;
+            this.syncRequireUnmetered = source.syncRequireUnmetered;
         }
 
         public Builder deskTriggerMode(DeskTriggerMode value) {
@@ -186,6 +224,11 @@ public final class Settings {
 
         public Builder nightlySyncEnabled(boolean value) {
             this.nightlySyncEnabled = value;
+            if (!value) {
+                this.syncFrequency = SyncFrequency.OFF;
+            } else if (this.syncFrequency == SyncFrequency.OFF) {
+                this.syncFrequency = SyncFrequency.DAILY;
+            }
             return this;
         }
 
@@ -219,11 +262,33 @@ public final class Settings {
             return this;
         }
 
+        public Builder syncFrequency(SyncFrequency value) {
+            this.syncFrequency = Objects.requireNonNull(value, "syncFrequency");
+            this.nightlySyncEnabled = value != SyncFrequency.OFF;
+            return this;
+        }
+
+        public Builder weeklySyncDay(DayOfWeek value) {
+            this.weeklySyncDay = Objects.requireNonNull(value, "weeklySyncDay");
+            return this;
+        }
+
+        public Builder syncRequireCharging(boolean value) {
+            this.syncRequireCharging = value;
+            return this;
+        }
+
+        public Builder syncRequireUnmetered(boolean value) {
+            this.syncRequireUnmetered = value;
+            return this;
+        }
+
         public Settings build() {
             return new Settings(deskTriggerMode, wifiFilterEnabled, allowedSsids,
                     transitInhibitEnabled, debounceWindow, nightlySyncEnabled, workstation,
                     retentionPolicy, preSharedToken, chunkDuration, wifiAutoArmOnRejoin,
-                    autoCheckUpdatesOnLaunch);
+                    autoCheckUpdatesOnLaunch, syncFrequency, weeklySyncDay,
+                    syncRequireCharging, syncRequireUnmetered);
         }
     }
 }

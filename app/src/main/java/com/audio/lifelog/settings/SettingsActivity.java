@@ -31,9 +31,13 @@ import com.audio.lifelog.haptics.UiHapticFeedback;
 import com.audio.lifelog.integration.LifelogStatusSnapshot;
 import com.audio.lifelog.integration.PostureSensorSampler;
 import com.audio.lifelog.integration.TriggerTestSession;
+import com.audio.lifelog.offload.NightlyOffloadSetup;
+import com.audio.lifelog.offload.WorkManagerOffloadScheduler;
 import com.audio.lifelog.updates.LaunchUpdateCheck;
 import com.audio.lifelog.permissions.PermissionChecks;
 import com.audio.lifelog.wifi.WifiSsidReader;
+
+import java.time.DayOfWeek;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -64,6 +68,9 @@ public final class SettingsActivity extends Activity {
     private static final int[] CHUNK_RADIO_IDS = {
             R.id.chunk_30_radio, R.id.chunk_60_radio, R.id.chunk_off_radio
     };
+    private static final int[] SYNC_FREQ_RADIO_IDS = {
+            R.id.sync_freq_off, R.id.sync_freq_daily, R.id.sync_freq_weekly
+    };
 
     private SettingsRepository repository;
     private Spinner deskMode;
@@ -77,6 +84,10 @@ public final class SettingsActivity extends Activity {
     private RadioGroup debounceGroup;
     private RadioGroup chunkGroup;
     private CompoundButton nightlySync;
+    private RadioGroup syncFrequencyGroup;
+    private Spinner weeklySyncDaySpinner;
+    private CompoundButton syncRequireCharging;
+    private CompoundButton syncRequireUnmetered;
     private CompoundButton workstationAuto;
     private EditText workstationHost;
     private EditText workstationPort;
@@ -104,6 +115,10 @@ public final class SettingsActivity extends Activity {
         debounceGroup = findViewById(R.id.debounce_group);
         chunkGroup = findViewById(R.id.chunk_group);
         nightlySync = findViewById(R.id.nightly_sync_toggle);
+        syncFrequencyGroup = findViewById(R.id.sync_frequency_group);
+        weeklySyncDaySpinner = findViewById(R.id.weekly_sync_day_spinner);
+        syncRequireCharging = findViewById(R.id.sync_require_charging_toggle);
+        syncRequireUnmetered = findViewById(R.id.sync_require_unmetered_toggle);
         workstationAuto = findViewById(R.id.workstation_auto_toggle);
         workstationHost = findViewById(R.id.workstation_host_input);
         workstationPort = findViewById(R.id.workstation_port_input);
@@ -133,6 +148,12 @@ public final class SettingsActivity extends Activity {
         debounceGroup.check(DEBOUNCE_RADIO_IDS[settings.debounceWindow().ordinal()]);
         chunkGroup.check(CHUNK_RADIO_IDS[settings.chunkDuration().ordinal()]);
         nightlySync.setChecked(settings.nightlySyncEnabled());
+        syncFrequencyGroup.check(SYNC_FREQ_RADIO_IDS[settings.syncFrequency().ordinal()]);
+        weeklySyncDaySpinner.setSelection(settings.weeklySyncDay().getValue() - 1);
+        weeklySyncDaySpinner.setVisibility(
+                settings.syncFrequency() == SyncFrequency.WEEKLY ? View.VISIBLE : View.GONE);
+        syncRequireCharging.setChecked(settings.syncRequireCharging());
+        syncRequireUnmetered.setChecked(settings.syncRequireUnmetered());
         WorkstationAddress workstation = settings.workstation();
         workstationAuto.setChecked(workstation.autoMdns());
         workstationHost.setText(workstation.host());
@@ -200,7 +221,56 @@ public final class SettingsActivity extends Activity {
                 saveFromViews();
             }
         });
-        nightlySync.setOnCheckedChangeListener(onToggle);
+        nightlySync.setOnCheckedChangeListener((button, checked) -> {
+            if (!suppressToggleSave) {
+                if (haptics != null) {
+                    haptics.performTick();
+                }
+                suppressToggleSave = true;
+                try {
+                    if (!checked) {
+                        syncFrequencyGroup.check(R.id.sync_freq_off);
+                    } else if (syncFrequencyGroup.getCheckedRadioButtonId() == R.id.sync_freq_off) {
+                        syncFrequencyGroup.check(R.id.sync_freq_daily);
+                    }
+                    weeklySyncDaySpinner.setVisibility(
+                            syncFrequencyGroup.getCheckedRadioButtonId() == R.id.sync_freq_weekly
+                                    ? View.VISIBLE : View.GONE);
+                } finally {
+                    suppressToggleSave = false;
+                }
+                saveFromViews();
+            }
+        });
+        syncFrequencyGroup.setOnCheckedChangeListener((group, checkedId) -> {
+            if (!suppressToggleSave && checkedId != -1) {
+                if (haptics != null) {
+                    haptics.performTick();
+                }
+                suppressToggleSave = true;
+                try {
+                    nightlySync.setChecked(checkedId != R.id.sync_freq_off);
+                    weeklySyncDaySpinner.setVisibility(
+                            checkedId == R.id.sync_freq_weekly ? View.VISIBLE : View.GONE);
+                } finally {
+                    suppressToggleSave = false;
+                }
+                saveFromViews();
+            }
+        });
+        weeklySyncDaySpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (!suppressToggleSave) {
+                    saveFromViews();
+                }
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) { }
+        });
+        syncRequireCharging.setOnCheckedChangeListener(onToggle);
+        syncRequireUnmetered.setOnCheckedChangeListener(onToggle);
         wifiAutoArm.setOnCheckedChangeListener(onToggle);
         autoUpdate.setOnCheckedChangeListener(onToggle);
         workstationAuto.setOnCheckedChangeListener(onToggle);
@@ -344,7 +414,11 @@ public final class SettingsActivity extends Activity {
                 .wifiAutoArmOnRejoin(wifiFilterEffective() && wifiAutoArm.isChecked())
                 .allowedSsids(parseSsids(allowedSsids.getText().toString()))
                 .transitInhibitEnabled(transitGuardEffective())
-                .nightlySyncEnabled(nightlySync.isChecked())
+                .syncFrequency(syncFrequencyFromCheckedId(syncFrequencyGroup.getCheckedRadioButtonId()))
+                .weeklySyncDay(DayOfWeek.of(Math.max(1, Math.min(7,
+                        weeklySyncDaySpinner.getSelectedItemPosition() + 1))))
+                .syncRequireCharging(syncRequireCharging.isChecked())
+                .syncRequireUnmetered(syncRequireUnmetered.isChecked())
                 .debounceWindow(debounceFromCheckedId(debounceGroup.getCheckedRadioButtonId()))
                 .chunkDuration(chunkFromCheckedId(chunkGroup.getCheckedRadioButtonId()))
                 .retentionPolicy(retentionFrom(retention.getSelectedItemPosition()))
@@ -354,6 +428,16 @@ public final class SettingsActivity extends Activity {
         Settings updated = builder.build();
         repository.save(updated);
         applyAutoArmAvailability();
+        if (current.syncFrequency() != updated.syncFrequency()
+                || current.weeklySyncDay() != updated.weeklySyncDay()
+                || current.syncRequireCharging() != updated.syncRequireCharging()
+                || current.syncRequireUnmetered() != updated.syncRequireUnmetered()) {
+            try {
+                NightlyOffloadSetup.configure(new WorkManagerOffloadScheduler(this), updated);
+            } catch (IllegalStateException ignored) {
+                // WorkManager may not be initialized in isolated Activity unit tests.
+            }
+        }
         // Only Wi-Fi edits need to reach a live session. Initial render callbacks and unrelated
         // controls still persist normally but do not start/signal the background service. The
         // rejoin opt-in is part of that half: a toggle-only save must update a running service.
@@ -608,5 +692,15 @@ public final class SettingsActivity extends Activity {
             }
         }
         return Settings.defaults().chunkDuration();
+    }
+
+    private static SyncFrequency syncFrequencyFromCheckedId(int checkedId) {
+        SyncFrequency[] values = SyncFrequency.values();
+        for (int i = 0; i < SYNC_FREQ_RADIO_IDS.length; i++) {
+            if (SYNC_FREQ_RADIO_IDS[i] == checkedId) {
+                return values[i];
+            }
+        }
+        return SyncFrequency.DAILY;
     }
 }

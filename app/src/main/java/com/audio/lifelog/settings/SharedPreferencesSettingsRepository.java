@@ -3,6 +3,7 @@ package com.audio.lifelog.settings;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.time.DayOfWeek;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -20,6 +21,10 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
     private static final String KEY_TRANSIT = "transit_inhibit_enabled";
     private static final String KEY_DEBOUNCE = "debounce_seconds";
     private static final String KEY_NIGHTLY_SYNC = "nightly_sync_enabled";
+    private static final String KEY_SYNC_FREQUENCY = "sync_frequency";
+    private static final String KEY_WEEKLY_SYNC_DAY = "weekly_sync_day";
+    private static final String KEY_SYNC_REQUIRE_CHARGING = "sync_require_charging";
+    private static final String KEY_SYNC_REQUIRE_UNMETERED = "sync_require_unmetered";
     private static final String KEY_WORKSTATION_AUTO = "workstation_auto_mdns";
     private static final String KEY_SCHEME = "workstation_scheme";
     private static final String KEY_HOST = "workstation_host";
@@ -60,7 +65,23 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
         builder.transitInhibitEnabled(prefs.getBoolean(KEY_TRANSIT, false));
         builder.debounceWindow(DebounceWindow.fromSeconds(
                 prefs.getLong(KEY_DEBOUNCE, DebounceWindow.SECONDS_30.seconds())));
-        builder.nightlySyncEnabled(prefs.getBoolean(KEY_NIGHTLY_SYNC, true));
+        boolean legacyNightly = prefs.getBoolean(KEY_NIGHTLY_SYNC, true);
+        String freqRaw = prefs.getString(KEY_SYNC_FREQUENCY, null);
+        if (freqRaw != null) {
+            try {
+                builder.syncFrequency(SyncFrequency.valueOf(freqRaw));
+            } catch (IllegalArgumentException ignored) {
+                builder.nightlySyncEnabled(legacyNightly);
+            }
+        } else {
+            builder.nightlySyncEnabled(legacyNightly);
+        }
+        int dayVal = prefs.getInt(KEY_WEEKLY_SYNC_DAY, DayOfWeek.SUNDAY.getValue());
+        if (dayVal >= 1 && dayVal <= 7) {
+            builder.weeklySyncDay(DayOfWeek.of(dayVal));
+        }
+        builder.syncRequireCharging(prefs.getBoolean(KEY_SYNC_REQUIRE_CHARGING, true));
+        builder.syncRequireUnmetered(prefs.getBoolean(KEY_SYNC_REQUIRE_UNMETERED, true));
         boolean autoMdns = prefs.getBoolean(KEY_WORKSTATION_AUTO, true);
         if (autoMdns) {
             builder.workstation(WorkstationAddress.automatic());
@@ -104,6 +125,10 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
                 .putBoolean(KEY_TRANSIT, settings.transitInhibitEnabled())
                 .putLong(KEY_DEBOUNCE, settings.debounceWindow().seconds())
                 .putBoolean(KEY_NIGHTLY_SYNC, settings.nightlySyncEnabled())
+                .putString(KEY_SYNC_FREQUENCY, settings.syncFrequency().name())
+                .putInt(KEY_WEEKLY_SYNC_DAY, settings.weeklySyncDay().getValue())
+                .putBoolean(KEY_SYNC_REQUIRE_CHARGING, settings.syncRequireCharging())
+                .putBoolean(KEY_SYNC_REQUIRE_UNMETERED, settings.syncRequireUnmetered())
                 .putBoolean(KEY_WORKSTATION_AUTO, workstation.autoMdns())
                 .putString(KEY_SCHEME, workstation.scheme())
                 .putString(KEY_HOST, workstation.host())
