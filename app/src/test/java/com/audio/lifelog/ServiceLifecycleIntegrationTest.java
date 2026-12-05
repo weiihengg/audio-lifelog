@@ -83,6 +83,10 @@ public class ServiceLifecycleIntegrationTest {
         ShadowVibrator shadowVibrator = shadowOf(vibrator);
         shadowVibrator.setHasVibrator(true);
         shadowVibrator.reset();
+        com.audio.lifelog.settings.SettingsRepository repo =
+                new com.audio.lifelog.settings.SharedPreferencesSettingsRepository(app);
+        repo.save(com.audio.lifelog.settings.Settings.defaults().toBuilder()
+                .liftGraceSeconds(0L).build());
     }
 
     @Test

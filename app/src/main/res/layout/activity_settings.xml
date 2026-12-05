@@ -306,6 +306,77 @@
                     android:textColor="@color/lifelog_ink_primary"
                     android:textSize="14sp" />
 
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/settings_sync_frequency_label"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="12sp" />
+
+                <RadioGroup
+                    android:id="@+id/sync_frequency_group"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="horizontal">
+
+                    <RadioButton
+                        android:id="@+id/sync_freq_off"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/settings_sync_freq_off"
+                        android:textColor="@color/lifelog_ink_primary"
+                        android:textSize="13sp" />
+
+                    <RadioButton
+                        android:id="@+id/sync_freq_daily"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/settings_sync_freq_daily"
+                        android:textColor="@color/lifelog_ink_primary"
+                        android:textSize="13sp" />
+
+                    <RadioButton
+                        android:id="@+id/sync_freq_weekly"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/settings_sync_freq_weekly"
+                        android:textColor="@color/lifelog_ink_primary"
+                        android:textSize="13sp" />
+                </RadioGroup>
+
+                <Spinner
+                    android:id="@+id/weekly_sync_day_spinner"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:entries="@array/weekly_sync_days"
+                    android:visibility="gone" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/sync_require_charging_toggle"
+                    style="@style/Widget.Lifelog.Switch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/settings_sync_require_charging"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textSize="14sp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/sync_require_unmetered_toggle"
+                    style="@style/Widget.Lifelog.Switch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/settings_sync_require_unmetered"
+                    android:textColor="@color/lifelog_ink_primary"
+                    android:textSize="14sp" />
+
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/workstation_auto_toggle"
                     style="@style/Widget.Lifelog.Switch"
@@ -349,6 +420,24 @@
                     android:text="@string/settings_scan_pairing_qr"
                     android:textSize="12sp" />
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/test_connection_button"
+                    style="@style/Widget.Lifelog.Button.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/settings_test_connection"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/connection_probe_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:fontFamily="monospace"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

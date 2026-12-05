@@ -44,12 +44,14 @@ public class SettingsDebounceWiringTest {
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
                 Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS);
         repository = new SharedPreferencesSettingsRepository(RuntimeEnvironment.getApplication());
+        repository.save(Settings.defaults().toBuilder().liftGraceSeconds(0L).build());
         FileCreatingMediaRecorder.resetCommands();
     }
 
     @Test
     public void storedFifteenSecondWindow_finalizesAtFifteenSecondsInTheNextSession() {
         repository.save(Settings.defaults().toBuilder()
+                .liftGraceSeconds(0L)
                 .debounceWindow(DebounceWindow.SECONDS_15).build());
         LifelogForegroundService service = startArmed();
 
@@ -66,6 +68,7 @@ public class SettingsDebounceWiringTest {
     @Test
     public void storedSixtySecondWindow_ignoresThirtySecondsAndFinalizesAtSixty() {
         repository.save(Settings.defaults().toBuilder()
+                .liftGraceSeconds(0L)
                 .debounceWindow(DebounceWindow.SECONDS_60).build());
         LifelogForegroundService service = startArmed();
 
@@ -103,6 +106,7 @@ public class SettingsDebounceWiringTest {
 
         service.onStartCommand(intent(LifelogForegroundService.ACTION_DISARM), 0, 2);
         repository.save(Settings.defaults().toBuilder()
+                .liftGraceSeconds(0L)
                 .debounceWindow(DebounceWindow.SECONDS_15).build());
         FileCreatingMediaRecorder.resetCommands();
         service.onStartCommand(intent(LifelogForegroundService.ACTION_ARM), 0, 3);

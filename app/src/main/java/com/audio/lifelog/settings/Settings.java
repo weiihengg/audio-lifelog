@@ -1,5 +1,6 @@
 package com.audio.lifelog.settings;
 
+import java.time.DayOfWeek;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -14,20 +15,27 @@ public final class Settings {
             false,
             Collections.emptyList(),
             false,
-            DebounceWindow.SECONDS_30,
+            DebounceWindow.SECONDS_30.seconds(),
+            30L,
             true,
             WorkstationAddress.automatic(),
             RetentionPolicy.PURGE_AFTER_48_HOURS,
             "",
             ChunkDuration.DEFAULT,
             false,
-            true);
+            true,
+            SyncFrequency.DAILY,
+            DayOfWeek.SUNDAY,
+            true,
+            true,
+            Collections.emptyList());
 
     private final DeskTriggerMode deskTriggerMode;
     private final boolean wifiFilterEnabled;
     private final List<String> allowedSsids;
     private final boolean transitInhibitEnabled;
-    private final DebounceWindow debounceWindow;
+    private final long debounceSeconds;
+    private final long liftGraceSeconds;
     private final boolean nightlySyncEnabled;
     private final WorkstationAddress workstation;
     private final RetentionPolicy retentionPolicy;
@@ -35,18 +43,26 @@ public final class Settings {
     private final ChunkDuration chunkDuration;
     private final boolean wifiAutoArmOnRejoin;
     private final boolean autoCheckUpdatesOnLaunch;
+    private final SyncFrequency syncFrequency;
+    private final DayOfWeek weeklySyncDay;
+    private final boolean syncRequireCharging;
+    private final boolean syncRequireUnmetered;
+    private final List<QuietSchedule> quietSchedules;
 
     private Settings(DeskTriggerMode deskTriggerMode, boolean wifiFilterEnabled,
             List<String> allowedSsids, boolean transitInhibitEnabled,
-            DebounceWindow debounceWindow, boolean nightlySyncEnabled,
+            long debounceSeconds, long liftGraceSeconds, boolean nightlySyncEnabled,
             WorkstationAddress workstation, RetentionPolicy retentionPolicy,
             String preSharedToken, ChunkDuration chunkDuration, boolean wifiAutoArmOnRejoin,
-            boolean autoCheckUpdatesOnLaunch) {
+            boolean autoCheckUpdatesOnLaunch, SyncFrequency syncFrequency,
+            DayOfWeek weeklySyncDay, boolean syncRequireCharging, boolean syncRequireUnmetered,
+            List<QuietSchedule> quietSchedules) {
         this.deskTriggerMode = deskTriggerMode;
         this.wifiFilterEnabled = wifiFilterEnabled;
         this.allowedSsids = allowedSsids;
         this.transitInhibitEnabled = transitInhibitEnabled;
-        this.debounceWindow = debounceWindow;
+        this.debounceSeconds = debounceSeconds;
+        this.liftGraceSeconds = liftGraceSeconds;
         this.nightlySyncEnabled = nightlySyncEnabled;
         this.workstation = workstation;
         this.retentionPolicy = retentionPolicy;
@@ -54,6 +70,11 @@ public final class Settings {
         this.chunkDuration = chunkDuration;
         this.wifiAutoArmOnRejoin = wifiAutoArmOnRejoin;
         this.autoCheckUpdatesOnLaunch = autoCheckUpdatesOnLaunch;
+        this.syncFrequency = syncFrequency;
+        this.weeklySyncDay = weeklySyncDay;
+        this.syncRequireCharging = syncRequireCharging;
+        this.syncRequireUnmetered = syncRequireUnmetered;
+        this.quietSchedules = quietSchedules;
     }
 
     public static Settings defaults() {
@@ -77,12 +98,16 @@ public final class Settings {
     }
 
     public DebounceWindow debounceWindow() {
-        return debounceWindow;
+        return DebounceWindow.fromSeconds(debounceSeconds);
     }
 
-    /** The domain's view of the setting; the enum is a UI/storage detail of Settings. */
+    /** The domain's view of the setting; supports both presets and custom seconds. */
     public long debounceSeconds() {
-        return debounceWindow.seconds();
+        return debounceSeconds;
+    }
+
+    public long liftGraceSeconds() {
+        return liftGraceSeconds;
     }
 
     public boolean nightlySyncEnabled() {
@@ -125,6 +150,26 @@ public final class Settings {
         return autoCheckUpdatesOnLaunch;
     }
 
+    public SyncFrequency syncFrequency() {
+        return syncFrequency;
+    }
+
+    public DayOfWeek weeklySyncDay() {
+        return weeklySyncDay;
+    }
+
+    public boolean syncRequireCharging() {
+        return syncRequireCharging;
+    }
+
+    public boolean syncRequireUnmetered() {
+        return syncRequireUnmetered;
+    }
+
+    public List<QuietSchedule> quietSchedules() {
+        return quietSchedules;
+    }
+
     public Builder toBuilder() {
         return new Builder(this);
     }
@@ -135,7 +180,8 @@ public final class Settings {
         private boolean wifiFilterEnabled;
         private List<String> allowedSsids;
         private boolean transitInhibitEnabled;
-        private DebounceWindow debounceWindow;
+        private long debounceSeconds;
+        private long liftGraceSeconds;
         private boolean nightlySyncEnabled;
         private WorkstationAddress workstation;
         private RetentionPolicy retentionPolicy;
@@ -143,13 +189,19 @@ public final class Settings {
         private ChunkDuration chunkDuration;
         private boolean wifiAutoArmOnRejoin;
         private boolean autoCheckUpdatesOnLaunch;
+        private SyncFrequency syncFrequency;
+        private DayOfWeek weeklySyncDay;
+        private boolean syncRequireCharging;
+        private boolean syncRequireUnmetered;
+        private List<QuietSchedule> quietSchedules;
 
         private Builder(Settings source) {
             this.deskTriggerMode = source.deskTriggerMode;
             this.wifiFilterEnabled = source.wifiFilterEnabled;
             this.allowedSsids = source.allowedSsids;
             this.transitInhibitEnabled = source.transitInhibitEnabled;
-            this.debounceWindow = source.debounceWindow;
+            this.debounceSeconds = source.debounceSeconds;
+            this.liftGraceSeconds = source.liftGraceSeconds;
             this.nightlySyncEnabled = source.nightlySyncEnabled;
             this.workstation = source.workstation;
             this.retentionPolicy = source.retentionPolicy;
@@ -157,6 +209,11 @@ public final class Settings {
             this.chunkDuration = source.chunkDuration;
             this.wifiAutoArmOnRejoin = source.wifiAutoArmOnRejoin;
             this.autoCheckUpdatesOnLaunch = source.autoCheckUpdatesOnLaunch;
+            this.syncFrequency = source.syncFrequency;
+            this.weeklySyncDay = source.weeklySyncDay;
+            this.syncRequireCharging = source.syncRequireCharging;
+            this.syncRequireUnmetered = source.syncRequireUnmetered;
+            this.quietSchedules = source.quietSchedules;
         }
 
         public Builder deskTriggerMode(DeskTriggerMode value) {
@@ -180,12 +237,33 @@ public final class Settings {
         }
 
         public Builder debounceWindow(DebounceWindow value) {
-            this.debounceWindow = Objects.requireNonNull(value, "debounceWindow");
+            this.debounceSeconds = Objects.requireNonNull(value, "debounceWindow").seconds();
+            return this;
+        }
+
+        public Builder debounceSeconds(long seconds) {
+            if (seconds <= 0) {
+                throw new IllegalArgumentException("debounceSeconds must be positive: " + seconds);
+            }
+            this.debounceSeconds = seconds;
+            return this;
+        }
+
+        public Builder liftGraceSeconds(long seconds) {
+            if (seconds < 0) {
+                throw new IllegalArgumentException("liftGraceSeconds must be non-negative: " + seconds);
+            }
+            this.liftGraceSeconds = seconds;
             return this;
         }
 
         public Builder nightlySyncEnabled(boolean value) {
             this.nightlySyncEnabled = value;
+            if (!value) {
+                this.syncFrequency = SyncFrequency.OFF;
+            } else if (this.syncFrequency == SyncFrequency.OFF) {
+                this.syncFrequency = SyncFrequency.DAILY;
+            }
             return this;
         }
 
@@ -219,11 +297,38 @@ public final class Settings {
             return this;
         }
 
+        public Builder syncFrequency(SyncFrequency value) {
+            this.syncFrequency = Objects.requireNonNull(value, "syncFrequency");
+            this.nightlySyncEnabled = value != SyncFrequency.OFF;
+            return this;
+        }
+
+        public Builder weeklySyncDay(DayOfWeek value) {
+            this.weeklySyncDay = Objects.requireNonNull(value, "weeklySyncDay");
+            return this;
+        }
+
+        public Builder syncRequireCharging(boolean value) {
+            this.syncRequireCharging = value;
+            return this;
+        }
+
+        public Builder syncRequireUnmetered(boolean value) {
+            this.syncRequireUnmetered = value;
+            return this;
+        }
+
+        public Builder quietSchedules(List<QuietSchedule> values) {
+            this.quietSchedules = List.copyOf(Objects.requireNonNull(values, "quietSchedules"));
+            return this;
+        }
+
         public Settings build() {
             return new Settings(deskTriggerMode, wifiFilterEnabled, allowedSsids,
-                    transitInhibitEnabled, debounceWindow, nightlySyncEnabled, workstation,
-                    retentionPolicy, preSharedToken, chunkDuration, wifiAutoArmOnRejoin,
-                    autoCheckUpdatesOnLaunch);
+                    transitInhibitEnabled, debounceSeconds, liftGraceSeconds, nightlySyncEnabled,
+                    workstation, retentionPolicy, preSharedToken, chunkDuration, wifiAutoArmOnRejoin,
+                    autoCheckUpdatesOnLaunch, syncFrequency, weeklySyncDay,
+                    syncRequireCharging, syncRequireUnmetered, quietSchedules);
         }
     }
 }

@@ -32,6 +32,9 @@ public final class CalibrationThresholds {
     /** Gravity Z at or below this value counts as screen face-down. */
     public static final double GRAVITY_Z_FACE_DOWN_LIMIT = -8.5;
 
+    /** Hysteresis band (m/s^2) preventing brief screen taps from breaking settled desk posture. */
+    public static final double GRAVITY_Z_HYSTERESIS = 1.0;
+
     /** Proximity distance at or below this value counts as NEAR / against a surface. */
     public static final double PROXIMITY_NEAR_CM = 0.0;
 

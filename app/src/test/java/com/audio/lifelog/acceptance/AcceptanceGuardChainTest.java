@@ -37,7 +37,8 @@ public class AcceptanceGuardChainTest {
 
     @Test
     public void faceDown_liftAndDebounceExpiry_finalizeOnce() throws Exception {
-        DebounceStateMachine machine = new DebounceStateMachine(Settings.defaults());
+        DebounceStateMachine machine = new DebounceStateMachine(
+                Settings.defaults().toBuilder().liftGraceSeconds(0L).build());
         List<Transition> transitions = new ArrayList<>();
         send(machine, transitions, ArmEvent.ARM, TimerTick.at(0),
                 OrientationEvent.FACE_DOWN, ProximityEvent.COVERED,
@@ -57,6 +58,7 @@ public class AcceptanceGuardChainTest {
     @Test
     public void faceUp_guardedPlacementLiftAndExpiry_finalizeOnce() throws Exception {
         Settings settings = Settings.defaults().toBuilder()
+                .liftGraceSeconds(0L)
                 .deskTriggerMode(DeskTriggerMode.FACE_UP_DESK).build();
         DebounceStateMachine machine = new DebounceStateMachine(settings);
         List<Transition> transitions = new ArrayList<>();

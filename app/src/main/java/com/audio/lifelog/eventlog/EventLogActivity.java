@@ -58,8 +58,8 @@ public final class EventLogActivity extends Activity {
                 setRowField(row, R.id.row_detail, item.detailLabel());
                 View pip = row.findViewById(R.id.timeline_pip);
                 if (pip != null) {
-                    pip.setBackgroundTintList(ColorStateList.valueOf(
-                            getColor(pipColorFor(item.typeLabel()))));
+                    int colorRes = pipColorFor(item.typeLabel(), item.stateChangeLabel(), item.detailLabel());
+                    pip.setBackgroundTintList(ColorStateList.valueOf(getColor(colorRes)));
                 }
                 return row;
             }
@@ -75,16 +75,51 @@ public final class EventLogActivity extends Activity {
         refresh();
     }
 
-    private static int pipColorFor(String typeLabel) {
+    static int pipColorFor(com.audio.lifelog.events.EventType type, String detail) {
+        if (type == null) {
+            return R.color.lifelog_accent_disarmed;
+        }
+        String text = detail == null ? "" : detail.toUpperCase();
+        switch (type) {
+            case GUARD_REJECTION:
+            case INTERRUPTION:
+                return R.color.lifelog_accent_recording;
+            case CHUNK_ROTATED:
+                return R.color.lifelog_accent_synced;
+            case BATTERY_CHANGED:
+                return R.color.lifelog_accent_disarmed;
+            case STATE_TRANSITION:
+            default:
+                if (text.contains("PAUSED") || text.contains("SUSPEND")
+                        || text.contains("LIFT GRACE") || text.contains("ARMED")) {
+                    return R.color.lifelog_accent_armed;
+                }
+                if (text.contains("TRIGGERED") || text.contains("RESUMED")
+                        || text.contains("RECORDING") || text.contains("FINALIZED")) {
+                    return R.color.lifelog_accent_synced;
+                }
+                return R.color.lifelog_accent_disarmed;
+        }
+    }
+
+    private static int pipColorFor(String typeLabel, String stateChangeLabel, String detailLabel) {
         if (typeLabel == null) {
             return R.color.lifelog_accent_disarmed;
         }
         String upper = typeLabel.toUpperCase();
+        String combined = (stateChangeLabel == null ? "" : stateChangeLabel) + " "
+                + (detailLabel == null ? "" : detailLabel);
         if (upper.contains("REJECT") || upper.contains("INTERRUPT") || upper.contains("ERROR")) {
-            return R.color.lifelog_accent_recording;
+            return pipColorFor(com.audio.lifelog.events.EventType.GUARD_REJECTION, combined);
         }
-        if (upper.contains("RECORD") || upper.contains("TRANSITION")) {
-            return R.color.lifelog_accent_synced;
+        if (upper.contains("CHUNK") || upper.contains("ROTAT")) {
+            return pipColorFor(com.audio.lifelog.events.EventType.CHUNK_ROTATED, combined);
+        }
+        if (upper.contains("BATTERY")) {
+            return pipColorFor(com.audio.lifelog.events.EventType.BATTERY_CHANGED, combined);
+        }
+        if (upper.contains("TRANSITION") || upper.contains("STATE") || upper.contains("RECORD")) {
+            return pipColorFor(com.audio.lifelog.events.EventType.STATE_TRANSITION, combined);
         }
         return R.color.lifelog_accent_disarmed;
     }
