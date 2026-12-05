@@ -64,8 +64,8 @@ public final class SyncCoordinator {
             return fail(job, "CHECKSUM_ERROR", now);
         }
 
-        UploadRequest request = new UploadRequest(target.host(), target.port(), token,
-                job.sessionId(), job.partNumber(), job.audioFile(), job.metadataFile(),
+        UploadRequest request = new UploadRequest(target.scheme(), target.host(), target.port(),
+                token, job.sessionId(), job.partNumber(), job.audioFile(), job.metadataFile(),
                 audioDigest, metadataDigest);
 
         for (int attempt = 1; attempt <= retryPolicy.maxAttempts(); attempt++) {

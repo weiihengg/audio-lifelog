@@ -1,1 +1,1 @@
-{"stage":"00-defaults","deskTriggerMode":"FACE_DOWN_ONLY","wifiFilterEnabled":false,"allowedSsids":[],"transitInhibitEnabled":false,"debounceSeconds":30,"nightlySyncEnabled":true,"workstationAutoMdns":true,"retentionHours":48,"preSharedTokenEmpty":true}
+{"stage":"00-defaults","deskTriggerMode":"FACE_UP_OR_DOWN","wifiFilterEnabled":false,"allowedSsids":[],"transitInhibitEnabled":false,"debounceSeconds":30,"nightlySyncEnabled":true,"workstationAutoMdns":true,"retentionHours":48,"preSharedTokenEmpty":true}

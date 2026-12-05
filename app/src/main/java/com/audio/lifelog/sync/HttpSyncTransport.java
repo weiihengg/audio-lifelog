@@ -45,9 +45,12 @@ public final class HttpSyncTransport implements SyncTransport {
     @Override
     public UploadResponse upload(UploadRequest request) throws SyncTransportException {
         Objects.requireNonNull(request, "request");
-        if (!LocalHostPolicy.isLocalDestination(request.host())) {
-            throw new SyncTransportException(
-                    "non-local destination rejected by cleartext policy: " + request.host());
+        if (!LocalHostPolicy.isAllowed(request.scheme(), request.host(), request.token())) {
+            String reason = "http".equalsIgnoreCase(request.scheme())
+                    ? "non-local destination rejected by cleartext policy: " + request.host()
+                    : "destination rejected by transport policy: "
+                            + request.scheme() + "://" + request.host();
+            throw new SyncTransportException(reason);
         }
         byte[] body;
         try {
@@ -55,7 +58,8 @@ public final class HttpSyncTransport implements SyncTransport {
         } catch (IOException e) {
             throw new SyncTransportException("cannot read upload files", e);
         }
-        String url = "http://" + authority(request.host()) + ":" + request.port() + UPLOAD_PATH;
+        String url = request.scheme() + "://" + authority(request.host()) + ":"
+                + request.port() + UPLOAD_PATH;
         HttpConnection connection = null;
         try {
             connection = opener.open(url);
