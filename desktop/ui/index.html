@@ -123,6 +123,7 @@
     </div>
     <div style="display: flex; gap: 8px; align-items: center;">
       <span id="status-pill" class="pill">Listening</span>
+      <button id="update-btn">Check for Updates</button>
       <button id="pair-btn">Pair Phone (QR)</button>
     </div>
   </header>
@@ -213,6 +214,17 @@
       const path = document.getElementById('storage-root').value;
       if (invoke && path) await invoke('set_storage_root', { path });
       refresh();
+    });
+    document.getElementById('update-btn').addEventListener('click', async () => {
+      if (!invoke) return;
+      const btn = document.getElementById('update-btn');
+      btn.textContent = 'Checking…';
+      try {
+        const msg = await invoke('check_for_updates');
+        btn.textContent = msg;
+      } catch (e) {
+        btn.textContent = 'Update check failed';
+      }
     });
     document.getElementById('pair-btn').addEventListener('click', async () => {
       if (!invoke) return;
