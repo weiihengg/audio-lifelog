@@ -171,6 +171,41 @@ public class HttpSyncTransportTest {
         assertTrue(response.verified());
     }
 
+    @Test
+    public void httpsUploadAllowsPublicHostWithTokenAndRejectsBlankToken() throws Exception {
+        opener.connection.response = verifiedJson(request.audioSha256(), request.metadataSha256());
+        UploadRequest httpsReq = new UploadRequest("https", "lifelog.example.com", 443,
+                "local-secret", request.sessionId(), request.partNumber(),
+                request.audioFile(), request.metadataFile(),
+                request.audioSha256(), request.metadataSha256());
+
+        UploadResponse response = new HttpSyncTransport(opener, 5000, 5000).upload(httpsReq);
+        assertEquals("https://lifelog.example.com:443/api/v1/sessions/upload", opener.url);
+        assertTrue(response.verified());
+
+        FakeOpener rejectedOpener = new FakeOpener();
+        UploadRequest noToken = new UploadRequest("https", "lifelog.example.com", 443,
+                "", request.sessionId(), request.partNumber(),
+                request.audioFile(), request.metadataFile(),
+                request.audioSha256(), request.metadataSha256());
+        try {
+            new HttpSyncTransport(rejectedOpener, 5000, 5000).upload(noToken);
+            fail("https without token must fail closed");
+        } catch (SyncTransportException expected) {
+            assertTrue(expected.getMessage().contains("transport policy"));
+        }
+        assertNull(rejectedOpener.url);
+    }
+
+    @Test
+    public void tailscaleHttpUploadIsPermitted() throws Exception {
+        opener.connection.response = verifiedJson(request.audioSha256(), request.metadataSha256());
+        UploadResponse response = new HttpSyncTransport(opener, 5000, 5000)
+                .upload(requestWithHost("100.64.12.34"));
+        assertEquals("http://100.64.12.34:8765/api/v1/sessions/upload", opener.url);
+        assertTrue(response.verified());
+    }
+
     private void assertRejectedBeforeOpen(String host) throws Exception {
         try {
             new HttpSyncTransport(opener, 5000, 5000).upload(requestWithHost(host));

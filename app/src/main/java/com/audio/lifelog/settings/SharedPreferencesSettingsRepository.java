@@ -27,6 +27,7 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
     private static final String KEY_LIFT_GRACE = "lift_grace_seconds";
     private static final String KEY_NIGHTLY_SYNC = "nightly_sync_enabled";
     private static final String KEY_WORKSTATION_AUTO = "workstation_auto_mdns";
+    private static final String KEY_SCHEME = "workstation_scheme";
     private static final String KEY_HOST = "workstation_host";
     private static final String KEY_PORT = "workstation_port";
     private static final String KEY_RETENTION = "retention_hours";
@@ -73,13 +74,14 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
         if (autoMdns) {
             builder.workstation(WorkstationAddress.automatic());
         } else {
+            String scheme = prefs.getString(KEY_SCHEME, "http");
             String host = prefs.getString(KEY_HOST, "");
             int port = prefs.getInt(KEY_PORT, 0);
             if (host == null || host.trim().isEmpty() || port == 0) {
                 builder.workstation(WorkstationAddress.manualUnconfigured());
             } else {
                 try {
-                    builder.workstation(WorkstationAddress.manual(host, port));
+                    builder.workstation(WorkstationAddress.manual(scheme, host, port));
                 } catch (IllegalArgumentException ignored) {
                     // Keep manual mode: an out-of-range override must not silently become AUTO_MDNS
                     // or start a network call with an untrusted port.
@@ -114,6 +116,7 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
                 .putLong(KEY_LIFT_GRACE, settings.liftGraceSeconds())
                 .putBoolean(KEY_NIGHTLY_SYNC, settings.nightlySyncEnabled())
                 .putBoolean(KEY_WORKSTATION_AUTO, workstation.autoMdns())
+                .putString(KEY_SCHEME, workstation.scheme())
                 .putString(KEY_HOST, workstation.host())
                 .putInt(KEY_PORT, workstation.port())
                 .putInt(KEY_RETENTION, settings.retentionPolicy().hours())
