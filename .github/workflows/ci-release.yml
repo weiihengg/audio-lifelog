@@ -41,6 +41,9 @@ jobs:
         with:
           python-version: '3.10'
 
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
       # The Python suite imports fastapi/faster-whisper (see requirements-*.txt),
       # so a clean runner needs those dependencies before unittest can pass.
       - name: Install Python test dependencies
@@ -53,6 +56,9 @@ jobs:
 
       - name: Python unittest suite
         run: python3 -m unittest discover -s tests -v
+
+      - name: Desktop Rust receiver tests
+        run: cargo test --manifest-path desktop/Cargo.toml -p lifelog-receiver
 
       # Any failing step above fails the job, so success() is false here and
       # the artifact is not produced. The release job below also needs this job.
