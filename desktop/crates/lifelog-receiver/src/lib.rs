@@ -5,11 +5,14 @@ use axum::{
     routing::{get, post},
     Router,
 };
+use qrcode::render::svg;
+use qrcode::QrCode;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::Write,
+    net::{IpAddr, Ipv4Addr},
     path::{Component, Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -50,6 +53,101 @@ pub fn ensure_storage_layout(root: &Path) -> std::io::Result<StorageLayout> {
 
 pub fn generate_ingestion_token() -> String {
     Uuid::new_v4().simple().to_string()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EndpointKind {
+    Tailscale,
+    Lan,
+    Other,
+}
+
+pub fn classify_ipv4(ip: Ipv4Addr) -> EndpointKind {
+    let octets = ip.octets();
+    if octets[0] == 100 && (64..=127).contains(&octets[1]) {
+        return EndpointKind::Tailscale;
+    }
+    if octets[0] == 10
+        || (octets[0] == 172 && (16..=31).contains(&octets[1]))
+        || (octets[0] == 192 && octets[1] == 168)
+    {
+        return EndpointKind::Lan;
+    }
+    EndpointKind::Other
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DetectedEndpoints {
+    pub tailscale_url: Option<String>,
+    pub lan_url: Option<String>,
+    pub all_urls: Vec<String>,
+}
+
+pub fn detect_endpoints(port: u16) -> DetectedEndpoints {
+    let mut tailscale_url = None;
+    let mut lan_url = None;
+    let mut all_urls = Vec::new();
+    if let Ok(ifaces) = if_addrs::get_if_addrs() {
+        for iface in ifaces {
+            if iface.is_loopback() {
+                continue;
+            }
+            if let IpAddr::V4(v4) = iface.ip() {
+                let url = format!("http://{v4}:{port}");
+                match classify_ipv4(v4) {
+                    EndpointKind::Tailscale => {
+                        if tailscale_url.is_none() {
+                            tailscale_url = Some(url.clone());
+                        }
+                        all_urls.push(url);
+                    }
+                    EndpointKind::Lan => {
+                        if lan_url.is_none() {
+                            lan_url = Some(url.clone());
+                        }
+                        all_urls.push(url);
+                    }
+                    EndpointKind::Other => {}
+                }
+            }
+        }
+    }
+    DetectedEndpoints {
+        tailscale_url,
+        lan_url,
+        all_urls,
+    }
+}
+
+pub fn load_or_create_token(config_dir: &Path) -> std::io::Result<String> {
+    fs::create_dir_all(config_dir)?;
+    let token_path = config_dir.join("ingestion_token");
+    if let Ok(existing) = fs::read_to_string(&token_path) {
+        let trimmed = existing.trim().to_string();
+        if !trimmed.is_empty() {
+            return Ok(trimmed);
+        }
+    }
+    let token = generate_ingestion_token();
+    fs::write(&token_path, format!("{token}\n"))?;
+    Ok(token)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PairingPayload {
+    pub url: String,
+    pub token: String,
+}
+
+pub fn render_pairing_qr_svg(payload: &PairingPayload) -> Result<String, String> {
+    let json = serde_json::to_string(payload).map_err(|e| e.to_string())?;
+    let code = QrCode::new(json.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(code
+        .render::<svg::Color>()
+        .min_dimensions(200, 200)
+        .dark_color(svg::Color("#111111"))
+        .light_color(svg::Color("#ffffff"))
+        .build())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

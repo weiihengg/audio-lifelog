@@ -7,24 +7,225 @@
   <style>
     :root {
       color-scheme: light dark;
-      --bg: #0e0e0e;
-      --fg: #f3f3f3;
-      --muted: #8c8c8c;
-      --border: #262626;
+      --bg: #0c0c0d;
+      --surface: #141416;
+      --fg: #f4f4f5;
+      --muted: #8e8e93;
+      --border: #27272a;
+      --badge-bg: #1e1e21;
     }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f6f7;
+        --surface: #ffffff;
+        --fg: #111113;
+        --muted: #6b6b70;
+        --border: #e4e4e7;
+        --badge-bg: #f0f0f2;
+      }
+    }
+    * { box-sizing: border-box; }
     body {
       margin: 0;
-      padding: 28px;
+      padding: 24px;
       background: var(--bg);
       color: var(--fg);
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+      font-size: 13px;
     }
-    h1 { font-size: 18px; font-weight: 600; margin: 0 0 8px; }
-    p { color: var(--muted); font-size: 13px; margin: 0; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 18px;
+    }
+    h1 { font-size: 16px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--badge-bg);
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      word-break: break-all;
+    }
+    .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+    input[type="text"] {
+      flex: 1;
+      padding: 6px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+    }
+    button {
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--badge-bg);
+      color: var(--fg);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+    th { font-size: 11px; color: var(--muted); font-weight: 500; }
+    dialog {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      color: var(--fg);
+      padding: 20px;
+      max-width: 360px;
+    }
+    .qr-box {
+      background: #ffffff;
+      padding: 12px;
+      border-radius: 8px;
+      display: inline-block;
+      margin: 12px 0;
+    }
   </style>
 </head>
 <body>
-  <h1>Audio-Lifelog Workstation</h1>
-  <p>Receiver initialized (v0.0.7).</p>
+  <header>
+    <div>
+      <h1>Audio-Lifelog Workstation</h1>
+      <div class="mono" style="color: var(--muted); margin-top: 2px;">3-Stage Transfer Receiver</div>
+    </div>
+    <div style="display: flex; gap: 8px; align-items: center;">
+      <span id="status-pill" class="pill">Listening</span>
+      <button id="pair-btn">Pair Phone (QR)</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div class="label">Endpoints</div>
+      <div id="tailscale-url" class="mono">Tailscale: detecting…</div>
+      <div id="lan-url" class="mono" style="margin-top: 4px; color: var(--muted);">LAN: detecting…</div>
+      <label class="row" style="margin-top: 10px;">
+        <input id="require-token" type="checkbox" checked />
+        <span>Require Ingestion Token (X-Lifelog-Token)</span>
+      </label>
+    </div>
+    <div class="card">
+      <div class="label">Storage Root (Incoming / Processing / Archive)</div>
+      <div class="row">
+        <input id="storage-root" type="text" />
+        <button id="save-root-btn">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="label">Transfer Log</div>
+    <table>
+      <thead>
+        <tr>
+          <th>Session</th>
+          <th>Parts</th>
+          <th>Integrity</th>
+          <th>Received</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="transfer-rows">
+        <tr><td colspan="5" style="color: var(--muted);">No sessions received yet.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <dialog id="qr-dialog">
+    <div class="label">Zero-Cloud QR Pairing</div>
+    <p style="color: var(--muted); margin: 0;">Scan in Android Settings &rarr; Sync &amp; Storage &rarr; Scan Pairing QR.</p>
+    <div id="qr-svg" class="qr-box"></div>
+    <div id="qr-json" class="mono" style="color: var(--muted);"></div>
+    <div class="row" style="justify-content: flex-end; margin-top: 14px;">
+      <button id="close-qr-btn">Close</button>
+    </div>
+  </dialog>
+
+  <script>
+    const invoke = window.__TAURI__?.core?.invoke;
+    async function refresh() {
+      if (!invoke) return;
+      const snap = await invoke('get_workstation_snapshot');
+      document.getElementById('status-pill').textContent =
+        (snap.paused ? 'Paused' : 'Listening') + ' · v' + snap.version + ' :' + snap.port;
+      document.getElementById('tailscale-url').textContent =
+        'Tailscale: ' + (snap.tailscale_url || 'Not detected');
+      document.getElementById('lan-url').textContent =
+        'LAN: ' + (snap.lan_url || 'Not detected');
+      document.getElementById('require-token').checked = snap.require_token;
+      const rootInput = document.getElementById('storage-root');
+      if (document.activeElement !== rootInput) rootInput.value = snap.storage_root;
+
+      const tbody = document.getElementById('transfer-rows');
+      if (!snap.transfers.length) {
+        tbody.innerHTML = '<tr><td colspan="5" style="color: var(--muted);">No sessions received yet.</td></tr>';
+      } else {
+        tbody.innerHTML = snap.transfers.slice().reverse().map(t => `
+          <tr>
+            <td class="mono">${t.session_id}</td>
+            <td>${t.part_count}</td>
+            <td><span class="pill">SHA-256 Verified</span></td>
+            <td class="mono">${new Date(Number(t.received_unix_ms)).toLocaleString()}</td>
+            <td><button onclick="revealDir('${t.session_dir.replace(/'/g, "\\'")}')">Reveal</button></td>
+          </tr>
+        `).join('');
+      }
+    }
+    window.revealDir = (path) => invoke && invoke('reveal_session_dir', { path });
+    document.getElementById('require-token').addEventListener('change', async (e) => {
+      if (invoke) await invoke('set_require_token', { requireToken: e.target.checked });
+      refresh();
+    });
+    document.getElementById('save-root-btn').addEventListener('click', async () => {
+      const path = document.getElementById('storage-root').value;
+      if (invoke && path) await invoke('set_storage_root', { path });
+      refresh();
+    });
+    document.getElementById('pair-btn').addEventListener('click', async () => {
+      if (!invoke) return;
+      const qr = await invoke('get_pairing_qr', { url: null });
+      document.getElementById('qr-svg').innerHTML = qr.svg;
+      document.getElementById('qr-json').textContent = qr.payload_json;
+      document.getElementById('qr-dialog').showModal();
+    });
+    document.getElementById('close-qr-btn').addEventListener('click', () => {
+      document.getElementById('qr-dialog').close();
+    });
+    refresh();
+    setInterval(refresh, 3000);
+  </script>
 </body>
 </html>
