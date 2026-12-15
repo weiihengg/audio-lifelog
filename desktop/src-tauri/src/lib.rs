@@ -10,11 +10,13 @@ use workstation_core::storage::{
     default_storage_root, ensure_layout, generate_token, load_or_create_token, regenerate_token,
     TransferRecord,
 };
+use workstation_core::tls::{load_or_create_tls_identity, rustls_server_config, serve_tls};
 
 pub struct AppState {
     pub receiver: Arc<ReceiverState>,
     pub config_dir: PathBuf,
     pub port: u16,
+    pub cert_sha256: String,
 }
 
 #[derive(Serialize)]
@@ -22,6 +24,7 @@ pub struct WorkstationStatus {
     pub port: u16,
     pub storage_root: String,
     pub token: String,
+    pub cert_sha256: String,
     pub addresses: Vec<NetworkAddress>,
     pub version: String,
 }
@@ -32,6 +35,7 @@ fn get_status(state: State<'_, AppState>) -> WorkstationStatus {
         port: state.port,
         storage_root: state.receiver.storage_root.read().unwrap().display().to_string(),
         token: state.receiver.token.read().unwrap().clone(),
+        cert_sha256: state.cert_sha256.clone(),
         addresses: detect_addresses(),
         version: env!("CARGO_PKG_VERSION").to_string(),
     }
@@ -102,6 +106,12 @@ pub fn run() {
         .unwrap_or_else(|| PathBuf::from("."))
         .join("audio-lifelog-workstation");
     let token = load_or_create_token(&config_dir).unwrap_or_else(|_| generate_token());
+    let san_hosts: Vec<String> = detect_addresses().into_iter().map(|a| a.ip).collect();
+    let tls_identity = load_or_create_tls_identity(&config_dir, &san_hosts)
+        .expect("failed to initialize workstation TLS identity");
+    let cert_sha256 = tls_identity.cert_sha256.clone();
+    let tls_config = rustls_server_config(&tls_identity)
+        .expect("failed to build workstation rustls config");
     let receiver = Arc::new(ReceiverState::new(root, token));
 
     let server_state = receiver.clone();
@@ -110,7 +120,7 @@ pub fn run() {
         if let Ok(listener) =
             tokio::net::TcpListener::bind(format!("0.0.0.0:{DEFAULT_PORT}")).await
         {
-            let _ = axum::serve(listener, app).await;
+            let _ = serve_tls(listener, app, tls_config).await;
         }
     });
 
@@ -121,6 +131,7 @@ pub fn run() {
             receiver,
             config_dir,
             port: DEFAULT_PORT,
+            cert_sha256,
         })
         .setup(|app| {
             let _ = setup_tray(app.handle());
