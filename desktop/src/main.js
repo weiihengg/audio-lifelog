@@ -39,6 +39,50 @@ async function refreshStatus() {
   await renderQr();
 }
 
+async function refreshSessions() {
+  const sessions = await invoke("get_sessions");
+  document.getElementById("session-count").textContent = `${sessions.length} sessions`;
+  const list = document.getElementById("session-list");
+  if (!sessions.length) {
+    list.innerHTML = `<p class="muted empty">No sessions stored yet…</p>`;
+    return;
+  }
+  list.innerHTML = "";
+  for (const session of sessions) {
+    const row = document.createElement("div");
+    row.className = "transfer-item";
+    const info = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = `${session.session_id} (${session.stage})`;
+    info.appendChild(title);
+
+    const actions = document.createElement("div");
+    actions.className = "btn-row";
+    for (const file of session.files) {
+      const btn = document.createElement("button");
+      btn.className = "btn small secondary";
+      btn.textContent = `Download ${file.filename}`;
+      btn.addEventListener("click", async () => {
+        const bytes = await invoke("get_session_file_bytes", {
+          sessionId: session.session_id,
+          filename: file.filename,
+        });
+        const blob = new Blob([new Uint8Array(bytes)]);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = file.filename;
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+      actions.appendChild(btn);
+    }
+    row.appendChild(info);
+    row.appendChild(actions);
+    list.appendChild(row);
+  }
+}
+
 async function refreshTransfers() {
   const transfers = await invoke("get_transfers");
   document.getElementById("transfer-count").textContent = `${transfers.length} files`;
@@ -102,4 +146,8 @@ document.getElementById("check-update-btn").addEventListener("click", async () =
 
 refreshStatus();
 refreshTransfers();
-setInterval(refreshTransfers, 3000);
+refreshSessions();
+setInterval(() => {
+  refreshTransfers();
+  refreshSessions();
+}, 3000);

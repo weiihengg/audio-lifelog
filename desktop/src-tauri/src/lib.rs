@@ -7,8 +7,8 @@ use tauri::{AppHandle, Manager, State, WindowEvent};
 use workstation_core::network::{detect_addresses, NetworkAddress};
 use workstation_core::receiver::{build_router, ReceiverState, DEFAULT_PORT};
 use workstation_core::storage::{
-    default_storage_root, ensure_layout, generate_token, load_or_create_token, regenerate_token,
-    TransferRecord,
+    default_storage_root, ensure_layout, generate_token, list_sessions, load_or_create_token,
+    regenerate_token, resolve_session_file, SessionSummary, TransferRecord,
 };
 use workstation_core::tls::{load_or_create_tls_identity, rustls_server_config, serve_tls};
 
@@ -44,6 +44,24 @@ fn get_status(state: State<'_, AppState>) -> WorkstationStatus {
 #[tauri::command]
 fn get_transfers(state: State<'_, AppState>) -> Vec<TransferRecord> {
     state.receiver.transfers.read().unwrap().clone()
+}
+
+#[tauri::command]
+fn get_sessions(state: State<'_, AppState>) -> Result<Vec<SessionSummary>, String> {
+    let root = state.receiver.storage_root.read().unwrap().clone();
+    list_sessions(&root).map_err(|e| format!("Failed to list sessions: {e}"))
+}
+
+#[tauri::command]
+fn get_session_file_bytes(
+    session_id: String,
+    filename: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<u8>, String> {
+    let root = state.receiver.storage_root.read().unwrap().clone();
+    let (_, path) = resolve_session_file(&root, &session_id, &filename)
+        .ok_or_else(|| "Session file not found".to_string())?;
+    std::fs::read(path).map_err(|e| format!("Failed to read file: {e}"))
 }
 
 #[tauri::command]
@@ -146,6 +164,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_status,
             get_transfers,
+            get_sessions,
+            get_session_file_bytes,
             set_storage_root,
             rotate_token,
             reveal_in_finder,
