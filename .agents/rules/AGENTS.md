@@ -103,12 +103,16 @@ Suggested personas for this project (adapt per change):
 
 ## 5. Testing and quality gates
 
-Run the project's real gates before committing or opening a PR (from the relevant workspace):
+Run **all** of the project's real CI gates before committing or opening a PR (not just the module you touched):
 
-- **Android:** `./gradlew assembleDebug && ./gradlew testDebugUnitTest`
-- **Python / backend:** the documented `pytest` command plus any `scripts/acceptance-*.sh` or
-  `tests/acceptance_*.py` suites.
+- **Android:** `cd android && ./gradlew clean testDebugUnitTest assembleDebug`
+- **Python / backend / release contract:** `python3 -m unittest discover -s tests -v` (plus any
+  relevant `scripts/acceptance-*.sh` or `tests/acceptance_*.py` suites).
+- **Desktop / Rust:** `cargo test --manifest-path desktop/Cargo.toml -p workstation-core`
 - **Lint / format:** whatever the repo configures (e.g. `ruff`, Android lint). Do not skip.
+- **CI workflow parity:** whenever you move directories, rename packages, or change
+  `Cargo.toml` workspace members, Gradle paths, or test entrypoints, check `.github/workflows/*.yml`
+  and run the exact workflow commands locally so CI cannot break on stale names or paths.
 
 Follow the on-host build notes in the repo `README.md` (JDK 17, Android SDK 34, and the
 `QEMU_LD_PREFIX` sysroot workaround on this aarch64 host). Never fabricate a green run.
