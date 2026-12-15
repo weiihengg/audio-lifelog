@@ -5,6 +5,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use workstation_core::network::{detect_addresses, NetworkAddress};
+use workstation_core::processor::{process_session, ProcessResult, VerifyAudioCliRunner};
 use workstation_core::receiver::{build_router, ReceiverState, DEFAULT_PORT};
 use workstation_core::storage::{
     default_storage_root, ensure_layout, generate_token, list_sessions, load_or_create_token,
@@ -62,6 +63,27 @@ fn get_session_file_bytes(
     let (_, path) = resolve_session_file(&root, &session_id, &filename)
         .ok_or_else(|| "Session file not found".to_string())?;
     std::fs::read(path).map_err(|e| format!("Failed to read file: {e}"))
+}
+
+#[tauri::command]
+async fn process_session_command(
+    session_id: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let root = state.receiver.storage_root.read().unwrap().clone();
+    let script_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../backend/verify_audio.py");
+    let runner = VerifyAudioCliRunner {
+        python_bin: "python3".to_string(),
+        script_path,
+    };
+    let result: ProcessResult = tokio::task::spawn_blocking(move || {
+        process_session(&root, &session_id, &runner)
+    })
+    .await
+    .map_err(|e| format!("Processing task failed: {e}"))?
+    .map_err(|e| format!("Processing error: {e:?}"))?;
+    Ok(result.stage)
 }
 
 #[tauri::command]
@@ -166,6 +188,7 @@ pub fn run() {
             get_transfers,
             get_sessions,
             get_session_file_bytes,
+            process_session_command,
             set_storage_root,
             rotate_token,
             reveal_in_finder,

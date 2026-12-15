@@ -53,11 +53,30 @@ async function refreshSessions() {
     row.className = "transfer-item";
     const info = document.createElement("div");
     const title = document.createElement("strong");
-    title.textContent = `${session.session_id} (${session.stage})`;
+    title.textContent = session.has_transcript
+      ? `${session.session_id} (${session.stage} · Transcribed)`
+      : `${session.session_id} (${session.stage})`;
     info.appendChild(title);
 
     const actions = document.createElement("div");
     actions.className = "btn-row";
+    if (session.stage === "Incoming" || session.stage === "Processing") {
+      const procBtn = document.createElement("button");
+      procBtn.className = "btn small secondary";
+      procBtn.textContent = session.stage === "Processing" ? "Retry Process" : "Process";
+      procBtn.addEventListener("click", async () => {
+        procBtn.disabled = true;
+        procBtn.textContent = "Processing…";
+        try {
+          await invoke("process_session_command", { sessionId: session.session_id });
+        } catch (err) {
+          console.error("Processing failed:", err);
+        } finally {
+          await refreshSessions();
+        }
+      });
+      actions.appendChild(procBtn);
+    }
     for (const file of session.files) {
       const btn = document.createElement("button");
       btn.className = "btn small secondary";
