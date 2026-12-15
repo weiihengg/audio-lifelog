@@ -30,7 +30,7 @@ android {
         minSdk 31
         targetSdk 34
         versionCode effectiveVersionCode
-        versionName '0.0.1'
+        versionName '0.0.8'
     }
 
     signingConfigs {

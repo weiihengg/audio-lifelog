@@ -1,6 +1,6 @@
 [package]
 name = "audio-lifelog-workstation"
-version = "0.0.7"
+version = "0.0.8"
 description = "Audio-Lifelog Workstation — Cross-platform Tauri receiver for encrypted Tailscale/LAN session transfers"
 authors = ["weiihengg"]
 edition = "2021"
