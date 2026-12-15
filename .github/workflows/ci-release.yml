@@ -44,11 +44,12 @@ jobs:
       # The Python suite imports fastapi/faster-whisper (see requirements-*.txt),
       # so a clean runner needs those dependencies before unittest can pass.
       - name: Install Python test dependencies
-        run: python3 -m pip install -r requirements-ingestion.txt -r requirements-verify.txt
+        run: python3 -m pip install -r backend/requirements-ingestion.txt -r backend/requirements-verify.txt
 
       # GitHub-hosted runners provide ANDROID_HOME and compileSdk 34. The
       # aarch64/QEMU shims needed on the local host are not used on x86_64 CI.
       - name: Gradle clean test and debug assemble
+        working-directory: android
         run: ./gradlew clean testDebugUnitTest assembleDebug --console=plain
 
       - name: Python unittest suite
@@ -61,7 +62,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: lifelog-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
   release:
@@ -91,7 +92,7 @@ jobs:
         id: contract
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import release_contract as rc
+          from release import release_contract as rc
           print("tag=%s" % rc.RELEASE_TAG)
           print("apk_name=%s" % rc.APK_ASSET_NAME)
           print("manifest=%s" % rc.MANIFEST_FILENAME)
@@ -145,9 +146,9 @@ jobs:
           python3 - <<'PY'
           import os
           import sys
-          import release_contract as rc
+          from release import release_contract as rc
           try:
-              with open("app/build.gradle", "r", encoding="utf-8") as handle:
+              with open("android/app/build.gradle", "r", encoding="utf-8") as handle:
                   baseline = rc.read_baseline_version_code(handle.read())
               code = rc.compute_release_version_code(
                   baseline, int(os.environ["RUN_NUMBER"])
@@ -168,6 +169,7 @@ jobs:
           LIFELOG_KEYSTORE_PASSWORD: ${{ secrets.LIFELOG_KEYSTORE_PASSWORD }}
           LIFELOG_KEY_ALIAS: ${{ secrets.LIFELOG_KEY_ALIAS }}
           LIFELOG_KEY_PASSWORD: ${{ secrets.LIFELOG_KEY_PASSWORD }}
+        working-directory: android
         run: |
           ./gradlew assembleRelease --console=plain \
             -PlifelogVersionCode=${{ steps.version.outputs.code }} \
@@ -179,10 +181,10 @@ jobs:
         if: success()
         run: |
           mkdir -p build/release
-          cp app/build/outputs/apk/release/app-release.apk "build/release/${{ steps.contract.outputs.apk_name }}"
+          cp android/app/build/outputs/apk/release/app-release.apk "build/release/${{ steps.contract.outputs.apk_name }}"
           python3 - build/release "${{ steps.version.outputs.code }}" <<'PY'
           import sys
-          import release_contract as rc
+          from release import release_contract as rc
           manifest = rc.write_manifest(sys.argv[1], int(sys.argv[2]))
           print("APK SHA-256:", manifest[rc.APK_SHA256_FIELD])
           PY

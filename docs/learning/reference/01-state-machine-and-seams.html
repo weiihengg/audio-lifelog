@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Reference: Debounce State Machine & Seams</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 20px 0;
+      font-family: var(--font-sans);
+      font-size: 0.9rem;
+    }
+    th, td {
+      border: 1px solid var(--border-color);
+      padding: 10px 12px;
+      text-align: left;
+    }
+    th {
+      background-color: var(--code-bg);
+      font-weight: 600;
+    }
+    tr:nth-child(even) {
+      background-color: #fafaf7;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="lesson-meta">Audio-Lifelog v0.0.1 Reference Card #01</div>
+      <h1>Debounce State Machine & Seams</h1>
+      <div class="subtitle">Quick-reference matrix of domain states, transitions, preconditions, and emitted commands.</div>
+    </header>
+
+    <h2>1. The Four Domain States</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>State</th>
+          <th>Sensor Monitoring</th>
+          <th>Audio Recorder HAL</th>
+          <th>Haptic Feedback Trigger</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>DISARMED</code></td>
+          <td>Completely disabled (zero battery draw)</td>
+          <td>Closed / Inactive</td>
+          <td>None</td>
+        </tr>
+        <tr>
+          <td><code>IDLE</code></td>
+          <td>Active (sampling at <code>SENSOR_DELAY_NORMAL</code>)</td>
+          <td>Awaiting trigger</td>
+          <td>None</td>
+        </tr>
+        <tr>
+          <td><code>RECORDING</code></td>
+          <td>Active (evaluating ongoing stillness)</td>
+          <td>Active (16kHz Opus recording)</td>
+          <td>Double pulse on entry</td>
+        </tr>
+        <tr>
+          <td><code>SUSPENDED</code></td>
+          <td>Active (awaiting return face-down)</td>
+          <td>Paused (holding file open)</td>
+          <td>Single short pulse on resume</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>2. Deterministic State Transition Matrix</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Current State</th>
+          <th>Input Event / Condition</th>
+          <th>Next State</th>
+          <th>Emitted Effect</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>DISARMED</code></td>
+          <td><code>ArmEvent.ARM</code> (User tap / QS Tile)</td>
+          <td><code>IDLE</code></td>
+          <td>None (Sensors registered)</td>
+        </tr>
+        <tr>
+          <td><code>IDLE</code></td>
+          <td>Face-Down AND Near AND Still (&ge; 3.0s, &sigma;&sup2; &lt; 0.05)</td>
+          <td><code>RECORDING</code></td>
+          <td><code>RecorderCommand.START</code> + <code>HapticCue.DOUBLE_PULSE</code></td>
+        </tr>
+        <tr>
+          <td><code>RECORDING</code></td>
+          <td>Phone Lifted OR Screen Exposed</td>
+          <td><code>SUSPENDED</code></td>
+          <td><code>RecorderCommand.PAUSE</code> (Starts 30s countdown)</td>
+        </tr>
+        <tr>
+          <td><code>SUSPENDED</code></td>
+          <td>Replaced Face-Down (&lt; 30 seconds)</td>
+          <td><code>RECORDING</code></td>
+          <td><code>RecorderCommand.RESUME</code> + <code>HapticCue.SHORT_PULSE</code></td>
+        </tr>
+        <tr>
+          <td><code>SUSPENDED</code></td>
+          <td>Timer reaches &ge; 30 seconds off desk</td>
+          <td><code>IDLE</code></td>
+          <td><code>RecorderCommand.STOP</code> + <code>HapticCue.LONG_BUZZ</code></td>
+        </tr>
+        <tr>
+          <td><code>RECORDING</code> / <code>SUSPENDED</code></td>
+          <td><code>DisarmEvent.DISARM</code> (User action)</td>
+          <td><code>DISARMED</code></td>
+          <td><code>RecorderCommand.STOP</code> + <code>HapticCue.LONG_BUZZ</code></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>3. Seam Architecture</h2>
+    <p>The system adheres strictly to the <strong>Hexagonal / Ports-and-Adapters</strong> pattern:</p>
+    <ul>
+      <li><strong>Pure Domain:</strong> <code>DebounceStateMachine</code> has zero dependencies on <code>android.*</code>. All time is passed via <code>TimerTick</code>.</li>
+      <li><strong>Input Port:</strong> <code>SensorFusionAdapter</code> receives pure float readings from <code>SensorEventSource</code>.</li>
+      <li><strong>Output Port:</strong> Emits pure value objects: <code>Effect.recorder(RecorderCommand)</code> and <code>Effect.haptic(HapticCue)</code>.</li>
+      <li><strong>Adapters:</strong> <code>AndroidMediaRecorderBackend</code> and <code>AndroidVibratorOutput</code> execute OS effects.</li>
+    </ul>
+
+    <footer>
+      <div><a href="../lessons/0001-v0-0-1-architecture-overview.html">&larr; Back to Lesson 0001</a></div>
+      <div>Audio-Lifelog v0.0.1 Specification Reference</div>
+    </footer>
+  </div>
+</body>
+</html>

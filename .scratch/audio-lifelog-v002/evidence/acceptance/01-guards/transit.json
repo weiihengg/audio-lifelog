@@ -1,1 +1,0 @@
-{"stage":"01-guards","scenario":"transit","guardedState":"WALKING","commands":["START","PAUSE","STOP"],"finalState":"IDLE","eventCount":8,"metadataWrites":1}

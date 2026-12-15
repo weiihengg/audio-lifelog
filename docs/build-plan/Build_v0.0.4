@@ -1,0 +1,165 @@
+# Specification: Minimalist White & Black Material UI & Tactile Engine (v0.0.4)
+
+## Problem Statement
+
+Through versions `0.0.1`, `0.0.2`, and `0.0.3`, Audio-Lifelog proved its core domain capabilities: robust edge capture, sensor fusion, background sync, SHA-256 verification, and all-day session chunking. However, the application currently suffers from two major user experience barriers:
+
+1. **Unstyled Developer-Facing User Interface**: The mobile app currently renders unstyled Android 5-era forms—raw vertically-stacked standard buttons, plain text views, gray check boxes, and unformatted drop-downs against a default gray/white canvas. For an ambient lifelogging tool that silently records conversations throughout the user's day, this utilitarian appearance fails to inspire trust, feels unpolished, and makes understanding complex trigger configurations difficult.
+2. **Privacy Apprehension**: Capturing daily ambient audio is an intimate, potentially anxiety-inducing concept. Without clear visual hierarchy, transparent privacy guarantees, and unmistakable indicators of microphone status, users feel uncertain whether the app is eavesdropping, draining battery, or transmitting personal audio outside their private network.
+3. **Crude, Non-Tactile Vibrations**: The existing haptic feedback system relies on blunt millisecond motor buzzes (`{0, 120, 120, 120}`). These vibrations feel like cheap phone notifications rather than the crisp, tactile mechanical detents of a dedicated physical instrument. Furthermore, interactive UI controls (buttons, switches, scrubbers) have zero tactile response, diminishing the physical feel of the app.
+
+---
+
+## Solution
+
+Version `0.0.4` transforms Audio-Lifelog into a **minimalist, calm, and deeply reassuring personal acoustic instrument** ("The Quiet Instrument"):
+
+1. **Stark White & Black Material 3 (M3) Visual Identity**:
+   - Implements a paper-like monochrome Material 3 light theme (`Theme.Material3.Light.NoActionBar` variant) with pure white canvas (`#FFFFFF`), subtle off-white card surfaces (`#F9FAFB`), crisp hairline borders (`1dp`, `#E5E7EB`), and high-contrast jet black typography.
+   - Replaces raw Android checkboxes with fluid `MaterialSwitch` components and replaces radio groups with modern segmented pill controls.
+   - Includes a minimal acoustic wave adaptive app icon with an Android 13+ `<monochrome>` layer for dynamic Material You theming.
+2. **Prominent Privacy Transparency**:
+   - A permanent privacy trust badge on the main control hub: `[ 🔒 Sandboxed · Local Ingestion Only · 0 Cloud Telemetry ]`.
+   - A central "State Disc" that makes microphone activity unmistakable at a glance: dormant gray when disarmed, steady warm amber when resting armed on a desk, and pulsing crimson when capturing.
+3. **High-Fidelity Linear Actuator Tactile Engine**:
+   - Upgrades haptic synthesis to Android API 31+ linear resonant actuator compositions (`VibrationEffect.Composition`), delivering escalating mechanical rises (`PRIMITIVE_QUICK_RISE`), sharp double-clicks (`PRIMITIVE_CLICK`), and downward detents (`PRIMITIVE_QUICK_FALL`).
+   - Introduces micro-tactile tick feedback (`EFFECT_CLICK` and `EFFECT_TICK`) across all interactive UI controls (buttons, switches, segment pills, audio scrubber).
+4. **Zero Domain Logic Invalidation**:
+   - All state machine transitions, event streams, background workers, and sync contracts remain 100% untouched. All existing View IDs, adapters, and bindings are strictly preserved.
+
+---
+
+## User Stories
+
+### Visual Identity & Theme
+1. As a user, I want the app to feature a clean, paper-white canvas with jet black typography, so that the interface feels calm, modern, and uncluttered.
+2. As a user, I want all list items and controls grouped into elevated rounded cards with subtle 1dp hairline borders, so that visual hierarchy is instantly recognizable.
+3. As a user glancing at my phone across a conference desk, I want the main screen to display a large, central State Disc, so that I can see whether the microphone is recording without picking up the phone.
+4. As a user, I want status indicators to use minimal micro-dot color pips (crimson for recording, amber for armed, slate for disarmed, emerald for synced), so that color is reserved strictly for functional state cues.
+5. As an Android 13+ user, I want the application icon on my home screen to support native Material You monochrome theming, so that the app harmonizes with my launcher's aesthetic.
+
+### Privacy & Reassurance
+6. As a privacy-conscious user, I want a permanent, prominent Privacy Trust Badge on the main screen, so that I am reassured that my audio stays sandboxed and never touches third-party clouds.
+7. As a user in a meeting, I want the app to explicitly state "Mic Inactive" while armed on the desk, so that I know conversations are not being captured until stillness conditions are met.
+8. As a user reviewing my sessions, I want each recorded session card to clearly display its local sandboxed storage status and SHA-256 fingerprint, so that I have complete transparency into my stored data.
+9. As a user, I want the disarmed state to display an unambiguous resting visual cue, so that I know the sensor hub is completely powered down.
+
+### High-Fidelity Tactile Feedback
+10. As a user arming the app, I want an escalating tactile rise terminating in a crisp mechanical click, so that I physically feel the recording guard engage.
+11. As a user setting my phone face-down on a desk, I want a distinct, sharp double-click haptic pulse when recording triggers, so that I know capture has begun without looking at the screen.
+12. As a user lifting my phone to check a notification, I want a subtle downward tactile detent, so that I know recording has cleanly suspended.
+13. As a user returning my phone to the desk within the debounce window, I want a single crisp tactile tap, so that I am reassured capture has seamlessly resumed.
+14. As a user walking away from a meeting after debounce timeout, I want a firm latching heavy-click haptic, so that I know the session was safely finalized and encoded.
+15. As a user tapping any button in the app, I want an instantaneous micro-click haptic, so that interactions feel crisp and responsive.
+16. As a user toggling a switch or selecting a segmented pill (e.g. 15s, 30s, 60s), I want a subtle tactile tick, so that setting changes feel tactile and mechanical.
+17. As a user scrubbing through recorded audio in the dashboard, I want periodic haptic ticks as the scrubber advances, so that audio scrubbing feels like winding an analog tape deck.
+18. As a user tapping a destructive action like Delete Session or Disarm, I want a warning double-tap haptic, so that I am physically alerted before committing.
+
+### Screen-Specific Polish
+19. As a user on the main screen, I want a single, prominent full-width black pill button to Arm or Disarm, so that the primary action is effortless and unambiguous.
+20. As a user on the main screen, I want quick-navigation shortcut cards to Sessions, Diagnostics, and Preferences at the bottom, so that secondary navigation is clean and balanced.
+21. As a user reviewing recordings in the Audit Dashboard, I want each session formatted in a clean card with tabular monospace durations and outlined status chips, so that the session list is easily scannable.
+22. As a user playing back audio, I want the playback deck docked at the bottom with a custom waveform-style seekbar and circular playback controls, so that listening to past meetings is effortless.
+23. As a user configuring settings, I want all options grouped into 4 categorized cards (Detection Posture, Location & Wi-Fi, Sync & Storage, About & Updates), so that I am not overwhelmed by a long list of raw inputs.
+24. As a user on the Event & Diagnostics Log, I want events displayed along a clean vertical timeline with colored state pips, so that I can trace trigger decisions and guard rejections with ease.
+25. As a user exporting diagnostic logs, I want a floating pill export button at the bottom of the screen, so that sharing logs for troubleshooting is a single tap away.
+
+---
+
+## Implementation Decisions
+
+### 1. Dependencies & Material 3 SDK Integration
+* Add Google Material Components to `app/build.gradle`:
+  ```groovy
+  dependencies {
+      implementation 'com.google.android.material:material:1.12.0'
+      implementation 'androidx.work:work-runtime:2.9.1'
+      testImplementation 'junit:junit:4.13.2'
+      testImplementation 'org.robolectric:robolectric:4.13'
+  }
+  ```
+* Reference Datasheet: [Google Material Components for Android v1.12.0](https://github.com/material-components/material-components-android/releases).
+
+### 2. Theme Architecture (`res/values/themes.xml` & `res/values/colors.xml`)
+* Inherit from `Theme.Material3.Light.NoActionBar`:
+  - `colorSurface`: `#FFFFFF`
+  - `colorSurfaceVariant`: `#F9FAFB`
+  - `colorOutline`: `#E5E7EB`
+  - `colorPrimary`: `#111827` (Jet Black)
+  - `colorOnPrimary`: `#FFFFFF`
+  - `colorSecondary`: `#4B5563`
+  - `colorError`: `#DC2626`
+* Typography Scale: Configure `fontFamily` using clean system sans-serif (`sans-serif-medium` for titles, `monospace` for tabular figures/durations).
+
+### 3. Tactile Engine Architecture (`com.audio.lifelog.haptics`)
+* Refactor `AndroidVibratorOutput` and `HapticCuePlayer` to utilize Android 12+ (API 31+) linear resonant actuator capabilities:
+  - Check `vibrator.arePrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)`.
+  - On supported hardware:
+    - **ARM_ENGAGED:** `startComposition().addPrimitive(PRIMITIVE_QUICK_RISE, 0.5f).addPrimitive(PRIMITIVE_CLICK, 1.0f).compose()`
+    - **DOUBLE_PULSE (RECORDING_STARTED):** `startComposition().addPrimitive(PRIMITIVE_CLICK, 1.0f).addPrimitive(PRIMITIVE_CLICK, 1.0f, 60).compose()`
+    - **SUSPENDED (LIFTED):** `startComposition().addPrimitive(PRIMITIVE_QUICK_FALL, 0.7f).compose()`
+    - **SINGLE_PULSE (RESUMED):** `startComposition().addPrimitive(PRIMITIVE_TICK, 1.0f).compose()`
+    - **LONG_BUZZ (FINALIZED):** `startComposition().addPrimitive(PRIMITIVE_SLOW_RISE, 0.6f).addPrimitive(PRIMITIVE_HEAVY_CLICK, 1.0f).compose()`
+  - On unsupported hardware or emulators: Fallback gracefully to `VibrationEffect.createWaveform` timing arrays.
+* Introduce `UiHapticFeedback`: A centralized utility injecting subtle `VibrationEffect.createPredefined(EFFECT_CLICK)` and `EFFECT_TICK` on touch listeners, switches, and seekbar scrubbing.
+* Reference Documentation: [Android Developer Guide: Build Custom Haptic Effects](https://developer.android.com/develop/ui/views/haptics/custom-haptic-effects) and [VibrationEffect.Composition API Reference](https://developer.android.com/reference/android/os/VibrationEffect.Composition).
+
+### 4. Adaptive & Themed App Icon (Android 13+ API 33)
+* Structure:
+  - `res/mipmap-anydpi-v26/ic_launcher.xml`
+  - Background: White canvas (`#FFFFFF`).
+  - Foreground: Crisp minimalist acoustic wave glyph in jet black (`#111827`).
+  - Monochrome Layer: `<monochrome android:drawable="@drawable/ic_launcher_foreground" />` enabling Android 13+ Material You dynamic wallpaper tinting.
+* Reference Documentation: [Android Developer Guide: Themed App Icons](https://developer.android.com/develop/ui/views/launch/icon_design_adaptive#themed-app-icons).
+
+### 5. Layout & Component Upgrades (Preserving View IDs)
+* `activity_main.xml`:
+  - Preserve `@+id/status_text`, `@+id/arm_button`, `@+id/stop_button`, `@+id/dashboard_button`, `@+id/event_log_button`, `@+id/settings_button`.
+  - Re-skin into a hero status card with State Disc, full-width pill button, and clean bottom card shortcuts.
+* `activity_dashboard.xml`:
+  - Preserve `@+id/session_list`, `@+id/sync_now_button`, `@+id/cleanup_now_button`, `@+id/scrub_seek`, `@+id/play_button`, `@+id/pause_button`, `@+id/delete_button`.
+  - Re-skin session row into elevated cards with pill status badges (`@+id/session_sync_badge`).
+* `activity_settings.xml`:
+  - Preserve all 20 existing input and switch IDs.
+  - Group into 4 thematic `MaterialCardView` containers with `MaterialSwitch` and segmented pill drawables.
+* `activity_event_log.xml`:
+  - Preserve `@+id/event_list`, `@+id/export_button`, `@+id/retention_caption`.
+  - Re-skin row items with timeline connector lines and colored event dots.
+
+---
+
+## Testing Decisions
+
+### What Makes a Good Test
+- **Visual & Resource Verification**: Tests assert that all declared style attributes, color tokens, and drawable shapes resolve cleanly without inflation exceptions under Robolectric.
+- **Seam Integrity & Contract Preservation**: Tests verify that clicking re-skinned buttons and switches triggers the exact same domain events, service intents, and preferences persistence as before.
+- **Haptic Composition Seam**: Tests verify that `HapticCuePlayer` compiles valid `VibrationEffect` instances with correct primitive sequences, while asserting smooth fallback on devices lacking hardware composition support.
+
+### Modules Under Test
+1. **`ActivityInflationTest` (Robolectric)**:
+   - Inflates `MainActivity`, `AuditDashboardActivity`, `SettingsActivity`, and `EventLogActivity` under `Theme.Material3.Light.NoActionBar`.
+   - Asserts all required View IDs are non-null and interactive.
+2. **`HapticCuePlayerTest`**:
+   - Asserts that each domain `HapticCue` maps deterministically to its corresponding linear composition or fallback pattern without runtime crashes.
+3. **`UiHapticFeedbackTest`**:
+   - Asserts that UI touch interactions invoke the platform `Vibrator` with predefined click/tick effects when enabled.
+
+### Prior Art
+- Builds directly on existing Robolectric tests: `SettingsActivityTest`, `AuditDashboardActivity`, and `SensorFusionAdapterTest`.
+
+---
+
+## Out of Scope (Deferred)
+
+- **Dark Mode Palette**: Pure dark / OLED black theme is intentionally deferred to v0.0.5 to keep initial M3 token definitions clean and avoid dual-asset complexity.
+- **Audio Codec / Pipeline Changes**: No modifications to Opus 16kHz mono encoding or `MediaRecorder` parameters.
+- **State Machine Rules**: No changes to desk detection thresholds, light sensor boundaries, or transit motion algorithms.
+- **Workstation Python Code**: Zero modifications to `ingestion_server.py`, `verify_audio.py`, or SQLite indexers.
+
+---
+
+## Further Notes
+
+- Target SDK remains Android 14 (API 34), Minimum SDK Android 12 (API 31).
+- All changes are strictly additive or layout-level replacements; APK size increase is negligible (<1.5MB for Material 3 resources).
+- Keystore signing and CI rolling releases from v0.0.3 remain fully compatible.

@@ -1,3 +1,27 @@
+# Audio Lifelog
+
+## Repository Structure
+
+```text
+Audio-Lifelog/
+├── android/          # Android application & Gradle project (com.audio.lifelog.{ui,service,state,...})
+├── desktop/          # Tauri + Rust desktop workstation app (crates/workstation-core, src-tauri, src)
+├── backend/          # Python ingestion server, Opus/Whisper audio verifier & requirements
+├── release/          # Release contract (release-contract.json, release_contract.py) & APK artifacts
+├── tests/            # Python unit (tests/unit/) and acceptance (tests/acceptance/) suites
+├── scripts/          # Acceptance (scripts/acceptance/) and fixture (scripts/fixtures/) shell scripts
+├── docs/             # ADRs (docs/adr/), build plans, specs, project notes & learning resources
+└── .github/          # CI & release workflows
+```
+
+### Running Tests
+
+- **Python**: `python3 -m unittest discover -s tests -v`
+- **Rust (Desktop core)**: `cargo test --manifest-path desktop/Cargo.toml -p workstation-core`
+- **Android**: `(cd android && ./gradlew clean testDebugUnitTest assembleDebug --console=plain)` (add `QEMU_LD_PREFIX=/usr/x86_64-linux-gnu` on aarch64 hosts)
+
+---
+
 # Audio Lifelog v0.0.1
 
 Android scaffold for ticket AUD-001-01: permissions, microphone foreground service,

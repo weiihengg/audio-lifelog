@@ -1,0 +1,216 @@
+# Specification: Context-Aware Audio Lifelog (v0.0.2)
+
+## Problem Statement
+
+In v0.0.1, the Audio-Lifelog proved its core hypothesis: an Android device can capture high-fidelity, speech-optimized 16kHz Opus audio triggered strictly by stationary face-down placement on a flat surface, with a 30-second debounce state machine that gracefully tolerates physical interruptions.
+
+However, daily usage reveals critical operational bottlenecks:
+1. **The "Island" Bottleneck**: Recordings remain trapped in app-private storage on the smartphone. Users must manually connect a cable, run ADB pull commands, or manually transfer files to their personal workstation to obtain transcripts, introducing severe friction into the daily lifelogging habit.
+2. **Context Rigidity & False Positives in Transit**: The v0.0.1 trigger relies exclusively on orientation and proximity. If the device remains armed while traveling, stationary resting positions inside a backpack, vehicle cupholder, or coat pocket can inadvertently satisfy face-down stillness conditions, resulting in unwanted recordings.
+3. **Ergonomic Constraint (Face-Down Only)**: In collaborative lectures, boardroom conferences, or interview settings, users often prefer placing their phone face-up on the desk to view silent incoming notifications or avoid camera lens abrasion, which v0.0.1 strictly rejects.
+4. **The Risk of Feature Bloat vs. User Freedom**: While users want intelligent ambient capabilities (transit filtering, Wi-Fi scoping, dual-orientation, automated syncing), rigid automation—such as mandatory Wi-Fi network whitelisting—breaks down across changing real-world environments (e.g. mobile hotspots, outdoor meetings, guest networks). Users need a system that is feature-rich yet unbloated, giving them complete freedom to optimize, configure, or disable individual filters and sync policies to match their workflow.
+
+---
+
+## Solution
+
+Version 0.0.2 delivers **Autonomous Ingestion & User-Configured Context Intelligence**:
+- **Automated WorkManager Nightly Offload**: A scheduled background worker that automatically offloads captured audio and metadata to a local workstation when the phone is charging and connected to unmetered Wi-Fi, paired with an automated 48-hour local storage retention and pruning policy.
+- **Local Workstation Ingestion Bridge**: A lightweight, standalone local network ingestion receiver (FastAPI/HTTP) featuring mDNS auto-discovery and cryptographic SHA-256 upload verification, seamlessly staging incoming sessions for batch transcription via the existing workstation Whisper engine.
+- **User-Configurable Context Intelligence & Settings Engine**: A dedicated, clean preferences architecture granting users complete freedom to tune or disable every detection vector without feature bloat:
+  - **Dual-Orientation Placement**: Configurable support for Face-Up desk placement alongside Face-Down mode, guarded by unblocked proximity, ambient room light, and stricter stillness variance.
+  - **Transit Motion Guard**: Activity recognition integration that automatically inhibits recording when walking, running, or riding in vehicles, fully toggleable by the user.
+  - **Optional Wi-Fi Whitelist Filter**: An opt-in location tool (disabled by default) allowing users who want location-restricted recording to specify allowed network SSIDs, while leaving unrestricted desk capture available for general users.
+  - **Debounce Threshold Customization**: User-selectable debounce pause/resume window (15s, 30s default, 60s) to fit different conversational paces.
+- **Audit Dashboard Enhancements**: Visual sync status indicators (Pending, Synced, Failed) for all sessions, paired with a manual "Sync Now" trigger for immediate on-demand offload.
+
+---
+
+## Testing Seams
+
+The testing architecture continues the clean domain decoupling established in v0.0.1, expanding two existing seams and introducing one isolated network seam:
+
+1. **Unified Domain State Engine (Primary Seam)**:
+   - **Seam Definition**: The pure domain state engine receives abstract domain events (`OrientationEvent`, `ProximityEvent`, `MotionVariance`, `TimerTick`, `ActivityEvent`, `NetworkFilterEvent`) and produces deterministic transitions, recorder commands, and haptic cues.
+   - **Verification Strategy**: 100% JVM-based unit tests simulate all combinations of posture (Face-Down vs Face-Up), transit states (`STILL` vs `IN_VEHICLE`), and network whitelist states without requiring Android sensors, Google Play Services, or live Wi-Fi networks.
+2. **Sync Transport & Ingestion Seam**:
+   - **Seam Definition**: The background sync coordinator delegates HTTP payload delivery and SHA-256 verification through an abstract sync client interface.
+   - **Verification Strategy**: Simulated HTTP transport tests assert upload retries, timeout handling, hash validation, and metadata state mutation without requiring a live workstation on the network.
+3. **Workstation Ingestion Receiver Seam**:
+   - **Seam Definition**: The local workstation ingestion endpoint decouples raw HTTP upload parsing from file staging and transcription dispatch.
+   - **Verification Strategy**: Standalone Python tests assert multipart upload integrity, checksum matching, rejected invalid tokens, and queue dispatch into the existing transcription verifier backend.
+
+---
+
+## User Stories
+
+### User Freedom, Preferences & Sane Defaults (Anti-Bloat)
+1. As a user, I want all advanced contextual filters (Wi-Fi gating, activity recognition, face-up mode) to have sensible defaults that work out-of-the-box without requiring initial configuration.
+2. As a user, I want a dedicated Settings screen where I can independently toggle and configure every trigger and offload behavior.
+3. As a user, I want the core desk-detection trigger to operate independently of network connectivity by default, so that I can record in any room, park, or offline venue.
+4. As a power user, I want to configure the debounce timeout duration (e.g. 15 seconds, 30 seconds, or 60 seconds), so that the pause buffer matches my personal meeting habits.
+5. As a privacy-conscious user, I want the freedom to toggle Activity Recognition on or off, so that I can choose whether the app accesses Google Play motion detection services.
+6. As a user, I want the app to remain completely free of third-party cloud analytics, telemetry, and external proprietary SDKs, so that my device performance and privacy remain uncompromised.
+
+### Optional Wi-Fi Whitelist Tool
+7. As a student or corporate employee, I want an optional Wi-Fi Whitelist filter that I can enable in settings, so that the app only records when I am connected to my trusted campus or office networks.
+8. As a user configuring the Wi-Fi filter, I want a one-tap button to add my currently connected Wi-Fi network to the whitelist, so that I do not have to type complex SSID names manually.
+9. As a user with the Wi-Fi filter enabled, I want desk detection to immediately disarm when I disconnect from a whitelisted network, so that I never record conversations outside designated locations.
+10. As a user who frequently travels, I want to easily disable the Wi-Fi filter with a single master toggle, so that desk recording immediately works in hotel meeting rooms without altering my saved whitelist.
+
+### Dual-Orientation Desk Mode (Face-Up Placement)
+11. As a user in a collaborative meeting, I want the option to enable "Face-Up Desk Mode", so that recording triggers when I set my phone flat on a table with the screen facing upward.
+12. As a user placing my phone face-up on a desk, I want the system to verify that the ambient light sensor detects room illumination and proximity is unblocked, so that placing the phone face-up inside an open bag or drawer does not trigger recording.
+13. As a user placing my phone face-up, I want the stillness variance threshold to enforce a strict 4-second stability requirement, so that holding the phone flat in my palm does not accidentally start recording.
+14. As a user who prioritizes strict visual privacy, I want the ability to disable Face-Up mode and keep the app in Face-Down Only mode, so that placing the phone face-up on a table never activates the microphone.
+
+### Transit Motion Filtering (Activity Recognition Guard)
+15. As a user commuting between meetings, I want the system to automatically inhibit recording when `IN_VEHICLE`, `ON_BICYCLE`, `WALKING`, or `RUNNING` is detected, so that stationary positions in backpacks or car consoles do not trigger false recordings.
+16. As a user whose recording was paused because I stood up and started walking, I want the session to finalize cleanly once the debounce timer expires, so that walking noises are excluded from the capture.
+17. As a user sitting on a smoothly cruising train or plane, I want the option to temporarily disable transit inhibition, so that I can still record stationary desk meetings while traveling.
+
+### Automated Nightly Offload (WorkManager & Local Ingestion)
+18. As a user returning home, I want my recorded sessions to automatically upload to my home workstation overnight when my phone is plugged in and connected to home Wi-Fi, so that offloading requires zero daily effort.
+19. As a user, I want background sync to execute strictly under `Charging` and `Unmetered Network` OS constraints, so that mobile data and battery life are never consumed.
+20. As a user running a local workstation receiver, I want the phone app to automatically discover the ingestion server via local network mDNS (`_lifelog._tcp.local`), so that I do not need to reconfigure static IP addresses if my router reassigns them.
+21. As an advanced user with a custom homelab setup, I want the ability to manually override the server host IP and port in the app settings, so that I can connect across specific subnets or VPNs.
+22. As a security-conscious user, I want all uploads authenticated using a configurable local pre-shared token, so that unauthorized devices on the local network cannot write to my workstation.
+23. As a user offloading recordings, I want the phone and workstation to verify the SHA-256 cryptographic checksum of each audio and metadata file upon upload, so that corrupted or incomplete transfers are rejected and retried.
+24. As a user with limited phone storage, I want files marked as successfully synced to be automatically pruned from my phone after a configurable retention period (e.g. 24 hours, 48 hours, or manual only), so that local storage never fills up.
+
+### Dashboard Observability & Manual Control
+25. As a user reviewing my recordings in the in-app audit dashboard, I want to see a clear sync badge (Pending, Synced, or Failed) next to each session part, so that I know which files have safely reached my workstation.
+26. As a user who just finished an important meeting, I want a "Sync Now" button in the dashboard, so that I can immediately offload the session without waiting for the overnight charging window.
+27. As a user reviewing metadata, I want session details to display enriched context tags (connected Wi-Fi SSID, orientation mode used, and battery impact), so that I understand the environment in which the recording took place.
+
+### Workstation Ingestion Receiver & Queue
+28. As a user on my desktop computer, I want a lightweight Python ingestion daemon that runs in the background, listens on a designated local port, and safely stages incoming uploads into a structured directory.
+29. As a user whose workstation receives a finalized session, I want the ingestion daemon to automatically dispatch the verified audio into the existing `verify_audio.py` / `faster-whisper` transcription pipeline, so that text transcripts are ready when I wake up.
+
+---
+
+## Implementation Decisions
+
+### 1. Settings & User Preference Architecture
+To avoid feature bloat while supporting rich capabilities, all configurable options are managed via a centralized, decoupled settings repository:
+- **Default State**:
+  - Desk Trigger Mode: `FACE_DOWN_ONLY`
+  - Wi-Fi Whitelist Filter: `DISABLED` (Allowed SSIDs list is empty)
+  - Activity Transit Inhibit: `ENABLED`
+  - Debounce Timeout: `30 seconds`
+  - Nightly Sync: `ENABLED` (Requires Charging + Unmetered Wi-Fi)
+  - Workstation Address: `AUTO_MDNS` (`_lifelog._tcp.local`) with manual Host/Port override
+  - Retention Policy: `PURGE_AFTER_48_HOURS`
+- **Zero Bloat Rule**: No feature requires cloud accounts, external servers, or proprietary analytics. Every toggle directly controls a single domain policy within the local app.
+
+### 2. State Machine Evolution (Context-Aware Debounce)
+The core `DebounceStateMachine` is extended to evaluate contextual guards before transitioning from `IDLE` to `RECORDING`:
+
+```
+                           ┌──────────────┐
+                           │   DISARMED   │
+                           └──────┬───────┘
+                                  │ (User Arms OR Whitelisted Wi-Fi Connected)
+                                  ▼
+                           ┌──────────────┐
+                ┌─────────►│     IDLE     │◄───────────────────┐
+                │          └──────┬───────┘                    │
+                │                 │                            │
+                │                 │ [Valid Desk Posture AND    │
+                │                 │  Activity == STILL AND     │
+                │                 │  Network Allowed]          │
+                │                 ▼                            │
+                │          ┌──────────────┐                    │
+                │          │  RECORDING   │                    │
+                │          └──────┬───────┘                    │
+                │                 │ [Phone Lifted OR           │
+                │                 │  Transit Activity Detected]│
+                │                 ▼                            │
+                │          ┌──────────────┐                    │
+         [Debounce Expired]│  SUSPENDED   │                    │
+                │          └──────┬───────┘                    │
+                │                 │                            │
+                │                 │ [Returned to Desk < Window]│
+                │                 ▼                            │
+                └─────────────────┴────────────────────────────┘
+```
+
+- **Domain Trigger Guards**:
+  - `Network Filter Guard`: If the Wi-Fi filter is enabled, `NetworkFilterEvent(isAllowed=false)` inhibits transition to `RECORDING` and forces active sessions to pause/finalize. If disabled, network state is ignored.
+  - `Activity Transit Guard`: If transit inhibition is enabled, `ActivityEvent(TRANSIT)` immediately triggers suspension, even if the device orientation remains flat.
+  - `Posture Evaluation`: Evaluates either Face-Down ($Z \le -8.5\text{ m/s}^2$ + Proximity Covered) or Face-Up ($Z \ge +8.5\text{ m/s}^2$ + Proximity Far + Light $> 10\text{ lux}$ + 4s Stillness) depending on the user's selected mode.
+
+### 3. Dual-Orientation Sensor Fusion Contract
+- **Face-Down Rules**: Unchanged from v0.0.1 ($Z \le -8.5\text{ m/s}^2$, Proximity = `NEAR`, Variance $\sigma^2 < 0.05\text{ m/s}^2$ for $\ge 3.0\text{s}$).
+- **Face-Up Rules (New)**:
+  - Accelerometer Gravity: $Z \ge +8.5\text{ m/s}^2$ and $\sqrt{X^2 + Y^2} \le 3.5\text{ m/s}^2$.
+  - Proximity Sensor: Distance report equals `FAR` / unblocked ($> 0.0\text{ cm}$).
+  - Ambient Light Sensor: Light level $\ge 10.0\text{ lux}$ (ruling out dark enclosed spaces like bags or desk drawers).
+  - Extended Stillness Window: Accelerometer variance $\sigma^2 < 0.03\text{ m/s}^2$ continuously for $\ge 4.0\text{s}$ (ruling out holding the phone steady in a hand).
+
+### 4. Background Sync & Retention Engine
+- **Android Sync Worker**:
+  - Implemented as a periodic `WorkManager` task scheduled every 24 hours with `Constraints`: `setRequiresCharging(true)` and `setRequiredNetworkType(NetworkType.UNMETERED)`.
+  - Manual sync invocations run as immediate one-time work requests with relaxed network constraints (`NetworkType.CONNECTED`).
+- **Transfer Contract**:
+  - Upload format: Multipart HTTP POST to `/api/v1/sessions/upload`.
+  - Headers: `X-Lifelog-Token: <pre_shared_token>`, `X-Lifelog-SHA256: <hex_digest>`, `X-Lifelog-Session-ID: <session_id>`.
+  - Payload: Audio file (`.opus` or `.m4a`) + companion JSON metadata (`.json`).
+  - Response: `200 OK` with JSON `{ "status": "verified", "sha256": "..." }`.
+- **Pruning Policy**:
+  - Files marked `SYNCED` have their local timestamp recorded.
+  - A maintenance routine prunes audio files older than the user-configured retention threshold (default 48 hours). Companion JSON metadata files remain locally as historical audit records with an updated flag `audio_pruned: true`.
+
+### 5. Workstation Ingestion Receiver
+- A lightweight Python daemon (`ingestion_server.py`) using FastAPI/Uvicorn.
+- Advertises service via Zeroconf/mDNS under service type `_lifelog._tcp.local.`.
+- Validates pre-shared token and verifies incoming SHA-256 against actual stream bytes before acknowledging.
+- Saves incoming files into a configured staging directory: `~/Lifelog/Ingestion/Staging/<session_id>/`.
+- Spawns asynchronous verification/transcription via `verify_audio.py` and outputs timestamped transcript documents into `~/Lifelog/Transcripts/`.
+
+---
+
+## Testing Decisions
+
+### What Makes a Good Test
+- Tests must assert external domain contracts, state transitions, and file effects rather than private member variables or implementation mechanics.
+- Tests must execute deterministically in JVM or local pytest environments without requiring physical Android hardware, active Wi-Fi routers, or Google Play Services binaries.
+
+### Modules Under Test
+1. **ExtendedDebounceStateMachineTest**:
+   - Verify transition to `RECORDING` in Face-Up mode when stillness, proximity, and light conditions are satisfied.
+   - Verify rejection of Face-Up trigger if light level is $< 10\text{ lux}$ (bag/drawer simulation) or variance exceeds $0.03\text{ m/s}^2$.
+   - Verify that `ActivityEvent(TRANSIT)` immediately suspends active recording and finalizes upon debounce timeout.
+   - Verify that when the Wi-Fi whitelist filter is enabled, non-whitelisted network events disarm/prevent recording, and whitelisted network events allow recording.
+   - Verify that when the Wi-Fi whitelist filter is disabled, network events have zero effect on desk recording.
+   - Verify configurable debounce windows (15s, 30s, 60s).
+2. **SettingsRepositoryTest**:
+   - Verify default configurations match the zero-bloat unconstrained defaults.
+   - Verify atomic persistence and retrieval of user preferences.
+3. **NightlySyncWorkerTest**:
+   - Verify that the worker identifies un-synced sessions and correctly generates SHA-256 checksums.
+   - Verify retry behavior on network failure or HTTP 5xx responses.
+   - Verify successful update of metadata to `SYNCED` on HTTP 200 verification.
+   - Verify retention pruning deletes audio files older than the threshold while preserving lightweight metadata.
+4. **Workstation Ingestion Receiver Test**:
+   - Automated pytest suite verifying HTTP multipart upload parsing, SHA-256 mismatch rejection (HTTP 400), authentication rejection (HTTP 401), and successful handoff to the transcription verifier.
+
+### Prior Art
+- Building directly on `DebounceStateMachineTest` and `AudioCaptureCoordinatorTest` from v0.0.1, extending the proven pattern of injecting pure immutable events and asserting observable output commands and effects.
+
+---
+
+## Out of Scope (Deferred to v0.0.3)
+
+- **Vector Database Ingestion (LanceDB / Chroma)**: Generating vector embeddings for semantic search across transcribed days.
+- **LLM Knowledge Extraction (Ollama / vLLM)**: Automated extraction of action items, summaries, and lecture notes from transcripts.
+- **Multi-Device Sync / Mesh Relay**: Offloading across Bluetooth or secondary relay nodes.
+- **Speaker Diarization**: Machine learning speaker separation (identifying who spoke when).
+
+---
+
+## Further Notes
+
+- Target SDK remains Android 14 (API 34), Minimum SDK Android 12 (API 31).
+- Google Play Services Activity Recognition requires runtime permission `android.permission.ACTIVITY_RECOGNITION` on Android 10+; this permission prompt must be integrated into the existing permission onboarding flow only if the user enables the Activity Transit Guard.
+- Accessing Wi-Fi SSID on Android 12+ requires `ACCESS_FINE_LOCATION` when querying `WifiInfo`; if the user enables the optional Wi-Fi filter, this permission must be requested with clear contextual justification. If the user keeps the Wi-Fi filter disabled, location permissions are completely avoided.

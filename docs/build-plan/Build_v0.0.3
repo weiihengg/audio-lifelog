@@ -1,0 +1,140 @@
+# Specification: Field-Testable All-Day Recording MVP & Self-Updater (v0.0.3)
+
+## Problem Statement
+
+With `v0.0.2` feature-complete on the JVM and local Python seams, the project now faces two practical blockers before it can be relied upon as a daily driver:
+
+1. **No Real-World Field Validation & All-Day Durability Gaps**: The app has never been tested across a full day on a physical Android phone. Long lectures/meetings (1–3 hours) risk losing audio if a single-file recording crashes; incoming phone calls or other apps claiming the microphone can disrupt capture; and if Android kills and restarts the background service (or the device reboots), the armed state is lost. Furthermore, when a recording fails to start or stops unexpectedly during the day, the user has no on-device diagnostic trail explaining *why* (e.g., low ambient light, high motion variance, transit detection, or focus loss).
+2. **High Friction Deploying Test Builds**: Installing updated builds via manual APK transfer or uninstall/reinstall slows down iterative field testing. Without a CI-gated build and in-app GitHub self-updater signed with a consistent key, testing fixes on a physical phone requires constant cable/manual intervention.
+3. **Unresolved `v0.0.2` Specification Decisions**: Three small gaps from `Report_v0.0.2.md` need closure before moving to `v0.0.4`: optional auto-arming when rejoining a whitelisted Wi-Fi network, SHA-256 verification of companion metadata JSON alongside audio, and a bulk manual cleanup button when retention is set to `Manual Only`.
+
+*(Note: Workstation LLM knowledge extraction, Vector DB/embeddings, SQLite knowledge graph, and RAG query interfaces are intentionally deferred to `v0.0.4` so `v0.0.3` can prove reliable all-day edge capture first.)*
+
+---
+
+## Solution
+
+Version `0.0.3` delivers a **Field-Testable All-Day Recording MVP & Self-Updating Distribution Loop**:
+
+1. **All-Day Recording Resilience**:
+   - **Auto-Chunking**: Configurable session chunking (default 30 min; options: 30 min, 60 min, Off) that rotates seamlessly to a new part file under the same logical `session_id` without dropping audio.
+   - **Audio Focus & Call Interruption Handling**: Listens for `AudioManager` focus loss / telephony call state, pausing capture cleanly during phone calls and resuming when focus returns (or finalizing cleanly if the interruption outlasts the debounce window).
+   - **Service & Reboot Persistence**: Persists the armed state and restores `LifelogForegroundService` cleanly on OS service restart (`START_STICKY`) and device reboot (`BOOT_COMPLETED`).
+2. **Persistent On-Device Event & Trigger Log**:
+   - Records timestamped state transitions, guard rejection reasons (`LUX_TOO_LOW`, `VARIANCE_TOO_HIGH`, `TRANSIT_DETECTED`, `WIFI_NOT_ALLOWED`), audio focus/call interruptions, chunk rotations, and battery percentage deltas.
+   - Provides an in-app **Event Log** viewer with an **Export Log** action for post-day debugging.
+3. **GitHub Actions CI & In-App Self-Updater**:
+   - A GitHub Actions workflow triggered on push to `main` runs the full Gradle and Python test suites, builds and signs the APK with a consistent keystore, increments `versionCode`, and publishes the APK + SHA-256 manifest to a rolling GitHub Release (`latest-main`).
+   - The Android app automatically checks GitHub Releases on launch (plus a manual "Check for Updates" button in Settings), downloads the APK, verifies its SHA-256 digest, and launches Android's in-place package installer.
+4. **`v0.0.2` Reconciliation Fixes**:
+   - **Optional Wi-Fi Rejoin Auto-Arm**: User-toggleable setting (`OFF` by default) allowing `DISARMED -> IDLE` automatically when reconnecting to a whitelisted SSID.
+   - **Dual SHA-256 Verification**: Android sync and `ingestion_server.py` verify SHA-256 digests for **both** the audio file and the companion JSON metadata file.
+   - **Manual Retention Cleanup Button**: Adds a "Clean Up Synced Audio Now" action in Settings/Dashboard when retention is configured to `Manual Only` (or on demand).
+
+---
+
+## Testing Seams
+
+1. **Resilient Capture & Chunking Seam**:
+   - **Seam Definition**: `AudioCaptureCoordinator` / `ChunkedSessionController` receives abstract clock ticks, chunk-limit thresholds, and `AudioFocusEvent` (`GAIN`, `LOSS_TRANSIENT`, `LOSS`) inputs and emits deterministic file-rotation, pause, resume, and finalize commands.
+   - **Verification Strategy**: JVM unit tests simulate multi-hour sessions, 30/60-minute chunk boundaries, transient call interruptions (shorter and longer than debounce), and service-restart state restoration without hardware audio codecs.
+2. **Diagnostic Event Log Seam**:
+   - **Seam Definition**: `TriggerEventLogger` appends immutable structured events (`EventType`, timestamp, reason, batteryPct) to a bounded ring/file store injected into `DebounceStateMachine` and `LifelogForegroundService`.
+   - **Verification Strategy**: JVM unit tests assert exact log entries for guard rejections, state transitions, bounded rotation/pruning, and plain-text/JSON export formatting.
+3. **Dual-Checksum Sync Seam**:
+   - **Seam Definition**: Extends the `SyncTransport` contract and `ingestion_server.py` to carry and verify `X-Lifelog-Metadata-SHA256` alongside `X-Lifelog-SHA256`.
+   - **Verification Strategy**: JVM transport tests and Python FastAPI `TestClient` tests assert HTTP `400` rejection on metadata hash mismatch and `200 OK` only when both digests match.
+4. **GitHub Self-Updater Seam**:
+   - **Seam Definition**: `UpdateChecker` decouples GitHub Releases JSON parsing and version comparison from HTTP transport and `PackageInstaller` / `FileProvider` intent dispatch.
+   - **Verification Strategy**: JVM tests with mock HTTP responses verify version comparison (`remoteVersionCode > localVersionCode`), offline/error silent fallback on launch, SHA-256 mismatch rejection, and verified-APK install intent emission.
+
+---
+
+## User Stories
+
+### All-Day Recording Reliability
+1. As a user recording a 2-hour lecture, I want the app to automatically split recordings into 30- or 60-minute chunks under the same session, so that an unexpected interruption or crash never loses the entire lecture.
+2. As a user receiving a phone call while my phone is on my desk, I want the recording to pause cleanly when the call starts and resume automatically when the call ends (if within my debounce window), so that my lifelog captures the meeting without interfering with the call.
+3. As a user whose phone restarts or whose background service is reclaimed by Android during the day, I want the app to restore its armed state automatically when the service restarts or the phone boots, so that I do not miss afternoon meetings.
+
+### Field-Testing Diagnostics (Event & Trigger Log)
+4. As a user testing the app all day, I want a persistent on-device Event & Trigger Log showing every state transition, why a trigger was blocked (e.g., low light, motion variance, transit, Wi-Fi), mic errors, and battery level changes, so that I can diagnose missed or unexpected recordings.
+5. As a user debugging an issue, I want to export the Event & Trigger Log from the app, so that I can inspect or share the full timeline of a day's behavior.
+
+### GitHub CI & In-App Self-Update
+6. As a developer/tester, I want every push to `main` to run all Gradle and Python tests in GitHub Actions and only publish an APK if all tests pass, so that broken builds never reach my phone.
+7. As a user testing on my phone, I want the app to automatically check GitHub Releases when I open it (and offer a manual "Check for Updates" button) and install the signed APK in-place after SHA-256 verification, so that I never have to uninstall or manually sideload updates.
+8. As a privacy-conscious user, I want the GitHub update check to transmit zero audio, metadata, or telemetry, and I want `REQUEST_INSTALL_PACKAGES` requested only when I actually install an update.
+
+### `v0.0.2` Reconciliation & Polish
+9. As a user with the Wi-Fi Whitelist enabled, I want an optional toggle (OFF by default) to auto-arm the app when I rejoin a whitelisted Wi-Fi network (e.g., coffee shop or office), so I can choose between hands-free auto-arming and manual arming.
+10. As a user offloading sessions, I want the workstation receiver to verify the SHA-256 checksum of both the audio file and the companion JSON metadata file, so that corrupted metadata is rejected and retried just like corrupted audio.
+11. As a user who chose `Manual Only` retention, I want a "Clean Up Synced Audio Now" button in Settings/Dashboard, so that I can free up storage in one tap without deleting unsynced recordings.
+
+---
+
+## Implementation Decisions
+
+### 1. Settings Additions (Preserving Zero-Bloat Defaults)
+- `transitInhibitEnabled`: remains `false` (OFF by default; user-toggleable in Settings, requests `ACTIVITY_RECOGNITION` just-in-time).
+- `wifiAutoArmOnRejoin`: `false` (OFF by default; active only when `wifiFilterEnabled` is `true`).
+- `chunkDurationMinutes`: `30` (options: `30`, `60`, `0` for Off).
+- `autoCheckUpdatesOnLaunch`: `true` (checks GitHub Releases API on app launch; non-blocking, silent on offline/error).
+
+### 2. Chunked Session & Audio Focus Lifecycle
+- When an active recording reaches `chunkDurationMinutes`, `AudioCaptureCoordinator` finalizes the current `part_NNN.opus` cleanly and immediately opens `part_(NNN+1).opus` under the same `session_id`, logging a `CHUNK_ROTATED` event.
+- `AudioFocusManager` requests `AUDIOFOCUS_GAIN` / listens for focus loss and `TelephonyCallback` / `PhoneStateListener`:
+  - On `LOSS_TRANSIENT` (e.g., incoming call): triggers `SUSPENDED` (pauses recorder).
+  - On `GAIN` before debounce expiry: resumes recording.
+  - If debounce expires during the call: finalizes session cleanly.
+- `BootAndRestartReceiver` (`BOOT_COMPLETED`) and `LifelogForegroundService` (`START_STICKY`) read persisted `armed` state from `SharedPreferences` and re-arm + re-register sensor listeners if `armed == true` and permissions are still granted.
+
+### 3. Persistent Event & Trigger Log
+- Stored in app-private storage (`filesDir/logs/trigger_events.jsonl`), bounded (e.g., max 2,000 entries or 7 days rolling) to prevent unbounded disk growth.
+- Captures: `timestampUtc`, `eventType`, `fromState`, `toState`, `reason`, `batteryPct`, `details`.
+- Throttle high-frequency sensor rejections (e.g., log a guard rejection reason once per state/reason transition rather than on every accelerometer sample).
+
+### 4. Dual SHA-256 Transfer Contract
+- Android `HttpSyncTransport` sends `X-Lifelog-Metadata-SHA256: <hex_digest>` alongside `X-Lifelog-SHA256: <hex_digest>`.
+- `ingestion_server.py` validates both headers and verifies the SHA-256 of both multipart parts before staging and returning `200 OK`.
+
+### 5. GitHub Actions CI & Self-Updater
+- Workflow `.github/workflows/ci-release.yml`:
+  - Triggers on `push` to `main` (and `pull_request` for test-only gating).
+  - Runs `./gradlew clean testDebugUnitTest assembleDebug` and `python3 -m unittest discover -s tests -v`.
+  - On `main`: signs APK using keystore from GitHub Secrets (`LIFELOG_KEYSTORE_BASE64`, `LIFELOG_KEYSTORE_PASSWORD`, `LIFELOG_KEY_ALIAS`, `LIFELOG_KEY_PASSWORD`), sets `versionCode` from `github.run_number` (offset above current local version), generates `version.json` with `apkSha256`, and uploads both to rolling release `latest-main`.
+- Android `GitHubReleaseUpdater`:
+  - Queries `https://api.github.com/repos/weiihengg/audio-lifelog/releases/tags/latest-main` (configurable repo constant).
+  - Downloads `version.json`, compares `versionCode > BuildConfig.VERSION_CODE`, prompts user, downloads APK, verifies `apkSha256`, and launches `ACTION_INSTALL_PACKAGE` via `FileProvider`.
+
+---
+
+## Testing Decisions
+
+1. **Chunking & Call Focus Tests (`ChunkedSessionTest`, `AudioFocusLifecycleTest`)**:
+   - Assert part rotation at 30/60 min without losing `session_id`, pause on transient focus loss, resume on focus gain, finalize on debounce expiry, and armed-state restoration across service restart.
+2. **Diagnostic Event Log Tests (`TriggerEventLoggerTest`)**:
+   - Assert throttling of repeated identical guard rejections, bounded retention, battery % capture, and export output format.
+3. **Dual Checksum Tests (`SyncTransportTest`, `test_ingestion_server.py`)**:
+   - Assert HTTP `400` when metadata SHA-256 mismatches and `200 OK` when both audio and metadata digests match.
+4. **Wi-Fi Auto-Arm & Manual Cleanup Tests (`ExtendedDebounceStateMachineTest`, `RetentionPrunerTest`)**:
+   - Assert `DISARMED -> IDLE` only when `wifiAutoArmOnRejoin == true`, and bulk cleanup deletes `SYNCED` audio while leaving `PENDING`/`FAILED` untouched.
+5. **Self-Updater Tests (`GitHubReleaseUpdaterTest`)**:
+   - Assert version comparison, offline silent failure, SHA-256 mismatch rejection, and install-intent dispatch on verified APK.
+
+---
+
+## Out of Scope (Deferred to v0.0.4+)
+
+- **Vector Database Ingestion (LanceDB / Chroma / Qdrant)**: Generating vector embeddings for semantic search across transcripts.
+- **LLM Knowledge Extraction (Ollama / vLLM)**: Automated extraction of action items, summaries, and key facts.
+- **Relational Knowledge Graph (SQLite) & Agent RAG / MCP Interface**: Structured cross-session querying by personal AI agents.
+- **Speaker Diarization & Multi-Device Mesh Relay**.
+
+---
+
+## Further Notes
+
+- Target SDK remains Android 14 (API 34), Minimum SDK Android 12 (API 31).
+- Permissions remain strictly just-in-time: `RECORD_AUDIO`, `POST_NOTIFICATIONS`, and Battery Optimization Exemption in onboarding; `ACTIVITY_RECOGNITION` (Transit Guard), `ACCESS_FINE_LOCATION` (Wi-Fi Whitelist), and `REQUEST_INSTALL_PACKAGES` (Self-Updater) requested only when the user enables/uses those features.
+- Signing keystore for CI must remain consistent across all `v0.0.3+` releases so in-place updates succeed without uninstalling.

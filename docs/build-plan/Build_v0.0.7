@@ -1,0 +1,81 @@
+# Specification: Cross-Platform Tauri Workstation App, Tailscale/HTTPS Sync & Flexible Auto-Sync (v0.0.7)
+
+> Driven by Issue `#66` (*Build V0.0.7 : Desktop Application with successful file transfer*) and refined via `/grill-with-docs` against `BuildPlan/intents/` and `GLOSSARY.md`. Dead-Air Guard notes have been moved to `BuildPlan/Build_v0.0.8`.
+
+---
+
+## Problem Statement
+
+1. **No Native Desktop Companion**: Offloading audio currently requires running `ingestion_server.py` from a terminal; there is no native macOS (or cross-platform) Desktop application with a visual UI, background menu-bar/tray presence, or GitHub auto-updates.
+2. **Tailscale & HTTPS Blocked on Android**: `LocalHostPolicy` rejects Tailscale CGNAT (`100.64.0.0/10`) and MagicDNS (`*.ts.net`) addresses, and `WorkstationAddress` only accepts raw `host` + `port` without scheme/URL normalization or `https://` support for encrypted internet transfers.
+3. **No Connection Verification UX**: Users cannot verify from Android Settings whether a Workstation endpoint is reachable, properly authenticated, and ready to receive uploads before a sync runs.
+4. **Rigid Auto-Sync Policy**: Nightly Sync hardcodes a 24-hour cadence with mandatory `Charging + Unmetered Wi-Fi` constraints, preventing users from choosing `Weekly` schedules or syncing over metered/non-charging connections when desired.
+5. **Manual Secret Entry**: Requiring users to type a pre-shared `X-Lifelog-Token` manually on a phone keyboard is error-prone; a one-scan QR pairing flow is needed while staying 100% cloud-free.
+
+---
+
+## Solution Overview
+
+Version `0.0.7` focuses strictly on **reliable, encrypted, verified file transfer** between the Android device and a native **Tauri** Workstation app (holding transcription/RAG for `v0.0.8+`):
+
+1. **Tauri Workstation App (`desktop/`)**:
+   - Native macOS (`.dmg`) build first, built cross-platform for **Windows (`x86_64` & `ARM64`)** and **Linux (`x86_64` & `ARM64`)**.
+   - **Native Rust HTTP Receiver** implementing `GET /health` (Connection Probe) and `POST /upload` (multipart audio + Companion Metadata with SHA-256 verification and `X-Lifelog-Token` authentication).
+   - **Zero-Cloud QR Pairing**: Auto-generates an **Ingestion Token** on first launch and renders a pairing QR code (`url` + `token`) for one-scan mobile setup (with an optional toggle to disable token auth on private Tailscale/LAN).
+   - **3-Stage Storage Organization**: User-configurable root directory (default `~/Lifelog/`) organized into `Incoming/<session_id>/` (v0.0.7 verified landing zone), `Processing/` (reserved for v0.0.8+), and `Archive/` (reserved for post-processed sessions).
+   - **Quiet Instrument UI & Menu Bar / Tray**: Monochrome minimalist UI matching macOS design conventions, showing receiver status, detected Tailscale/LAN address, QR pairing modal, transfer history with SHA-256 badges, and "Reveal in Finder"; minimizes to system tray / menu bar on window close.
+   - **GitHub Auto-Update (`tauri-plugin-updater`)**: Multi-platform GitHub Actions release workflow generating signed updater bundles and `latest.json` across macOS, Windows, and Linux.
+
+2. **Android Transport, Pairing & Flexible Auto-Sync**:
+   - **Transport Security Policy (`LocalHostPolicy`)**:
+     - Allow `https://` for **any** valid host (TLS-encrypted over the internet).
+     - Allow `http://` **only** for encrypted-tunnel or local-network targets: Tailscale (`100.64.0.0/10`, `*.ts.net`), RFC1918 LAN, loopback, and `*.local`.
+     - **Fail closed** on `http://` to public IPs/domains so audio is never transmitted unencrypted over the open internet.
+     - Require a non-empty **Ingestion Token** whenever `https://` is used.
+   - **Flexible Endpoint Input & QR Scanner**:
+     - Accept `100.x.y.z:port`, `http://100.x.y.z:port`, `host.ts.net:port`, or `https://domain:port`, plus a **Scan Pairing QR** button in Settings.
+   - **Connection Probe (`Test Connection`)**:
+     - Dedicated button in Settings probing `GET /health` with `X-Lifelog-Token`, displaying clear status (`Connected · v0.0.7 (18 ms)`, `Unauthorized`, or `Unreachable`) without starting an upload.
+   - **Configurable Auto-Sync Schedule & Constraints**:
+     - Frequency segmented pills: `Off` | `Daily` | `Weekly` (with day-of-week selector for `Weekly`).
+     - Independent `MaterialSwitch` toggles: **Require Charging** (default ON) and **Require Unmetered Wi-Fi** (default ON).
+     - **Sync Now** and **Test Connection** remain available over any `CONNECTED` network.
+
+---
+
+## Implementation Plan
+
+### Phase 1: Android Transport, Pairing & Flexible Auto-Sync
+1. **Endpoint & Policy Hardening**:
+   - Update `WorkstationAddress` to store scheme (`http` / `https`), `host`, `port`, and optional `ingestionToken` (persisted securely in app-private preferences), with URL parser/normalizer.
+   - Update `LocalHostPolicy` to permit `100.64.0.0/10` and `*.ts.net` for `http://`, allow `https://` for any host, and enforce non-empty `X-Lifelog-Token` for `https://`.
+2. **Connection Probe (`GET /health`)**:
+   - Add `probeConnection(SyncTarget)` in `HttpSyncTransport` / `SyncCoordinator` returning typed probe results (`Connected(version, latencyMs)`, `Unauthorized`, `Unreachable(reason)`).
+3. **Flexible Auto-Sync (`WorkManager`)**:
+   - Extend `Settings` with `syncFrequency` (`OFF`, `DAILY`, `WEEKLY`), `weeklySyncDay`, `syncRequireCharging`, and `syncRequireUnmetered`.
+   - Update `SyncJob` / `WorkManager` scheduling to build constraints dynamically from user settings and schedule either 24h or 7-day periodic/day-aligned work.
+4. **Settings UI**:
+   - Add flexible URL input, **Scan Pairing QR** action, **Test Connection** button + inline status badge, and the **Auto-Sync** frequency pills + constraint switches under *Sync & Storage*.
+
+### Phase 2: Tauri Desktop Workstation (`desktop/`)
+1. **Scaffold & Cross-Platform Setup**:
+   - Initialize Tauri v2 (`desktop/src-tauri` + lightweight monochrome Web UI) targeting macOS (`aarch64` / `x86_64`), Windows (`x86_64` / `aarch64`), and Linux (`x86_64` / `aarch64`).
+2. **Native Rust Receiver (`axum` / `tokio`)**:
+   - Implement `GET /health` and `POST /upload` matching `ingestion_server.py`'s multipart + `X-Lifelog-Token` + `X-Lifelog-SHA256` + `X-Lifelog-Metadata-SHA256` contract.
+   - Atomic temp-file write + SHA-256 verification before moving into `<root>/Incoming/<session_id>/`.
+   - Ensure `<root>/Incoming/`, `<root>/Processing/`, and `<root>/Archive/` directories are initialized cleanly.
+3. **Desktop UI, Tailscale Detection, QR Pairing & Tray**:
+   - Detect local Tailscale (`100.64.0.0/10`) and LAN IPv4 addresses to display ready-to-use connection URLs.
+   - Generate & persist the **Ingestion Token** on first run; render a pairing QR code containing `{ url, token }`.
+   - Live transfer log table showing received Sessions, Part count, SHA-256 verified badge, timestamp, and Reveal-in-Finder/Explorer action.
+   - System tray / menu bar integration with "Open Workstation", "Pause Receiver", and "Quit".
+4. **Multi-Platform GitHub Release & Auto-Update CI**:
+   - Configure `tauri-plugin-updater` checking GitHub Releases `latest.json`.
+   - Add `.github/workflows/desktop-release.yml` building macOS `.dmg`, Windows `.msi`/`.exe` (`x64` & `arm64`), and Linux `.AppImage`/`.deb` (`x64` & `arm64`) with minisign updater signatures.
+
+---
+
+## Verification Plan
+- **Android**: Unit tests for `LocalHostPolicy` (Tailscale CIDR, `*.ts.net`, public `http://` rejection, public `https://` acceptance + token requirement), `WorkstationAddress` URL parsing, `WorkManager` constraint mapping, and `HttpSyncTransport` `/health` probe; run `./gradlew testDebugUnitTest`.
+- **Desktop (Rust)**: Integration tests for `/health` and `/upload` (valid upload, SHA-256 mismatch rejection, token enforcement, atomic write to `Incoming/<session_id>/`); run `cargo test`.
+- **End-to-End**: Pair Android to Tauri Workstation over Tailscale (`100.x.y.z:port`), run **Test Connection**, trigger **Sync Now**, and verify audio + Companion Metadata arrive in `Incoming/<session_id>/` with matching SHA-256.

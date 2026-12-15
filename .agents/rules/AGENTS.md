@@ -1,0 +1,121 @@
+# Audio-Lifelog — Standing Agent Rules
+
+> **Location:** the canonical rules live in `.agents/rules/AGENTS.md` inside the worktree.
+> The worktree-root `AGENTS.md` is a relative symlink to this file so agents auto-load it.
+> Edit this file, not the symlink.
+>
+> These rules apply to **every** AI agent and subagent working in this worktree, its
+> `.scratch/worktrees/*` checkouts, and any folder beneath them. They are permanent and are an
+> explicit standing instruction from the maintainer. They **override** the default "do not commit
+> unless explicitly asked" behaviour: the maintainer has asked that completed work always be
+> committed and shipped as a GitHub PR.
+
+---
+
+## 1. Definition of Done — ship every completed change as a PR
+
+A unit of work (feature, bug fix, refactor, or behaviour-changing docs) is **not done** until it
+is committed and opened as a pull request. When the work is complete and verified:
+
+1. Confirm it builds, lints, and all tests pass (see §5).
+2. Stage **only** the files that belong to the change. Never stage unrelated user edits, build
+   artifacts, generated files, secrets, keystores, `.env` files, or credentials.
+3. Commit on the current work branch with a clear message that matches the repo style
+   (`<type>(<scope>): <summary>`).
+4. Push the branch to `origin` (`github.com/weiihengg/audio-lifelog`).
+5. Open a pull request against the correct base branch — default `main`, or the
+   `integration/*` / `ticket/*` branch the work belongs to.
+6. Return the **PR URL** to the user.
+
+Do not leave finished work uncommitted. Do not commit or open a PR for half-finished work. If you
+are blocked (missing credentials, no network), still prepare the commit and the full PR body, then
+tell the user exactly what remains.
+
+## 2. PR naming
+
+Title format: `<type>(<scope>): <concise imperative summary>`
+
+- `type` ∈ `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `chore`, `build`, `ci`
+- `scope` is the affected area (`sync`, `settings`, `desktop`, `ingestion`, `ui`, …)
+- Reference the build/ticket when relevant (`v0.0.7`, `AUD-001-10`, `#67`) in the title or body.
+- Keep the title ≤ 72 characters, imperative mood, no trailing period.
+- Branch names follow the repo convention: `feat/<version>-<slug>`, `ticket/<id>-<slug>`,
+  `fix/<slug>`, `chore/<slug>`.
+
+Example: `feat(sync): configurable auto-sync schedule for the workstation`.
+
+## 3. Required PR body — all four sections are mandatory
+
+Every PR description MUST contain these sections. Do not omit, and do not fabricate results.
+
+### What changed
+A bullet list of the concrete changes: affected modules/files and the user-facing behaviour.
+Distinguish what is new, what changed, and what was removed.
+
+### Tests that prove it works
+The **exact commands** you ran and their **actual results**, e.g.:
+`./gradlew testDebugUnitTest` → PASS (NN/NN), `pytest tests/ -v` → PASS, acceptance scripts, etc.
+Map each test back to the acceptance criteria / ticket it covers. Never claim a test passed unless
+you ran it and saw it pass. If a check is impossible in this environment, say so explicitly.
+
+### Personas and situations tested — and why this proves it works
+A table or list of every persona/scenario exercised. For each one, state:
+1. the persona or situation,
+2. what it exercised,
+3. the observed result (pass/fail + evidence),
+4. **why that result gives confidence the feature works for real users.**
+
+### Risks, limits, and reviewer notes
+Known gaps, hardware-dependent paths not covered here, follow-up work, and any deliberate
+deviation from the ticket wording.
+
+## 4. Rigorous multi-agent QA gate — required before any PR
+
+No PR is opened until the change has survived **plural, independent** verification:
+
+- Spin up **multiple independent subagents / a swarm** (use the Task/subagent tools), each acting
+  as a **distinct persona**. Do not let one agent review its own work from the same viewpoint.
+- The swarm must be adversarial and diverse. At minimum include a happy path, a hostile /
+  edge-case pass, a domain/technical reviewer, and — where relevant — accessibility, and
+  privacy/security/battery passes.
+- Each subagent independently verifies the feature from its own perspective and returns a
+  pass/fail verdict **with evidence**.
+- Log every persona run under
+  `.agents/qa_logs/<build_or_ticket>_qa_YYYYMMDD.md` (persona, scenario, command/steps,
+  observed result, verdict).
+- Fix every flagged issue and re-run the affected personas. Repeat until the **whole swarm is
+  green**.
+- Only then open the PR, and summarise the persona matrix in the PR body (§3).
+- If the harness genuinely cannot launch multiple agents, simulate several independent persona
+  passes, log them, and state the limitation in the PR body. Never silently skip this gate.
+
+Suggested personas for this project (adapt per change):
+
+- **Happy-path Android user** on a supported API level / device profile.
+- **Hostile / edge-case user**: denied permissions, no network, backend down, rotation, low
+  memory, malformed input, interrupted flows, rapid repeated actions.
+- **Battery / privacy-conscious user**: foreground-service behaviour, battery exemption,
+  notification visibility, no silent recording.
+- **Accessibility user**: TalkBack, large font, contrast, touch-target size.
+- **Strict spec / QA reviewer**: acceptance criteria, ticket wording, contract edges.
+- **Desktop / Workstation operator**: pairing, sync, tray presence, release/update flow.
+- **Backend / ingestion engineer**: encoding, metadata atomicity, server error handling.
+
+## 5. Testing and quality gates
+
+Run the project's real gates before committing or opening a PR (from the relevant workspace):
+
+- **Android:** `./gradlew assembleDebug && ./gradlew testDebugUnitTest`
+- **Python / backend:** the documented `pytest` command plus any `scripts/acceptance-*.sh` or
+  `tests/acceptance_*.py` suites.
+- **Lint / format:** whatever the repo configures (e.g. `ruff`, Android lint). Do not skip.
+
+Follow the on-host build notes in the repo `README.md` (JDK 17, Android SDK 34, and the
+`QEMU_LD_PREFIX` sysroot workaround on this aarch64 host). Never fabricate a green run.
+
+## 6. General
+
+- Follow existing code conventions and keep diffs focused.
+- Never commit secrets, keys, keystores, or generated build output.
+- If instructions conflict, the most recent explicit user request wins; otherwise this file is
+  the source of truth for the commit → PR workflow.

@@ -1,0 +1,122 @@
+# Specification: Trigger Reliability, Live Observability, Tactile Feedback & Human-Readable Event Log (v0.0.5)
+
+## Problem Statement
+
+After shipping the Material 3 visual identity and initial linear actuator haptics in v0.0.4, real-world usage revealed a critical trust and usability gap (tracked in Issue #48): **the user cannot tell whether the system is actually working or not.**
+
+1. **Silent Trigger Failure on Real Hardware**: Because Android's proximity sensor is an *on-change* sensor, requiring a fresh proximity event for every fused sensor sample starves the stillness window once the phone rests on a desk. As a result, neither face-down nor face-up recording triggers reliably on physical devices.
+2. **Rigid Posture Mode**: Users must choose strictly between face-down-only or face-up-desk modes; there is no unified "Face-Up or Face-Down" mode for natural everyday desk placement.
+3. **Opaque Armed & Recording State**: The main control hub resets to "Disarmed" whenever reopened and does not reflect the live service state or which sensor/guard conditions (Wi-Fi, motion/transit, posture, stillness) are currently satisfied or blocking capture.
+4. **No Immediate Stop/Suspend Tactile Feedback**: Picking up the phone or starting to walk suspends capture silently, leaving the user unsure whether the system detected movement until 30 seconds later—and background service haptics lack `VibrationAttributes` and rich, Nothing-style linear actuator depth.
+5. **No Way to Test Arming & Triggering Safely**: Users have no built-in way in Settings to verify that sensors, posture detection, and haptics work without creating unwanted audio files.
+6. **Unreadable & Incomplete Event Log**: The Event & Diagnostics Log displays raw UTC ISO-8601 timestamps instead of the phone's exact local human-readable time, and state transitions / guard rejections from the live runtime are not recorded—so users cannot see *what* triggered recording, *when* it happened in local time, or *why* it paused or was blocked.
+
+---
+
+## Solution
+
+Version `0.0.5` closes the feedback loop between hardware sensors, the domain state machine, tactile/visual outputs, and the diagnostic timeline:
+
+1. **Reliable Sensor Fusion & Unified Desk Mode**:
+   - Latch the latest proximity reading in the posture sampler once seen (instead of resetting it after every sample) so continuous accelerometer and gravity streams feed the stillness window without starvation.
+   - Introduce a `FACE_UP_OR_DOWN` desk trigger mode as the new default, allowing either face-down or face-up desk placement to trigger capture while preserving `FACE_DOWN_ONLY` and `FACE_UP_DESK`.
+2. **Nothing-Style LRA Tactile Signature Vocabulary**:
+   - Upgrade lifecycle haptic cues to sculpted `VibrationEffect.Composition` sequences (layered rises, crisp mechanical clicks, ticks, and weighted thuds) with expressive multi-step waveform fallbacks and `VibrationAttributes` (`USAGE_NOTIFICATION`) so cues fire reliably even when the screen is off.
+   - Emit an immediate descending suspend cue (`SUSPEND_DETENT`) the moment a lift, walk, or transit event pauses recording, in addition to distinct cues for start, resume, and session finalization.
+3. **Live Control Hub & Condition Checklist**:
+   - Stream live status snapshots from the foreground service to the main screen so the Central State Disc always reflects the true state (`Disarmed`, `Armed · Waiting`, `Recording`, `Suspended`).
+   - Display a compact live condition checklist (`Wi-Fi`, `Motion`, `Posture`, `Stillness`) beneath the disc so users can see at a glance why capture is waiting, active, or paused.
+4. **Dry-Run Trigger Test in Settings**:
+   - Add an interactive **"Test Trigger & Sensors"** action in Settings that opens a live diagnostic dialog wired to real sensors in dry-run mode (zero audio recorded or saved), shows live condition ticks as the user places the phone flat and still, fires the start haptic and displays a clear checkmark (`✓ System Working`) on trigger, and cleanly unregisters on dismiss.
+5. **Human-Readable Local-Time Event Log with Trigger Details**:
+   - Wire the live runtime into the shared event store so every state transition and throttled guard rejection is persisted with concrete trigger/guard context (e.g., `"Triggered: Face-down on desk (still 3.0s)"`, `"Paused: Phone lifted / posture lost"`, `"Finalized ses-3 (128s recorded)"`).
+   - Format all Event Log viewer rows and text exports in the device's exact local timezone (`ZoneId.systemDefault()`) in human-readable format.
+
+---
+
+## User Stories
+
+### Trigger Reliability & Desk Posture
+1. As a user placing my phone face-down on a desk, I want the stillness window to receive continuous motion samples even though the proximity sensor only fires on change, so that recording reliably starts after the stillness threshold.
+2. As a user who places my phone either face-up or face-down depending on the situation, I want a "Face-Up or Face-Down" desk mode (enabled by default), so that I don't have to remember a single orientation.
+3. As a user who prefers strict privacy or specific placement, I want "Face-Down Only" and "Face-Up Desk" modes to remain selectable in Settings, so that I can still restrict triggering if desired.
+4. As a user walking away with my phone in my pocket, I want transit detection and posture loss to immediately suspend an active session, so that pocket noise is not recorded.
+
+### Nothing-Style Tactile Feedback
+5. As a user, I want distinct, sculpted linear-motor haptic signatures for each lifecycle event (arming, starting capture, immediate suspend/walk, resuming, and finalizing), so that each transition feels unmistakable and mechanical.
+6. As a user starting to walk or lifting my phone from the desk, I want an immediate descending tactile detent the moment recording pauses, so that I know right away the system detected my movement.
+7. As a user with my phone screen off or locked, I want service-triggered vibrations to use notification-appropriate vibration attributes, so that Android does not silently suppress my start/stop cues.
+8. As a user on a device without LRA primitive support, I want expressive multi-step amplitude/timing waveform fallbacks, so that every lifecycle cue remains clearly distinguishable.
+
+### Live Visual Control Hub
+9. As a user opening the app after arming via the Quick Settings tile or leaving the app in the background, I want the main screen's State Disc to immediately show the true service state (`Armed · Waiting`, `Recording`, `Suspended`, or `Disarmed`), so that the UI never lies about system status.
+10. As a user looking at the main screen while armed, I want a compact live checklist showing the real-time status of `Wi-Fi`, `Motion`, `Posture`, and `Stillness`, so that I know exactly which condition is satisfied or holding back recording.
+11. As a user glancing at the persistent notification, I want it to reflect whether the service is waiting for desk placement, actively recording, or paused, so that status is visible without opening the app.
+
+### Settings Trigger Test
+12. As a user setting up the app for the first time or troubleshooting, I want a "Test Trigger & Sensors" button on the Settings screen, so that I can verify the entire arming and posture pipeline on demand.
+13. As a user running the Settings trigger test, I want to see live sensor/condition progress as I place my phone flat and keep it still, so that I can observe the system reacting in real time.
+14. As a user completing the Settings trigger test, I want the app to fire the start haptic and show a clear green checkmark once triggering succeeds—without saving a dummy audio file—so that I have confidence the system works gracefully.
+
+### Human-Readable Event Log
+15. As a user inspecting the Event Log, I want every entry to display the exact local time on my phone (not raw UTC ISO strings), so that I can immediately correlate events with my day.
+16. As a user inspecting the Event Log, I want to see every state transition (Armed, Recording Started, Suspended, Finalized, Disarmed) and what triggered or paused it (e.g., face-down vs. face-up, lifted, transit detected), so that I can audit system behavior.
+17. As a user troubleshooting why recording did not start, I want throttled guard rejections (e.g., Wi-Fi not allowed, motion too high, ambient light too low) recorded with exact local timestamps and details, so that I can diagnose missed captures.
+18. As a user exporting the Event Log, I want the exported text timeline to use the same local human-readable timestamps and trigger details shown on screen, so that shared diagnostics are clear and consistent.
+
+---
+
+## Implementation Decisions
+
+### 1. Posture Sampler Latching & Unified Desk Mode
+- **On-Change Sensor Latching**: The posture sampler will retain `proximitySeen = true` once an initial proximity reading is received, resetting only accelerometer and gravity flags per emitted sample. Ambient light continues to carry its latest reading.
+- **Unified `DeskTriggerMode`**: Add `FACE_UP_OR_DOWN` alongside `FACE_DOWN_ONLY` and `FACE_UP_DESK`, and set `FACE_UP_OR_DOWN` as the default in `Settings` and the repository fallback.
+- **Domain Rule**: In `FACE_UP_OR_DOWN` mode, `DebounceStateMachine` and `SensorFusionAdapter` evaluate both posture rule sets (`faceDown && covered && still` OR `faceUp && lateralWithinLimit && !covered && lightAdequate && still`) after Wi-Fi and transit guards pass, and emit a human-readable trigger/pause reason on each transition.
+
+### 2. Nothing-Style LRA Haptic Vocabulary
+- **Expanded `HapticCue` Enum**: Add `SUSPEND_DETENT` to `HapticCue` and emit it from `DebounceStateMachine.suspendRecording`.
+- **Sculpted Compositions & Fallbacks**:
+  - `DOUBLE_PULSE` (Start Recording — "Mechanical Lock-In"): `QUICK_RISE` → `CLICK` → `CLICK`
+  - `SINGLE_PULSE` (Resume Recording — "Crisp Snap"): `TICK` → `CLICK`
+  - `SUSPEND_DETENT` (Immediate Suspend / Walk — "Descending Release"): `CLICK` → `QUICK_FALL` → `LOW_TICK`
+  - `LONG_BUZZ` (Finalize & Save — "Weighted Seal"): `SLOW_RISE` → `THUD` → `LOW_TICK`
+- **Service-Safe Attributes**: `AndroidVibratorOutput` will attach `VibrationAttributes` (`USAGE_NOTIFICATION`) on API 33+ so foreground-service cues are not suppressed when the screen is off.
+
+### 3. Live Status Snapshot & Main Control Hub Sync
+- **Status Snapshot Contract**: Introduce an immutable `LifelogStatusSnapshot` carrying `State`, `DeskTriggerMode`, `wifiOk`, `motionOk`, `postureLabel`, and `stillnessOk` (with window progress).
+- **Single Observable Seam**: `LifelogForegroundService` publishes the latest `LifelogStatusSnapshot` on every state or sensor update; `MainActivity` reads the current snapshot on resume and subscribes while visible to update the Central State Disc and a compact 4-item condition checklist (`Wi-Fi`, `Motion`, `Posture`, `Stillness`).
+
+### 4. Settings Dry-Run Trigger Test
+- **Dry-Run Pipeline**: Tapping "Test Trigger & Sensors" in `SettingsActivity` opens an interactive `AlertDialog` backed by `SensorListenerController`, `PostureSensorSampler`, `SensorFusionAdapter`, and `DebounceStateMachine` *without* `AudioCaptureCoordinator` (no audio captured or written).
+- **Completion & Cleanup**: When the test state machine enters `RECORDING`, the dialog triggers `HapticCue.DOUBLE_PULSE`, renders a green checkmark (`✓ System Working`) with the matched posture, and unregisters the test sensor listener on dismiss or completion.
+
+### 5. Local-Time Event Log & Runtime Transition Wiring
+- **Runtime Event Recording**: Pass `TriggerEventStore` into `LifelogRuntime` so every state transition records `recordTransition(from, to, details)` with exact trigger/pause/finalization details, and throttled `IDLE` guard rejections record `recordGuardRejection(reason, state, details)`.
+- **Local Timezone Formatting**: `EventLogFormatter` will format timestamps using `ZoneId.systemDefault()` in human-readable local time (`MMM d, HH:mm:ss z` / local export header) across both the UI rows and text export.
+
+---
+
+## Testing Decisions
+
+Tests should exercise **external behavior at the highest pure-JVM seam** without mocking internal implementation details:
+- **Sensor Sampler Seam (`PostureSensorSampler`)**: Verify that after a single initial proximity event, subsequent accelerometer + gravity pairs continue emitting coherent `SensorReading`s so `StillnessWindow` reaches its required span.
+- **Domain & Fusion Seam (`DebounceStateMachine` + `SensorFusionAdapter`)**: Verify `DeskTriggerMode.FACE_UP_OR_DOWN` triggers `RECORDING` on both face-down and face-up postures, respects Wi-Fi/transit guards, and emits `HapticCue.SUSPEND_DETENT` on `suspendRecording`.
+- **Haptics Seam (`HapticCuePlayer` + `AndroidVibratorOutput`)**: Verify all four `HapticCue`s (including `SUSPEND_DETENT`) invoke the vibrator output cleanly under Robolectric both with and without LRA primitive support.
+- **Event Log & Runtime Seam (`LifelogRuntime` + `TriggerEventStore` + `EventLogFormatter`)**: Verify `LifelogRuntime` writes `STATE_TRANSITION` and `GUARD_REJECTION` entries with human-readable trigger details, and `EventLogFormatter` renders exact local-timezone timestamps.
+- **UI & Settings Seam (`MainActivity` + `SettingsActivity`)**: Verify via Robolectric that `MainActivity` reflects live service state snapshots and `SettingsActivity` launches and cleans up the dry-run trigger test dialog.
+
+---
+
+## Out of Scope
+
+- Cloud telemetry, remote push notifications, or third-party analytics.
+- Boot-time auto-arming (`BOOT_COMPLETED`), which remains an explicit non-goal in `INTENT.md`.
+- Custom user-editable vibration pattern sliders (preset Nothing-style LRA signatures are used).
+- Modifying audio codec, chunk rotation, or nightly workstation sync protocols.
+
+---
+
+## Further Notes
+
+- Supersedes/resolves [Issue #48](https://github.com/weiihengg/audio-lifelog/issues/48).
+- Preserves all existing View IDs and domain module boundaries established in v0.0.1–v0.0.4.
