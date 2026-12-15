@@ -16,27 +16,9 @@ import java.util.regex.Pattern;
  */
 public final class HttpSyncTransport implements SyncTransport {
     public static final String UPLOAD_PATH = "/api/v1/sessions/upload";
-    public static final String HEALTH_PATH = "/api/v1/health";
+    public static final String HEALTH_PATH = "/health";
+    private static final Pattern VERSION_FIELD = Pattern.compile("\"version\"\\s*:\\s*\"([^\"]+)\"");
     public static final String HEADER_TOKEN = "X-Lifelog-Token";
-
-    public enum ProbeStatus {
-        CONNECTED,
-        UNAUTHORIZED,
-        UNREACHABLE,
-        REJECTED_BY_POLICY
-    }
-
-    public static final class ProbeResult {
-        public final ProbeStatus status;
-        public final int httpCode;
-        public final String message;
-
-        public ProbeResult(ProbeStatus status, int httpCode, String message) {
-            this.status = status;
-            this.httpCode = httpCode;
-            this.message = message;
-        }
-    }
     public static final String HEADER_SHA256 = "X-Lifelog-SHA256";
     public static final String HEADER_METADATA_SHA256 = "X-Lifelog-Metadata-SHA256";
     public static final String HEADER_SESSION = "X-Lifelog-Session-ID";
@@ -65,9 +47,12 @@ public final class HttpSyncTransport implements SyncTransport {
     @Override
     public UploadResponse upload(UploadRequest request) throws SyncTransportException {
         Objects.requireNonNull(request, "request");
-        if (!LocalHostPolicy.isCleartextPermitted(request.host())) {
-            throw new SyncTransportException(
-                    "non-local destination rejected by cleartext policy: " + request.host());
+        if (!LocalHostPolicy.isAllowed(request.scheme(), request.host(), request.token())) {
+            String reason = "http".equalsIgnoreCase(request.scheme())
+                    ? "non-local destination rejected by cleartext policy: " + request.host()
+                    : "destination rejected by transport policy: "
+                            + request.scheme() + "://" + request.host();
+            throw new SyncTransportException(reason);
         }
         byte[] body;
         try {
@@ -75,7 +60,8 @@ public final class HttpSyncTransport implements SyncTransport {
         } catch (IOException e) {
             throw new SyncTransportException("cannot read upload files", e);
         }
-        String url = "http://" + authority(request.host()) + ":" + request.port() + UPLOAD_PATH;
+        String url = request.scheme() + "://" + authority(request.host()) + ":"
+                + request.port() + UPLOAD_PATH;
         HttpConnection connection = null;
         try {
             connection = opener.open(url);
@@ -110,36 +96,46 @@ public final class HttpSyncTransport implements SyncTransport {
         }
     }
 
-    public ProbeResult probeConnection(SyncTarget target, String token) {
+    /**
+     * Lightweight {@code GET /health} Connection Probe. Fails closed on disallowed destinations
+     * without opening a socket.
+     */
+    public ProbeResult probe(SyncTarget target, String token) {
         Objects.requireNonNull(target, "target");
         if (!target.resolved()) {
-            return new ProbeResult(ProbeStatus.UNREACHABLE, 0, "Workstation address not configured");
+            return ProbeResult.unreachable("Workstation address not configured");
         }
-        if (!LocalHostPolicy.isRequestPermitted(target.scheme(), target.host(), token)) {
-            return new ProbeResult(ProbeStatus.REJECTED_BY_POLICY, 0,
-                    "Destination rejected by transport security policy");
+        String safeToken = token == null ? "" : token;
+        if (!LocalHostPolicy.isAllowed(target.scheme(), target.host(), safeToken)) {
+            return ProbeResult.unreachable("Blocked by transport security policy");
         }
-        String url = target.scheme() + "://" + authority(target.host()) + ":" + target.port()
-                + HEALTH_PATH;
+        String url = target.scheme() + "://" + authority(target.host()) + ":"
+                + target.port() + HEALTH_PATH;
+        long startNs = System.nanoTime();
         HttpConnection connection = null;
         try {
             connection = opener.open(url);
             connection.setRequestMethod("GET");
             connection.setConnectTimeout(connectTimeoutMillis);
             connection.setReadTimeout(readTimeoutMillis);
-            if (token != null && !token.trim().isEmpty()) {
-                connection.setRequestProperty(HEADER_TOKEN, token.trim());
+            if (!safeToken.isEmpty()) {
+                connection.setRequestProperty(HEADER_TOKEN, safeToken);
             }
-            int code = connection.getResponseCode();
-            if (code >= 200 && code < 300) {
-                return new ProbeResult(ProbeStatus.CONNECTED, code, "Connected");
+            int statusCode = connection.getResponseCode();
+            long latencyMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
+            if (statusCode >= 200 && statusCode < 300) {
+                String body = readBody(connection.getInputStream());
+                Matcher matcher = VERSION_FIELD.matcher(body);
+                String version = matcher.find() ? matcher.group(1) : "unknown";
+                return ProbeResult.connected(version, latencyMs);
             }
-            if (code == 401 || code == 403) {
-                return new ProbeResult(ProbeStatus.UNAUTHORIZED, code, "Invalid Ingestion Token");
+            consume(connection.getErrorStream());
+            if (statusCode == 401 || statusCode == 403) {
+                return ProbeResult.unauthorized();
             }
-            return new ProbeResult(ProbeStatus.UNREACHABLE, code, "HTTP " + code);
+            return ProbeResult.unreachable("HTTP " + statusCode);
         } catch (IOException e) {
-            return new ProbeResult(ProbeStatus.UNREACHABLE, 0, e.getMessage());
+            return ProbeResult.unreachable(e.getMessage());
         } finally {
             if (connection != null) {
                 connection.disconnect();

@@ -7,6 +7,7 @@ import androidx.work.Configuration;
 
 import com.audio.lifelog.offload.NightlyOffloadSetup;
 import com.audio.lifelog.offload.WorkManagerOffloadScheduler;
+import com.audio.lifelog.settings.SharedPreferencesSettingsRepository;
 
 /**
  * On-create wiring for the nightly offload. Implementing {@link Configuration.Provider} makes
@@ -20,7 +21,8 @@ public final class LifelogApplication extends Application implements Configurati
         super.onCreate();
         // Idempotent: KEEP policy never creates a second periodic worker. The worker re-reads
         // settings on every run, so toggling nightly sync needs no re-install.
-        NightlyOffloadSetup.configure(new WorkManagerOffloadScheduler(this));
+        NightlyOffloadSetup.configure(new WorkManagerOffloadScheduler(this),
+                new SharedPreferencesSettingsRepository(this).load());
     }
 
     @Override

@@ -25,13 +25,17 @@ public final class SyncTarget {
     public static SyncTarget of(String scheme, String host, int port) {
         Objects.requireNonNull(scheme, "scheme");
         Objects.requireNonNull(host, "host");
+        String normalizedScheme = scheme.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!"http".equals(normalizedScheme) && !"https".equals(normalizedScheme)) {
+            throw new IllegalArgumentException("scheme must be http or https: " + scheme);
+        }
         if (host.trim().isEmpty()) {
             throw new IllegalArgumentException("host must not be blank");
         }
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException("port must be in 1..65535: " + port);
         }
-        return new SyncTarget(scheme.trim().toLowerCase(java.util.Locale.ROOT), host.trim(), port);
+        return new SyncTarget(normalizedScheme, host.trim(), port);
     }
 
     public static SyncTarget unresolved() {

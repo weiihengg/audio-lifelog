@@ -31,9 +31,16 @@ import com.audio.lifelog.haptics.UiHapticFeedback;
 import com.audio.lifelog.integration.LifelogStatusSnapshot;
 import com.audio.lifelog.integration.PostureSensorSampler;
 import com.audio.lifelog.integration.TriggerTestSession;
+import com.audio.lifelog.offload.NightlyOffloadSetup;
+import com.audio.lifelog.offload.WorkManagerOffloadScheduler;
+import com.audio.lifelog.sync.HttpSyncTransport;
+import com.audio.lifelog.sync.ProbeResult;
+import com.audio.lifelog.sync.SyncTarget;
 import com.audio.lifelog.updates.LaunchUpdateCheck;
 import com.audio.lifelog.permissions.PermissionChecks;
 import com.audio.lifelog.wifi.WifiSsidReader;
+
+import java.time.DayOfWeek;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -55,6 +62,8 @@ public final class SettingsActivity extends Activity {
     private static final int REQUEST_TRANSIT_ACTIVITY = 7;
     /** Distinct from the transit request; only the Wi-Fi filter uses it. */
     private static final int REQUEST_WIFI_LOCATION = 8;
+    /** Distinct from permission codes; used for external QR scanner activity result. */
+    private static final int REQUEST_QR_SCAN = 9;
 
     /** Orders match DebounceWindow's declaration and the radio layout; never re-sort one alone. */
     private static final int[] DEBOUNCE_RADIO_IDS = {
@@ -67,6 +76,9 @@ public final class SettingsActivity extends Activity {
     /** Orders match ChunkDuration's declaration and the radio layout; never re-sort one alone. */
     private static final int[] CHUNK_RADIO_IDS = {
             R.id.chunk_30_radio, R.id.chunk_60_radio, R.id.chunk_off_radio
+    };
+    private static final int[] SYNC_FREQ_RADIO_IDS = {
+            R.id.sync_freq_off, R.id.sync_freq_daily, R.id.sync_freq_weekly
     };
 
     private SettingsRepository repository;
@@ -85,9 +97,22 @@ public final class SettingsActivity extends Activity {
     private android.widget.LinearLayout quietSchedulesList;
     private RadioGroup chunkGroup;
     private CompoundButton nightlySync;
+    private RadioGroup syncFrequencyGroup;
+    private Spinner weeklySyncDaySpinner;
+    private CompoundButton syncRequireCharging;
+    private CompoundButton syncRequireUnmetered;
     private CompoundButton workstationAuto;
     private EditText workstationHost;
     private EditText workstationPort;
+    private Button scanPairingQrButton;
+    private Button testConnectionButton;
+    private TextView connectionProbeStatus;
+    private ConnectionProber connectionProber = (target, token, callback) -> {
+        new Thread(() -> {
+            ProbeResult result = new HttpSyncTransport().probe(target, token);
+            callback.onResult(result);
+        }, "lifelog-connection-probe").start();
+    };
     private Spinner retention;
     private EditText preSharedToken;
     private CompoundButton autoUpdate;
@@ -116,15 +141,28 @@ public final class SettingsActivity extends Activity {
         quietSchedulesList = buildQuietSchedulesSection(liftGraceCustom);
         chunkGroup = findViewById(R.id.chunk_group);
         nightlySync = findViewById(R.id.nightly_sync_toggle);
+        syncFrequencyGroup = findViewById(R.id.sync_frequency_group);
+        weeklySyncDaySpinner = findViewById(R.id.weekly_sync_day_spinner);
+        syncRequireCharging = findViewById(R.id.sync_require_charging_toggle);
+        syncRequireUnmetered = findViewById(R.id.sync_require_unmetered_toggle);
         workstationAuto = findViewById(R.id.workstation_auto_toggle);
         workstationHost = findViewById(R.id.workstation_host_input);
         workstationPort = findViewById(R.id.workstation_port_input);
+        scanPairingQrButton = findViewById(R.id.scan_pairing_qr_button);
+        testConnectionButton = findViewById(R.id.test_connection_button);
+        connectionProbeStatus = findViewById(R.id.connection_probe_status);
         retention = findViewById(R.id.retention_spinner);
         preSharedToken = findViewById(R.id.pre_shared_token_input);
         autoUpdate = findViewById(R.id.auto_update_toggle);
 
         render(repository.load());
         attachListeners();
+        if (scanPairingQrButton != null) {
+            scanPairingQrButton.setOnClickListener(v -> onScanPairingQr());
+        }
+        if (testConnectionButton != null) {
+            testConnectionButton.setOnClickListener(v -> onTestConnection());
+        }
         View testTrigger = findViewById(R.id.test_trigger_button);
         if (testTrigger != null) {
             testTrigger.setOnClickListener(v -> {
@@ -152,6 +190,12 @@ public final class SettingsActivity extends Activity {
         renderQuietSchedules(settings.quietSchedules());
         chunkGroup.check(CHUNK_RADIO_IDS[settings.chunkDuration().ordinal()]);
         nightlySync.setChecked(settings.nightlySyncEnabled());
+        syncFrequencyGroup.check(SYNC_FREQ_RADIO_IDS[settings.syncFrequency().ordinal()]);
+        weeklySyncDaySpinner.setSelection(settings.weeklySyncDay().getValue() - 1);
+        weeklySyncDaySpinner.setVisibility(
+                settings.syncFrequency() == SyncFrequency.WEEKLY ? View.VISIBLE : View.GONE);
+        syncRequireCharging.setChecked(settings.syncRequireCharging());
+        syncRequireUnmetered.setChecked(settings.syncRequireUnmetered());
         WorkstationAddress workstation = settings.workstation();
         workstationAuto.setChecked(workstation.autoMdns());
         workstationHost.setText(workstation.host());
@@ -219,7 +263,56 @@ public final class SettingsActivity extends Activity {
                 saveFromViews();
             }
         });
-        nightlySync.setOnCheckedChangeListener(onToggle);
+        nightlySync.setOnCheckedChangeListener((button, checked) -> {
+            if (!suppressToggleSave) {
+                if (haptics != null) {
+                    haptics.performTick();
+                }
+                suppressToggleSave = true;
+                try {
+                    if (!checked) {
+                        syncFrequencyGroup.check(R.id.sync_freq_off);
+                    } else if (syncFrequencyGroup.getCheckedRadioButtonId() == R.id.sync_freq_off) {
+                        syncFrequencyGroup.check(R.id.sync_freq_daily);
+                    }
+                    weeklySyncDaySpinner.setVisibility(
+                            syncFrequencyGroup.getCheckedRadioButtonId() == R.id.sync_freq_weekly
+                                    ? View.VISIBLE : View.GONE);
+                } finally {
+                    suppressToggleSave = false;
+                }
+                saveFromViews();
+            }
+        });
+        syncFrequencyGroup.setOnCheckedChangeListener((group, checkedId) -> {
+            if (!suppressToggleSave && checkedId != -1) {
+                if (haptics != null) {
+                    haptics.performTick();
+                }
+                suppressToggleSave = true;
+                try {
+                    nightlySync.setChecked(checkedId != R.id.sync_freq_off);
+                    weeklySyncDaySpinner.setVisibility(
+                            checkedId == R.id.sync_freq_weekly ? View.VISIBLE : View.GONE);
+                } finally {
+                    suppressToggleSave = false;
+                }
+                saveFromViews();
+            }
+        });
+        weeklySyncDaySpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (!suppressToggleSave) {
+                    saveFromViews();
+                }
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) { }
+        });
+        syncRequireCharging.setOnCheckedChangeListener(onToggle);
+        syncRequireUnmetered.setOnCheckedChangeListener(onToggle);
         wifiAutoArm.setOnCheckedChangeListener(onToggle);
         autoUpdate.setOnCheckedChangeListener(onToggle);
         workstationAuto.setOnCheckedChangeListener(onToggle);
@@ -396,7 +489,11 @@ public final class SettingsActivity extends Activity {
                 .wifiAutoArmOnRejoin(wifiFilterEffective() && wifiAutoArm.isChecked())
                 .allowedSsids(parseSsids(allowedSsids.getText().toString()))
                 .transitInhibitEnabled(transitGuardEffective())
-                .nightlySyncEnabled(nightlySync.isChecked())
+                .syncFrequency(syncFrequencyFromCheckedId(syncFrequencyGroup.getCheckedRadioButtonId()))
+                .weeklySyncDay(DayOfWeek.of(Math.max(1, Math.min(7,
+                        weeklySyncDaySpinner.getSelectedItemPosition() + 1))))
+                .syncRequireCharging(syncRequireCharging.isChecked())
+                .syncRequireUnmetered(syncRequireUnmetered.isChecked())
                 .debounceSeconds(parsePositiveSeconds(debounceCustom.getText().toString(),
                         current.debounceSeconds(), 1L))
                 .liftGraceSeconds(parsePositiveSeconds(liftGraceCustom.getText().toString(),
@@ -409,6 +506,16 @@ public final class SettingsActivity extends Activity {
         Settings updated = builder.build();
         repository.save(updated);
         applyAutoArmAvailability();
+        if (current.syncFrequency() != updated.syncFrequency()
+                || current.weeklySyncDay() != updated.weeklySyncDay()
+                || current.syncRequireCharging() != updated.syncRequireCharging()
+                || current.syncRequireUnmetered() != updated.syncRequireUnmetered()) {
+            try {
+                NightlyOffloadSetup.configure(new WorkManagerOffloadScheduler(this), updated);
+            } catch (IllegalStateException ignored) {
+                // WorkManager may not be initialized in isolated Activity unit tests.
+            }
+        }
         // Only Wi-Fi edits need to reach a live session. Initial render callbacks and unrelated
         // controls still persist normally but do not start/signal the background service. The
         // rejoin opt-in is part of that half: a toggle-only save must update a running service.
@@ -529,6 +636,57 @@ public final class SettingsActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == LaunchUpdateCheck.REQUEST_INSTALL) {
             LaunchUpdateCheck.reportInstallResult(resultCode);
+        } else if (requestCode == REQUEST_QR_SCAN && resultCode == RESULT_OK && data != null) {
+            String scanned = data.getStringExtra("SCAN_RESULT");
+            if (scanned != null) {
+                applyPairingPayload(scanned);
+            }
+        }
+    }
+
+    private void onScanPairingQr() {
+        if (haptics != null) {
+            haptics.performClick();
+        }
+        Intent scanIntent = new Intent("com.google.zxing.client.android.SCAN");
+        scanIntent.putExtra("SCAN_MODE", "QR_CODE_MODE");
+        if (scanIntent.resolveActivity(getPackageManager()) != null) {
+            startActivityForResult(scanIntent, REQUEST_QR_SCAN);
+            return;
+        }
+        EditText input = new EditText(this);
+        input.setHint(R.string.settings_pairing_qr_paste_hint);
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.settings_pairing_qr_paste_title)
+                .setView(input)
+                .setPositiveButton(android.R.string.ok,
+                        (dialog, which) -> applyPairingPayload(input.getText().toString()))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    boolean applyPairingPayload(String rawJson) {
+        try {
+            PairingQrPayload payload = PairingQrPayload.parse(rawJson);
+            Settings updated = repository.load().toBuilder()
+                    .workstation(payload.address())
+                    .preSharedToken(payload.token())
+                    .build();
+            repository.save(updated);
+            suppressToggleSave = true;
+            try {
+                render(updated);
+            } finally {
+                suppressToggleSave = false;
+            }
+            return true;
+        } catch (IllegalArgumentException invalid) {
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.settings_pairing_qr_invalid_title)
+                    .setMessage(invalid.getMessage())
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+            return false;
         }
     }
 
@@ -610,16 +768,63 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    interface ProbeCallback {
+        void onResult(ProbeResult result);
+    }
+
+    interface ConnectionProber {
+        void probe(SyncTarget target, String token, ProbeCallback callback);
+    }
+
+    void setConnectionProberForTest(ConnectionProber prober) {
+        this.connectionProber = prober;
+    }
+
+    private void onTestConnection() {
+        if (haptics != null) {
+            haptics.performClick();
+        }
+        saveFromViews();
+        Settings current = repository.load();
+        SyncTarget target = SyncTarget.resolve(current.workstation(), null);
+        if (!target.resolved()) {
+            showProbeStatus(ProbeResult.unreachable("Configure a manual URL or host:port first").formatSummary());
+            return;
+        }
+        showProbeStatus(getString(R.string.settings_testing_connection));
+        connectionProber.probe(target, current.preSharedToken(),
+                result -> runOnUiThread(() -> showProbeStatus(result.formatSummary())));
+    }
+
+    private void showProbeStatus(String message) {
+        if (connectionProbeStatus != null) {
+            connectionProbeStatus.setVisibility(View.VISIBLE);
+            connectionProbeStatus.setText(message);
+        }
+    }
+
     private WorkstationAddress readWorkstation(WorkstationAddress previous) {
         if (workstationAuto.isChecked()) {
             return WorkstationAddress.automatic();
         }
         String host = workstationHost.getText().toString().trim();
         String portText = workstationPort.getText().toString().trim();
-        if (host.isEmpty() || portText.isEmpty()) {
+        if (host.isEmpty()) {
             return previous.autoMdns() ? WorkstationAddress.manualUnconfigured() : previous;
         }
+        if (portText.isEmpty()) {
+            try {
+                return WorkstationAddress.parse(host);
+            } catch (IllegalArgumentException invalidInput) {
+                return previous.autoMdns() ? WorkstationAddress.manualUnconfigured() : previous;
+            }
+        }
         try {
+            if (host.contains("://")) {
+                WorkstationAddress parsed = WorkstationAddress.parse(host);
+                return WorkstationAddress.manual(parsed.scheme(), parsed.host(),
+                        Integer.parseInt(portText));
+            }
             return WorkstationAddress.manual(host, Integer.parseInt(portText));
         } catch (IllegalArgumentException invalidInput) {
             // Partial typing or a bad port must not erase the last complete override.
@@ -663,6 +868,16 @@ public final class SettingsActivity extends Activity {
             }
         }
         return Settings.defaults().chunkDuration();
+    }
+
+    private static SyncFrequency syncFrequencyFromCheckedId(int checkedId) {
+        SyncFrequency[] values = SyncFrequency.values();
+        for (int i = 0; i < SYNC_FREQ_RADIO_IDS.length; i++) {
+            if (SYNC_FREQ_RADIO_IDS[i] == checkedId) {
+                return values[i];
+            }
+        }
+        return SyncFrequency.DAILY;
     }
 
     private void syncTimingControls(RadioGroup group, int[] radioIds, EditText input, long seconds) {

@@ -5,20 +5,41 @@ import java.net.UnknownHostException;
 import java.util.Locale;
 
 /**
- * Fail-closed destination policy for the local cleartext upload. Android's network security
- * config can permit cleartext per literal host, but has no CIDR/prefix/range syntax — its
- * includeSubdomains option is a right-anchored DNS-suffix match, not an IP range — and the
- * workstation host is user-configured. This predicate is therefore the effective scope limit and
- * is checked before any request is opened.
+ * Fail-closed destination policy for workstation transfers. Permits {@code https://} for any valid
+ * host when paired with a non-empty {@code X-Lifelog-Token}, and permits {@code http://} only for
+ * encrypted tunnels (Tailscale CGNAT {@code 100.64.0.0/10} and MagicDNS {@code *.ts.net}) or
+ * local networks (RFC1918, link-local, loopback, unique-local IPv6, {@code *.local}).
  */
 public final class LocalHostPolicy {
     private LocalHostPolicy() {
     }
 
     /**
-     * True only for RFC1918 / link-local / loopback literals, IPv6 unique-local literals and
-     * link-local names (localhost, mDNS {@code *.local}). No DNS lookup is performed: a hostname
-     * that is not explicitly local is rejected rather than resolved and inspected.
+     * Evaluates whether the transport scheme, destination host, and Ingestion Token satisfy the
+     * transit security policy.
+     */
+    public static boolean isAllowed(String scheme, String host, String token) {
+        if (scheme == null || host == null) {
+            return false;
+        }
+        String normalizedScheme = scheme.trim().toLowerCase(Locale.ROOT);
+        String trimmedHost = host.trim();
+        if (trimmedHost.isEmpty()) {
+            return false;
+        }
+        if ("https".equals(normalizedScheme)) {
+            return token != null && !token.trim().isEmpty();
+        }
+        if ("http".equals(normalizedScheme)) {
+            return isLocalDestination(trimmedHost);
+        }
+        return false;
+    }
+
+    /**
+     * True only for RFC1918 / link-local / loopback / Tailscale CGNAT ({@code 100.64.0.0/10})
+     * literals, IPv6 unique-local literals, and local/Tailscale names ({@code localhost},
+     * {@code *.local}, {@code *.ts.net}). No DNS lookup is performed.
      */
     public static boolean isLocalDestination(String host) {
         if (host == null) {
@@ -32,7 +53,8 @@ public final class LocalHostPolicy {
             return false;
         }
         if (value.equals("localhost") || value.equals("localhost.")
-                || value.endsWith(".local") || value.endsWith(".local.")) {
+                || value.endsWith(".local") || value.endsWith(".local.")
+                || value.endsWith(".ts.net") || value.endsWith(".ts.net.")) {
             return true;
         }
         if (!isIpLiteral(value)) {
@@ -43,66 +65,21 @@ public final class LocalHostPolicy {
             return address.isLoopbackAddress()
                     || address.isLinkLocalAddress()
                     || address.isSiteLocalAddress()
+                    || isTailscaleCgnat(address)
                     || isUniqueLocalIpv6(address);
         } catch (UnknownHostException e) {
             return false;
         }
     }
 
-    public static boolean isTailscaleDestination(String host) {
-        if (host == null) {
+    private static boolean isTailscaleCgnat(InetAddress address) {
+        byte[] bytes = address.getAddress();
+        if (bytes.length != 4) {
             return false;
         }
-        String value = host.trim().toLowerCase(Locale.ROOT);
-        if (value.isEmpty()) {
-            return false;
-        }
-        if (value.endsWith(".ts.net") || value.endsWith(".ts.net.")) {
-            return true;
-        }
-        if (!value.matches("[0-9]+(\\.[0-9]+){3}")) {
-            return false;
-        }
-        String[] parts = value.split("\\.");
-        if (parts.length != 4) {
-            return false;
-        }
-        try {
-            int first = Integer.parseInt(parts[0]);
-            int second = Integer.parseInt(parts[1]);
-            int third = Integer.parseInt(parts[2]);
-            int fourth = Integer.parseInt(parts[3]);
-            if (first < 0 || first > 255 || second < 0 || second > 255
-                    || third < 0 || third > 255 || fourth < 0 || fourth > 255) {
-                return false;
-            }
-            return first == 100 && second >= 64 && second <= 127;
-        } catch (NumberFormatException e) {
-            return false;
-        }
-    }
-
-    /** True for local LAN/loopback destinations or encrypted Tailscale tunnels. */
-    public static boolean isCleartextPermitted(String host) {
-        return isLocalDestination(host) || isTailscaleDestination(host);
-    }
-
-    /**
-     * Permits {@code https://} for any non-empty host with a non-empty token, and permits
-     * {@code http://} only for local or Tailscale destinations. Fails closed otherwise.
-     */
-    public static boolean isRequestPermitted(String scheme, String host, String token) {
-        if (scheme == null || host == null || host.trim().isEmpty()) {
-            return false;
-        }
-        String normalizedScheme = scheme.trim().toLowerCase(Locale.ROOT);
-        if ("https".equals(normalizedScheme)) {
-            return token != null && !token.trim().isEmpty();
-        }
-        if ("http".equals(normalizedScheme)) {
-            return isCleartextPermitted(host);
-        }
-        return false;
+        int first = bytes[0] & 0xff;
+        int second = bytes[1] & 0xff;
+        return first == 100 && second >= 64 && second <= 127;
     }
 
     private static boolean isIpLiteral(String value) {

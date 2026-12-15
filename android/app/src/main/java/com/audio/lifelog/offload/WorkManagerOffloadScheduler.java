@@ -32,7 +32,13 @@ public final class WorkManagerOffloadScheduler implements OffloadScheduler, Manu
         Objects.requireNonNull(schedule, "schedule");
         PeriodicWorkRequest request = requestFor(schedule);
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(schedule.workName(),
-                ExistingPeriodicWorkPolicy.KEEP, request);
+                ExistingPeriodicWorkPolicy.UPDATE, request);
+    }
+
+    @Override
+    public void cancelNightly(String workName) {
+        Objects.requireNonNull(workName, "workName");
+        WorkManager.getInstance(context).cancelUniqueWork(workName);
     }
 
     /**

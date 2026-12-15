@@ -53,4 +53,28 @@ public class LocalHostPolicyTest {
         // This name must be rejected without a DNS lookup, not resolved and then judged by IP.
         assertFalse(LocalHostPolicy.isLocalDestination("must-not-be-resolved.invalid"));
     }
+
+    @Test
+    public void tailscaleCgnatAndMagicDnsAreLocalDestinations() {
+        assertTrue(LocalHostPolicy.isLocalDestination("100.64.0.1"));
+        assertTrue(LocalHostPolicy.isLocalDestination("100.127.255.254"));
+        assertTrue(LocalHostPolicy.isLocalDestination("macbook.tailnet-123.ts.net"));
+        assertTrue(LocalHostPolicy.isLocalDestination("MacBook.ts.net."));
+
+        assertFalse(LocalHostPolicy.isLocalDestination("100.63.255.255"));
+        assertFalse(LocalHostPolicy.isLocalDestination("100.128.0.1"));
+        assertFalse(LocalHostPolicy.isLocalDestination("ts.net.evil.com"));
+    }
+
+    @Test
+    public void transportPolicyAllowsHttpsWithTokenAndBlocksPublicHttp() {
+        assertTrue(LocalHostPolicy.isAllowed("https", "lifelog.example.com", "secret-token"));
+        assertFalse(LocalHostPolicy.isAllowed("https", "lifelog.example.com", ""));
+        assertFalse(LocalHostPolicy.isAllowed("https", "lifelog.example.com", null));
+
+        assertFalse(LocalHostPolicy.isAllowed("http", "lifelog.example.com", "secret-token"));
+        assertTrue(LocalHostPolicy.isAllowed("http", "100.64.0.5", ""));
+        assertTrue(LocalHostPolicy.isAllowed("http", "workstation.ts.net", null));
+        assertFalse(LocalHostPolicy.isAllowed("ftp", "192.168.1.20", "secret-token"));
+    }
 }

@@ -1,5 +1,8 @@
 package com.audio.lifelog.offload;
 
+import com.audio.lifelog.settings.Settings;
+import com.audio.lifelog.settings.SyncFrequency;
+
 import java.util.Objects;
 
 /**
@@ -12,6 +15,7 @@ public final class OffloadSchedule {
     public static final String NIGHTLY_WORK_NAME = "nightly_offload";
 
     private static final long INTERVAL_MILLIS = 24L * 60L * 60L * 1000L;
+    private static final long WEEKLY_INTERVAL_MILLIS = 7L * 24L * 60L * 60L * 1000L;
     /** Shared with the manual one-time request: one retry budget for both entry points. */
     public static final long BACKOFF_MILLIS = 15L * 60L * 1000L;
 
@@ -33,6 +37,20 @@ public final class OffloadSchedule {
     public static OffloadSchedule nightly() {
         return new OffloadSchedule(NIGHTLY_WORK_NAME, INTERVAL_MILLIS,
                 OffloadNetworkType.UNMETERED, true, BACKOFF_MILLIS);
+    }
+
+    /** Builds a periodic schedule from user Settings, or returns {@code null} when OFF. */
+    public static OffloadSchedule fromSettings(Settings settings) {
+        Objects.requireNonNull(settings, "settings");
+        if (settings.syncFrequency() == SyncFrequency.OFF) {
+            return null;
+        }
+        long interval = settings.syncFrequency() == SyncFrequency.WEEKLY
+                ? WEEKLY_INTERVAL_MILLIS : INTERVAL_MILLIS;
+        OffloadNetworkType net = settings.syncRequireUnmetered()
+                ? OffloadNetworkType.UNMETERED : OffloadNetworkType.CONNECTED;
+        return new OffloadSchedule(NIGHTLY_WORK_NAME, interval, net,
+                settings.syncRequireCharging(), BACKOFF_MILLIS);
     }
 
     public String workName() {
