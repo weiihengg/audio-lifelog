@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { check } from "@tauri-apps/plugin-updater";
+import { checkLatestDesktopRelease, detectDesktopPlatform } from "./updater.js";
 import QRCode from "qrcode";
 
 let currentStatus = null;
@@ -152,14 +152,31 @@ document.getElementById("reveal-root-btn").addEventListener("click", async () =>
   }
 });
 
-document.getElementById("check-update-btn").addEventListener("click", async () => {
+const checkUpdateBtn = document.getElementById("check-update-btn");
+const updateStatusEl = document.getElementById("update-status");
+let pendingDownloadUrl = null;
+
+checkUpdateBtn.addEventListener("click", async () => {
+  if (pendingDownloadUrl) {
+    window.open(pendingDownloadUrl, "_blank", "noopener,noreferrer");
+    return;
+  }
+
+  checkUpdateBtn.disabled = true;
+  updateStatusEl.textContent = "Checking…";
   try {
-    const update = await check();
-    if (update?.available) {
-      await update.downloadAndInstall();
+    const version = currentStatus?.version ?? "0.0.0";
+    const result = await checkLatestDesktopRelease({
+      currentVersion: version,
+      platform: detectDesktopPlatform(navigator.userAgent),
+    });
+    updateStatusEl.textContent = result.message;
+    if (result.status === "update-available" && result.downloadUrl) {
+      pendingDownloadUrl = result.downloadUrl;
+      checkUpdateBtn.textContent = `Download ${result.latestVersion}`;
     }
-  } catch (err) {
-    console.warn("Update check failed:", err);
+  } finally {
+    checkUpdateBtn.disabled = false;
   }
 });
 
