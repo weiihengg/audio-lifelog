@@ -53,6 +53,13 @@ class TestDesktopReleaseWorkflow(unittest.TestCase):
         self.assertIn("/^v\\d/", self.updater_js)
         self.assertNotIn('startsWith("desktop-v")', self.updater_js)
 
+    def test_windows_icon_exists_and_is_configured(self):
+        icons = self.tauri_conf["bundle"].get("icon", [])
+        self.assertIn("icons/icon.ico", icons)
+        self.assertTrue(
+            os.path.isfile(os.path.join(REPO_ROOT, "desktop", "src-tauri", "icons", "icon.ico"))
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

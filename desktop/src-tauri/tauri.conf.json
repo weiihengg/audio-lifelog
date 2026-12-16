@@ -29,7 +29,8 @@
     "targets": "all",
     "createUpdaterArtifacts": false,
     "icon": [
-      "icons/icon.png"
+      "icons/icon.png",
+      "icons/icon.ico"
     ]
   },
   "plugins": {
