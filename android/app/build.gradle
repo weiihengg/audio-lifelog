@@ -2,15 +2,17 @@ plugins {
     id 'com.android.application'
 }
 
-// v0.0.3 ticket 14: checked-in baseline versionCode. CI reads this value via
-// release_contract.read_baseline_version_code and supplies a higher,
-// deterministic override derived from github.run_number, so every published
-// build installs over the last without uninstalling.
-// CI versionCode baseline; see .github/workflows/ci-release.yml
-def defaultVersionCode = 1  // owned here; consumed by release_contract.py
+// The release workflow injects one version per merge to main; see
+// .github/workflows/release.yml and docs/adr/0011-unified-auto-release.md.
+// The defaults only apply to local builds. CI always passes a versionCode of
+// 100000 + github.run_number, which is above every previously published code.
+def defaultVersionCode = 1
 def effectiveVersionCode = project.hasProperty('lifelogVersionCode')
         ? project.property('lifelogVersionCode').toInteger()
         : defaultVersionCode
+def effectiveVersionName = project.hasProperty('lifelogVersionName')
+        ? project.property('lifelogVersionName').toString()
+        : '0.0.0-dev'
 
 // Signing inputs are references only: passwords and alias come from the
 // environment (populated from repository Secrets in CI), and the keystore
@@ -30,7 +32,7 @@ android {
         minSdk 31
         targetSdk 34
         versionCode effectiveVersionCode
-        versionName '0.0.8'
+        versionName effectiveVersionName
     }
 
     signingConfigs {

@@ -8,27 +8,28 @@ import {
 } from "../src/updater.js";
 
 describe("parseVersion & isNewerVersion", () => {
-  it("parses desktop-v tags and plain versions into numeric tuples", () => {
-    assert.deepEqual(parseVersion("desktop-v0.0.8.42"), [0, 0, 8, 42]);
-    assert.deepEqual(parseVersion("v0.0.8"), [0, 0, 8]);
-    assert.deepEqual(parseVersion("0.0.8"), [0, 0, 8]);
+  it("parses unified v tags and plain versions into numeric tuples", () => {
+    assert.deepEqual(parseVersion("v0.0.42"), [0, 0, 42]);
+    assert.deepEqual(parseVersion("v0.1.0"), [0, 1, 0]);
+    assert.deepEqual(parseVersion("0.0.42"), [0, 0, 42]);
   });
 
-  it("detects newer build numbers and rejects equal or older versions", () => {
-    assert.equal(isNewerVersion("desktop-v0.0.8.42", "0.0.8"), true);
-    assert.equal(isNewerVersion("desktop-v0.0.9.1", "0.0.8.42"), true);
-    assert.equal(isNewerVersion("desktop-v0.0.8.42", "0.0.8.42"), false);
-    assert.equal(isNewerVersion("desktop-v0.0.8.10", "0.0.8.42"), false);
+  it("detects newer versions and rejects equal or older versions", () => {
+    assert.equal(isNewerVersion("v0.0.42", "0.0.8"), true);
+    assert.equal(isNewerVersion("v0.0.43", "0.0.42"), true);
+    assert.equal(isNewerVersion("v0.0.42", "0.0.42"), false);
+    assert.equal(isNewerVersion("v0.0.10", "0.0.42"), false);
     assert.equal(isNewerVersion("latest-main", "0.0.8"), false);
   });
 });
 
 describe("selectInstallerAsset", () => {
   const sampleRelease = {
-    tag_name: "desktop-v0.0.8.42",
+    tag_name: "v0.0.42",
     assets: [
-      { name: "Audio-Lifelog Workstation_0.0.8_aarch64.dmg", browser_download_url: "https://example.com/app.dmg" },
-      { name: "Audio-Lifelog Workstation_0.0.8_x64-setup.exe", browser_download_url: "https://example.com/app.exe" },
+      { name: "Audio-Lifelog Workstation_0.0.42_aarch64.dmg", browser_download_url: "https://example.com/app.dmg" },
+      { name: "Audio-Lifelog Workstation_0.0.42_x64-setup.exe", browser_download_url: "https://example.com/app.exe" },
+      { name: "Audio-Lifelog-Android.apk", browser_download_url: "https://example.com/app.apk" },
     ],
   };
 
@@ -53,24 +54,25 @@ describe("checkLatestDesktopRelease", () => {
   const releasesPayload = [
     { tag_name: "latest-main", draft: false, prerelease: false, assets: [] },
     {
-      tag_name: "desktop-v0.0.9.50",
+      tag_name: "v0.0.43",
       draft: true,
       prerelease: false,
       assets: [{ name: "draft.dmg", browser_download_url: "https://example.com/draft.dmg" }],
     },
     {
-      tag_name: "desktop-v0.0.8.42",
+      tag_name: "v0.0.42",
       draft: false,
       prerelease: false,
-      html_url: "https://github.com/weiihengg/audio-lifelog/releases/tag/desktop-v0.0.8.42",
+      html_url: "https://github.com/weiihengg/audio-lifelog/releases/tag/v0.0.42",
       assets: [
-        { name: "Audio-Lifelog_0.0.8_aarch64.dmg", browser_download_url: "https://example.com/app.dmg" },
-        { name: "Audio-Lifelog_0.0.8_x64-setup.exe", browser_download_url: "https://example.com/app.exe" },
+        { name: "Audio-Lifelog_0.0.42_aarch64.dmg", browser_download_url: "https://example.com/app.dmg" },
+        { name: "Audio-Lifelog_0.0.42_x64-setup.exe", browser_download_url: "https://example.com/app.exe" },
+        { name: "Audio-Lifelog-Android.apk", browser_download_url: "https://example.com/app.apk" },
       ],
     },
   ];
 
-  it("finds latest published desktop-v* release and returns update-available with OS asset", async () => {
+  it("finds the latest published unified release and returns the OS asset", async () => {
     const fetchFn = async () => ({
       ok: true,
       status: 200,
@@ -82,24 +84,38 @@ describe("checkLatestDesktopRelease", () => {
       fetchFn,
     });
     assert.equal(result.status, "update-available");
-    assert.equal(result.latestVersion, "desktop-v0.0.8.42");
+    assert.equal(result.latestVersion, "v0.0.42");
     assert.equal(result.downloadUrl, "https://example.com/app.dmg");
-    assert.equal(result.assetName, "Audio-Lifelog_0.0.8_aarch64.dmg");
+    assert.equal(result.assetName, "Audio-Lifelog_0.0.42_aarch64.dmg");
   });
 
-  it("returns up-to-date when current version matches or exceeds latest desktop release", async () => {
+  it("returns up-to-date when current version matches or exceeds latest release", async () => {
     const fetchFn = async () => ({
       ok: true,
       status: 200,
       json: async () => releasesPayload,
     });
     const result = await checkLatestDesktopRelease({
-      currentVersion: "0.0.8.42",
+      currentVersion: "0.0.42",
       platform: "windows",
       fetchFn,
     });
     assert.equal(result.status, "up-to-date");
-    assert.equal(result.latestVersion, "desktop-v0.0.8.42");
+    assert.equal(result.latestVersion, "v0.0.42");
+  });
+
+  it("ignores legacy rolling and draft releases", async () => {
+    const fetchFn = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => releasesPayload,
+    });
+    const result = await checkLatestDesktopRelease({
+      currentVersion: "0.0.1",
+      platform: "windows",
+      fetchFn,
+    });
+    assert.equal(result.latestVersion, "v0.0.42");
   });
 
   it("returns error status on non-OK HTTP response", async () => {

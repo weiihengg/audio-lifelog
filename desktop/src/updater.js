@@ -1,5 +1,5 @@
 /**
- * Parse a release tag or version string (e.g. "desktop-v0.0.8.42") into numeric segments.
+ * Parse a release tag or version string (e.g. "v0.0.42") into numeric segments.
  * Returns null if no numeric version is present.
  */
 export function parseVersion(tagOrVersion) {
@@ -60,8 +60,10 @@ export function detectDesktopPlatform(userAgent = "") {
 }
 
 /**
- * Query GitHub Releases for the latest published desktop-v* release and compare
- * it against currentVersion. Never throws; returns a structured status object.
+ * Query GitHub Releases for the latest published unified release (v*) and compare
+ * it against currentVersion. Every merge to main publishes one release containing
+ * both the Android APK and the desktop installers. Never throws; returns a
+ * structured status object.
  */
 export async function checkLatestDesktopRelease({
   currentVersion,
@@ -82,16 +84,16 @@ export async function checkLatestDesktopRelease({
     }
 
     const releases = await res.json();
-    const desktopReleases = (Array.isArray(releases) ? releases : []).filter(
+    const unifiedReleases = (Array.isArray(releases) ? releases : []).filter(
       (r) =>
         !r.draft &&
         !r.prerelease &&
         typeof r.tag_name === "string" &&
-        r.tag_name.startsWith("desktop-v") &&
+        /^v\d/.test(r.tag_name) &&
         parseVersion(r.tag_name) !== null
     );
 
-    if (!desktopReleases.length) {
+    if (!unifiedReleases.length) {
       return {
         status: "up-to-date",
         latestVersion: currentVersion,
@@ -99,10 +101,10 @@ export async function checkLatestDesktopRelease({
       };
     }
 
-    desktopReleases.sort((a, b) =>
+    unifiedReleases.sort((a, b) =>
       isNewerVersion(a.tag_name, b.tag_name) ? -1 : isNewerVersion(b.tag_name, a.tag_name) ? 1 : 0
     );
-    const latest = desktopReleases[0];
+    const latest = unifiedReleases[0];
 
     if (!isNewerVersion(latest.tag_name, currentVersion)) {
       return {
