@@ -1,12 +1,11 @@
 :root {
-  --bg: #ffffff;
-  --surface: #f9fafb;
-  --surface-alt: #f3f4f6;
-  --border: #e5e7eb;
-  --text: #111827;
-  --muted: #4b5563;
-  --accent: #111827;
-  --ok: #059669;
+  --bg: #0f1012;
+  --surface: #17191c;
+  --border: #26292e;
+  --text: #eceef0;
+  --muted: #8b919a;
+  --accent: #ffffff;
+  --ok: #34d399;
 }
 
 * {
@@ -35,32 +34,6 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-}
-
-.actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.actions .muted {
-  margin: 0;
-  font-size: 12px;
-}
-
-.trust-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  align-self: flex-start;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
 }
 
 .brand {
@@ -109,7 +82,7 @@ h2 {
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: 10px;
   padding: 16px;
 }
 
@@ -133,8 +106,7 @@ h2 {
 
 #qr-canvas {
   background: #ffffff;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 6px;
   padding: 4px;
 }
 
@@ -193,16 +165,6 @@ code {
 .btn.secondary {
   background: var(--bg);
   color: var(--text);
-}
-
-.btn:hover:not(:disabled) {
-  background: var(--surface-alt);
-  color: var(--text);
-}
-
-.btn:disabled {
-  opacity: 0.6;
-  cursor: default;
 }
 
 .btn.small {

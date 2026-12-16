@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
 """Python view of the checked-in, language-neutral release contract.
 
-``release/release-contract.json`` is the single owner of the
-``version.json`` field names, the asset name and the GitHub API path the mobile
-updater reads. The release workflow reads them through this module; the Android
-app reads the bundled copy of the same JSON.
+``release-contract.json`` at the repository root is the single owner of the
+version.json field names, the release tag and the asset name. The workflow
+reads them through this module; ticket 15's Android updater can read the same
+JSON (org.json / generated constants) without importing Python. Standard
+library only, so a clean CI runner needs no extra dependency.
 
-Versioning model (ADR 0011): every merge to ``main`` publishes one unified
-GitHub Release. The published version is ``0.0.<github.run_number>`` and the
-Android ``versionCode`` is ``VERSION_CODE_BASELINE + github.run_number`` so an
-installed APK is always replaceable by the next merge. The desktop and mobile
-artifacts are attached to the same release, which is marked "latest" so both
-updaters resolve it through GitHub's ``releases/latest`` endpoint.
-
-Standard library only, so a clean CI runner needs no extra dependency.
+Downgrade guardrail (documented in docs/adr/0007-ci-release-contract.md): the
+versionCode is ``baseline + github.run_number`` and the release tag rolls, so a
+stale re-run can republish a lower versionCode. Ticket 15's updater must reject
+a manifest whose versionCode is <= the installed app's versionCode.
 """
 
 from __future__ import annotations
@@ -21,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from typing import Any, Dict, Tuple
 
 CONTRACT_PATH = os.path.join(
@@ -34,7 +32,7 @@ APK_SHA256_FIELD = _CONTRACT["apkSha256Field"]
 APK_NAME_FIELD = _CONTRACT["apkNameField"]
 
 MANIFEST_FILENAME = _CONTRACT["manifestFileName"]
-LATEST_RELEASE_PATH = _CONTRACT["latestReleasePath"]
+RELEASE_TAG = _CONTRACT["releaseTag"]
 APK_ASSET_NAME = _CONTRACT["apkAssetName"]
 
 for _name, _value in (
@@ -42,15 +40,18 @@ for _name, _value in (
     ("apkSha256Field", APK_SHA256_FIELD),
     ("apkNameField", APK_NAME_FIELD),
     ("manifestFileName", MANIFEST_FILENAME),
-    ("latestReleasePath", LATEST_RELEASE_PATH),
+    ("releaseTag", RELEASE_TAG),
     ("apkAssetName", APK_ASSET_NAME),
 ):
     if not isinstance(_value, str) or not _value:
         raise ValueError("release-contract.json: %s must be a non-empty string" % _name)
 
-# Must stay above every versionCode ever published by the previous
-# ``baseline + github.run_number`` scheme so Android accepts the upgrade.
-VERSION_CODE_BASELINE = 100000
+BASELINE_NAME = "defaultVersionCode"
+
+_BASELINE_RE = re.compile(
+    r"(?m)^[ \t]*def[ \t]+" + re.escape(BASELINE_NAME)
+    + r"[ \t]*=[ \t]*([0-9]+)[ \t]*(?://[^\n]*)?[ \t]*$"
+)
 
 
 class ReleaseContractError(ValueError):
@@ -70,19 +71,27 @@ def _require_positive_int(value: Any, label: str) -> int:
     return value
 
 
-def build_version(run_number: int) -> str:
-    """The human-facing version published for a given CI run."""
-    return "0.0.%d" % _require_positive_int(run_number, "github.run_number")
+def read_baseline_version_code(gradle_source: str) -> int:
+    """Parse the checked-in baseline, tolerant of spacing and a trailing comment.
+
+    Rejects zero, multiple or malformed declarations with one explicit error
+    instead of silently producing an empty versionCode.
+    """
+    matches = _BASELINE_RE.findall(gradle_source)
+    if len(matches) != 1:
+        raise ReleaseContractError(
+            "expected exactly one 'def %s = <positive integer>' declaration; "
+            "found %d" % (BASELINE_NAME, len(matches))
+        )
+    return _require_positive_int(int(matches[0]), "versionCode baseline")
 
 
-def build_tag(run_number: int) -> str:
-    """The unified GitHub Release tag for a given CI run."""
-    return "v%s" % build_version(run_number)
-
-
-def build_version_code(run_number: int) -> int:
-    """The strictly-increasing Android versionCode for a given CI run."""
-    return VERSION_CODE_BASELINE + _require_positive_int(run_number, "github.run_number")
+def compute_release_version_code(baseline: int, run_number: int) -> int:
+    """Derive the deterministic, strictly-increasing published versionCode."""
+    _require_positive_int(baseline, "versionCode baseline")
+    _require_positive_int(run_number, "github.run_number")
+    # Both inputs are positive integers, so the sum is strictly above baseline.
+    return baseline + run_number
 
 
 def build_manifest(apk_path: str, version_code: int) -> Dict[str, Any]:

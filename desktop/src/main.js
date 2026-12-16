@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { checkLatestDesktopRelease, detectDesktopPlatform } from "./updater.js";
+import { check } from "@tauri-apps/plugin-updater";
 import QRCode from "qrcode";
 
 let currentStatus = null;
@@ -10,9 +10,8 @@ async function renderQr() {
   const select = document.getElementById("address-select");
   const host = select.value || "127.0.0.1";
   const payload = JSON.stringify({
-    url: `https://${host}:${currentStatus.port}`,
+    url: `http://${host}:${currentStatus.port}`,
     token: currentStatus.token,
-    cert_sha256: currentStatus.cert_sha256,
   });
   const canvas = document.getElementById("qr-canvas");
   await QRCode.toCanvas(canvas, payload, { width: 140, margin: 1 });
@@ -37,69 +36,6 @@ async function refreshStatus() {
     select.appendChild(opt);
   }
   await renderQr();
-}
-
-async function refreshSessions() {
-  const sessions = await invoke("get_sessions");
-  document.getElementById("session-count").textContent = `${sessions.length} sessions`;
-  const list = document.getElementById("session-list");
-  if (!sessions.length) {
-    list.innerHTML = `<p class="muted empty">No sessions stored yet…</p>`;
-    return;
-  }
-  list.innerHTML = "";
-  for (const session of sessions) {
-    const row = document.createElement("div");
-    row.className = "transfer-item";
-    const info = document.createElement("div");
-    const title = document.createElement("strong");
-    title.textContent = session.has_transcript
-      ? `${session.session_id} (${session.stage} · Transcribed)`
-      : `${session.session_id} (${session.stage})`;
-    info.appendChild(title);
-
-    const actions = document.createElement("div");
-    actions.className = "btn-row";
-    if (session.stage === "Incoming" || session.stage === "Processing") {
-      const procBtn = document.createElement("button");
-      procBtn.className = "btn small secondary";
-      procBtn.textContent = session.stage === "Processing" ? "Retry Process" : "Process";
-      procBtn.addEventListener("click", async () => {
-        procBtn.disabled = true;
-        procBtn.textContent = "Processing…";
-        try {
-          await invoke("process_session_command", { sessionId: session.session_id });
-        } catch (err) {
-          console.error("Processing failed:", err);
-        } finally {
-          await refreshSessions();
-        }
-      });
-      actions.appendChild(procBtn);
-    }
-    for (const file of session.files) {
-      const btn = document.createElement("button");
-      btn.className = "btn small secondary";
-      btn.textContent = `Download ${file.filename}`;
-      btn.addEventListener("click", async () => {
-        const bytes = await invoke("get_session_file_bytes", {
-          sessionId: session.session_id,
-          filename: file.filename,
-        });
-        const blob = new Blob([new Uint8Array(bytes)]);
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = file.filename;
-        a.click();
-        URL.revokeObjectURL(url);
-      });
-      actions.appendChild(btn);
-    }
-    row.appendChild(info);
-    row.appendChild(actions);
-    list.appendChild(row);
-  }
 }
 
 async function refreshTransfers() {
@@ -152,38 +88,17 @@ document.getElementById("reveal-root-btn").addEventListener("click", async () =>
   }
 });
 
-const checkUpdateBtn = document.getElementById("check-update-btn");
-const updateStatusEl = document.getElementById("update-status");
-let pendingDownloadUrl = null;
-
-checkUpdateBtn.addEventListener("click", async () => {
-  if (pendingDownloadUrl) {
-    window.open(pendingDownloadUrl, "_blank", "noopener,noreferrer");
-    return;
-  }
-
-  checkUpdateBtn.disabled = true;
-  updateStatusEl.textContent = "Checking…";
+document.getElementById("check-update-btn").addEventListener("click", async () => {
   try {
-    const version = currentStatus?.version ?? "0.0.0";
-    const result = await checkLatestDesktopRelease({
-      currentVersion: version,
-      platform: detectDesktopPlatform(navigator.userAgent),
-    });
-    updateStatusEl.textContent = result.message;
-    if (result.status === "update-available" && result.downloadUrl) {
-      pendingDownloadUrl = result.downloadUrl;
-      checkUpdateBtn.textContent = `Download ${result.latestVersion}`;
+    const update = await check();
+    if (update?.available) {
+      await update.downloadAndInstall();
     }
-  } finally {
-    checkUpdateBtn.disabled = false;
+  } catch (err) {
+    console.warn("Update check failed:", err);
   }
 });
 
 refreshStatus();
 refreshTransfers();
-refreshSessions();
-setInterval(() => {
-  refreshTransfers();
-  refreshSessions();
-}, 3000);
+setInterval(refreshTransfers, 3000);

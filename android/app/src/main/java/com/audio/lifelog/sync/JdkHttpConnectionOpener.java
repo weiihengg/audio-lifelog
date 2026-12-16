@@ -6,31 +6,12 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Objects;
-import javax.net.ssl.HttpsURLConnection;
 
 /** The one real HTTP adapter: JDK/Android HttpURLConnection, no third-party SDK. */
 public final class JdkHttpConnectionOpener implements HttpConnectionOpener {
-    private final PinnedTlsSocketFactory pinnedTls;
-
-    public JdkHttpConnectionOpener() {
-        this.pinnedTls = null;
-    }
-
-    public JdkHttpConnectionOpener(String expectedCertSha256) {
-        this.pinnedTls = (expectedCertSha256 == null || expectedCertSha256.trim().isEmpty())
-                ? null
-                : new PinnedTlsSocketFactory(expectedCertSha256);
-    }
-
     @Override
     public HttpConnection open(String url) throws IOException {
-        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-        if (pinnedTls != null && conn instanceof HttpsURLConnection) {
-            HttpsURLConnection https = (HttpsURLConnection) conn;
-            https.setSSLSocketFactory(pinnedTls.socketFactory());
-            https.setHostnameVerifier(pinnedTls.hostnameVerifier());
-        }
-        return new JdkHttpConnection(conn);
+        return new JdkHttpConnection((HttpURLConnection) new URL(url).openConnection());
     }
 
     private static final class JdkHttpConnection implements HttpConnection {

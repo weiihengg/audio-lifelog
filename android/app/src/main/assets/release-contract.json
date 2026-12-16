@@ -3,6 +3,6 @@
   "apkSha256Field": "apkSha256",
   "apkNameField": "apkName",
   "manifestFileName": "version.json",
-  "latestReleasePath": "releases/latest",
+  "releaseTag": "latest-main",
   "apkAssetName": "lifelog-release.apk"
 }

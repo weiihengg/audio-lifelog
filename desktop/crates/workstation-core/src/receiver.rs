@@ -1,9 +1,6 @@
-use crate::storage::{
-    list_sessions, resolve_session_file, write_verified_session_file, SessionSummary,
-    TransferRecord, WriteError,
-};
-use axum::extract::{DefaultBodyLimit, Multipart, Path, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use crate::storage::{write_verified_session_file, TransferRecord, WriteError};
+use axum::extract::{DefaultBodyLimit, Multipart, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -31,18 +28,13 @@ impl ReceiverState {
     }
 
     pub fn validate_token(&self, headers: &HeaderMap) -> bool {
-        use subtle::ConstantTimeEq;
-
         let provided = headers
             .get("X-Lifelog-Token")
             .and_then(|v| v.to_str().ok())
             .map(str::trim)
             .unwrap_or("");
         let expected = self.token.read().unwrap();
-        if expected.is_empty() || provided.len() != expected.len() {
-            return false;
-        }
-        provided.as_bytes().ct_eq(expected.as_bytes()).into()
+        !expected.is_empty() && provided == expected.as_str()
     }
 }
 
@@ -63,11 +55,6 @@ struct UploadResponse {
     status: &'static str,
     session_id: String,
     files: Vec<TransferRecord>,
-}
-
-#[derive(Serialize)]
-struct SessionsResponse {
-    sessions: Vec<SessionSummary>,
 }
 
 fn unauthorized() -> Response {
@@ -208,89 +195,11 @@ async fn upload_handler(
         .into_response()
 }
 
-async fn list_sessions_handler(
-    State(state): State<Arc<ReceiverState>>,
-    headers: HeaderMap,
-) -> Response {
-    if !state.validate_token(&headers) {
-        return unauthorized();
-    }
-    let root = state.storage_root.read().unwrap().clone();
-    match list_sessions(&root) {
-        Ok(sessions) => (StatusCode::OK, Json(SessionsResponse { sessions })).into_response(),
-        Err(err) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: format!("Failed to list sessions: {err}"),
-            }),
-        )
-            .into_response(),
-    }
-}
-
-async fn download_session_file_handler(
-    State(state): State<Arc<ReceiverState>>,
-    headers: HeaderMap,
-    Path((session_id, filename)): Path<(String, String)>,
-) -> Response {
-    if !state.validate_token(&headers) {
-        return unauthorized();
-    }
-    let root = state.storage_root.read().unwrap().clone();
-    let Some((safe_name, file_path)) = resolve_session_file(&root, &session_id, &filename) else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(ErrorResponse {
-                error: "Session file not found".to_string(),
-            }),
-        )
-            .into_response();
-    };
-
-    let bytes = match tokio::fs::read(&file_path).await {
-        Ok(b) => b,
-        Err(err) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(ErrorResponse {
-                    error: format!("Failed to read session file: {err}"),
-                }),
-            )
-                .into_response();
-        }
-    };
-
-    let content_type = if safe_name.ends_with(".json") {
-        "application/json"
-    } else if safe_name.ends_with(".ogg") || safe_name.ends_with(".opus") {
-        "audio/ogg"
-    } else if safe_name.ends_with(".m4a") {
-        "audio/mp4"
-    } else {
-        "application/octet-stream"
-    };
-
-    let mut resp_headers = HeaderMap::new();
-    resp_headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(content_type),
-    );
-    if let Ok(disp) = HeaderValue::from_str(&format!("attachment; filename=\"{safe_name}\"")) {
-        resp_headers.insert(header::CONTENT_DISPOSITION, disp);
-    }
-    (StatusCode::OK, resp_headers, bytes).into_response()
-}
-
 pub fn build_router(state: Arc<ReceiverState>) -> Router {
     Router::new()
         .route("/api/v1/health", get(health_handler))
         .route("/health", get(health_handler))
         .route("/api/v1/sessions/upload", post(upload_handler))
-        .route("/api/v1/sessions", get(list_sessions_handler))
-        .route(
-            "/api/v1/sessions/:session_id/files/:filename",
-            get(download_session_file_handler),
-        )
         .layer(DefaultBodyLimit::max(512 * 1024 * 1024)) // 512 MiB max part size
         .layer(CorsLayer::permissive())
         .with_state(state)
@@ -397,77 +306,5 @@ mod tests {
 
         assert_eq!(resp.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
         assert!(!dir.path().join("Incoming/sess-bad/part_001.m4a").exists());
-    }
-
-    #[tokio::test]
-    async fn list_and_download_session_files_requires_auth_and_prevents_traversal() {
-        let dir = TempDir::new().unwrap();
-        let (base, _state) = spawn_test_server(dir.path().to_path_buf(), "secret-token").await;
-        let client = reqwest::Client::new();
-
-        // Seed a verified session file in Incoming/
-        let audio = b"OggS-fake-opus-payload";
-        let sha = compute_sha256_hex(audio);
-        crate::storage::write_verified_session_file(
-            dir.path(),
-            "2026-12-15_lecture_01",
-            "audio.ogg",
-            audio,
-            Some(&sha),
-        )
-        .unwrap();
-
-        // Unauthenticated list -> 401
-        let unauth = client.get(format!("{base}/api/v1/sessions")).send().await.unwrap();
-        assert_eq!(unauth.status(), 401);
-
-        // Authenticated list -> 200 with session & file metadata
-        let list_res = client
-            .get(format!("{base}/api/v1/sessions"))
-            .header("X-Lifelog-Token", "secret-token")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(list_res.status(), 200);
-        let list_json: serde_json::Value = list_res.json().await.unwrap();
-        assert_eq!(list_json["sessions"][0]["session_id"], "2026-12-15_lecture_01");
-        assert_eq!(list_json["sessions"][0]["stage"], "Incoming");
-        assert_eq!(list_json["sessions"][0]["files"][0]["filename"], "audio.ogg");
-
-        // Download existing file -> 200 with exact bytes and attachment header
-        let dl_res = client
-            .get(format!("{base}/api/v1/sessions/2026-12-15_lecture_01/files/audio.ogg"))
-            .header("X-Lifelog-Token", "secret-token")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(dl_res.status(), 200);
-        let disp = dl_res
-            .headers()
-            .get("content-disposition")
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_string();
-        assert!(disp.contains("attachment"));
-        assert!(disp.contains("audio.ogg"));
-        assert_eq!(dl_res.bytes().await.unwrap().as_ref(), audio);
-
-        // Missing file or traversal attempt -> 404
-        let missing = client
-            .get(format!("{base}/api/v1/sessions/2026-12-15_lecture_01/files/missing.ogg"))
-            .header("X-Lifelog-Token", "secret-token")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(missing.status(), 404);
-
-        let traversal = client
-            .get(format!("{base}/api/v1/sessions/..%2F..%2Fetc/files/passwd"))
-            .header("X-Lifelog-Token", "secret-token")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(traversal.status(), 404);
     }
 }
