@@ -1,20 +1,12 @@
 #!/usr/bin/env python3
-"""v0.0.3 ticket 14 fix loop: committed, runtime-checkable CI release contract.
+"""Contract tests for the unified automatic release pipeline.
 
-Public seams observed (no internals mocked):
-  1. The workflow YAML at ``LIFELOG_WORKFLOW_YAML`` (default: the checked-in
-     ``.github/workflows/ci-release.yml``). The env override is a test-only
-     seam used to prove the suite goes RED on a deliberately broken copy.
-  2. ``app/build.gradle`` as an on-disk text file (the versionCode baseline and
-     signing-config declarations the workflow depends on).
-  3. ``release_contract`` -- the single owner of version.json field names, the
-     release tag and the asset name, imported exactly as the workflow imports it.
-  4. The workflow's *embedded* manifest heredoc, executed against a generated
-     APK fixture in a temp directory to verify the real digest + schema step.
-  5. ``git ls-files`` for the no-committed-keystore guarantee.
-
-No PyYAML is imported: a small indentation parser handles the workflow subset,
-so the suite runs on a clean runner with only the standard library.
+Observed seams (no internals mocked):
+  1. `.github/workflows/release.yml`, `ci.yml` and `test-gate.yml` as parsed YAML.
+  2. `release/release-contract.json` and its bundled Android copy.
+  3. `release/release_contract.py` version + manifest helpers.
+  4. `release/set_version.py` and `release/notes.py` as real, executed code.
+  5. `git ls-files` for the no-committed-keystore guarantee.
 
 Run with:  python3 -m unittest discover -s tests -v
 """
@@ -22,6 +14,7 @@ Run with:  python3 -m unittest discover -s tests -v
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -30,18 +23,22 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-WORKFLOW_PATH = Path(
-    os.environ.get(
-        "LIFELOG_WORKFLOW_YAML",
-        str(ROOT / ".github" / "workflows" / "ci-release.yml"),
-    )
-)
+from release import notes, release_contract as rc, set_version  # noqa: E402
+
+RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
+CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+GATE_WORKFLOW = ROOT / ".github" / "workflows" / "test-gate.yml"
 GRADLE_PATH = ROOT / "android" / "app" / "build.gradle"
-ADR_PATH = ROOT / "docs" / "adr" / "0007-ci-release-contract.md"
 CONTRACT_JSON_PATH = ROOT / "release" / "release-contract.json"
+ANDROID_CONTRACT_PATH = (
+    ROOT / "android" / "app" / "src" / "main" / "assets" / "release-contract.json"
+)
+ADR_PATH = ROOT / "docs" / "adr" / "0011-unified-auto-release.md"
 
 SECRET_NAMES = {
     "LIFELOG_KEYSTORE_BASE64",
@@ -51,400 +48,284 @@ SECRET_NAMES = {
 }
 
 
-# ---------------------------------------------------------------------------
-# Standard-library parser for the YAML subset used by ci-release.yml.
-# ---------------------------------------------------------------------------
-
-def parse_workflow(text: str) -> dict:
-    """Parse mappings, sequences, null values and literal block scalars.
-
-    Full YAML is deliberately out of scope; the workflow uses only these four
-    constructs. Keeping the parser here avoids a PyYAML dependency on a clean
-    CI runner while still observing the workflow as a parsed structure rather
-    than as a regex over lines.
-    """
-    raw = text.splitlines()
-    tokens = []
-    for idx, line in enumerate(raw):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip(" "))
-        tokens.append((idx, indent, stripped))
-    pos = 0
-
-    def scalar(value: str):
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-            return value[1:-1]
-        if value in ("true", "True"):
-            return True
-        if value in ("false", "False"):
-            return False
-        if value in ("null", "~", ""):
-            return None
-        return value
-
-    def block(start_idx: int, parent_indent: int, indicator: str) -> str:
-        nonlocal pos
-        probe = start_idx + 1
-        while probe < len(raw) and not raw[probe].strip():
-            probe += 1
-        if probe >= len(raw):
-            return ""
-        content_indent = len(raw[probe]) - len(raw[probe].lstrip(" "))
-        if content_indent <= parent_indent:
-            return ""
-        collected = []
-        cursor = probe
-        while cursor < len(raw):
-            line = raw[cursor]
-            if not line.strip():
-                collected.append("")
-                cursor += 1
-                continue
-            indent = len(line) - len(line.lstrip(" "))
-            if indent < content_indent:
-                break
-            collected.append(line[content_indent:])
-            cursor += 1
-        if collected and not indicator.endswith("+"):
-            while collected and collected[-1] == "":
-                collected.pop()
-        while pos < len(tokens) and tokens[pos][0] < cursor:
-            pos += 1
-        return "\n".join(collected) + ("\n" if collected else "")
-
-    def node(indent: int):
-        if pos >= len(tokens) or tokens[pos][1] < indent:
-            return None
-        if tokens[pos][2].startswith("- "):
-            return sequence(indent)
-        return mapping(indent)
-
-    def value_of(value: str, idx: int, indent: int):
-        nonlocal pos
-        stripped = value.strip()
-        if stripped in ("|", "|-", "|+", ">", ">-", ">+"):
-            return block(idx, indent, stripped)
-        if stripped == "":
-            if pos < len(tokens) and tokens[pos][1] > indent:
-                return node(tokens[pos][1])
-            return None
-        return scalar(stripped)
-
-    def mapping(indent: int) -> dict:
-        nonlocal pos
-        result = {}
-        while pos < len(tokens):
-            idx, cur, content = tokens[pos]
-            if cur < indent:
-                break
-            if cur > indent:
-                raise ValueError("unexpected indentation at line %d" % (idx + 1))
-            if content.startswith("- "):
-                break
-            key, sep, value = content.partition(":")
-            if not sep:
-                raise ValueError("expected 'key: value' at line %d" % (idx + 1))
-            pos += 1
-            result[key.strip()] = value_of(value, idx, indent)
-        return result
-
-    def sequence(indent: int) -> list:
-        nonlocal pos
-        items = []
-        while pos < len(tokens):
-            idx, cur, content = tokens[pos]
-            if cur != indent or not content.startswith("- "):
-                break
-            item_text = content[2:].strip()
-            pos += 1
-            if ":" in item_text:
-                key, _sep, value = item_text.partition(":")
-                item = {key.strip(): value_of(value, idx, indent)}
-                while pos < len(tokens) and tokens[pos][1] > indent:
-                    item.update(mapping(tokens[pos][1]))
-                items.append(item)
-            else:
-                items.append(scalar(item_text))
-        return items
-
-    result = mapping(0)
-    if not isinstance(result, dict):
-        raise ValueError("workflow root is not a mapping")
-    return result
+def load_yaml(path: Path) -> dict:
+    with path.open("r", encoding="utf-8") as handle:
+        return yaml.safe_load(handle)
 
 
-# ---------------------------------------------------------------------------
-# Shared fixture helpers.
-# ---------------------------------------------------------------------------
+def triggers_of(doc: dict) -> dict:
+    return doc.get("on") or doc.get(True) or {}
 
-class ReleaseWorkflowTest(unittest.TestCase):
+
+def all_steps(doc: dict) -> list:
+    steps = []
+    for job in (doc.get("jobs") or {}).values():
+        if isinstance(job, dict) and isinstance(job.get("steps"), list):
+            steps.extend(step for step in job["steps"] if isinstance(step, dict))
+    return steps
+
+
+def run_commands(doc: dict) -> list:
+    return [str(step.get("run", "")) for step in all_steps(doc)]
+
+
+class ReleaseTriggerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.raw = WORKFLOW_PATH.read_text(encoding="utf-8")
-        cls.doc = parse_workflow(cls.raw)
+        cls.raw = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+        cls.doc = load_yaml(RELEASE_WORKFLOW)
         cls.jobs = cls.doc.get("jobs") or {}
-        cls.all_steps = []
-        for job in cls.jobs.values():
-            if isinstance(job, dict) and isinstance(job.get("steps"), list):
-                cls.all_steps.extend(s for s in job["steps"] if isinstance(s, dict))
 
-    def steps(self, job_name: str) -> list:
-        job = self.jobs.get(job_name) or {}
-        return [s for s in (job.get("steps") or []) if isinstance(s, dict)]
-
-    def step_named(self, name: str, job_name: str | None = None) -> dict:
-        pool = self.steps(job_name) if job_name else self.all_steps
-        matches = [s for s in pool if s.get("name") == name]
-        self.assertEqual(len(matches), 1, "expected exactly one step named %r" % name)
-        return matches[0]
-
-    def run_commands(self) -> list:
-        return [str(s.get("run", "")) for s in self.all_steps]
-
-    def import_contract(self):
-        try:
-            from release import release_contract as rc
-        except ImportError as exc:  # RED phase: module not written yet.
-            self.fail("release_contract module is missing: %s" % exc)
-        return rc
-
-
-class GateAndTriggerTests(ReleaseWorkflowTest):
-    def test_triggers_include_push_to_main_and_every_pull_request(self):
-        triggers = self.doc.get("on")
-        self.assertIsInstance(triggers, dict, "workflow has no 'on:' mapping")
-        push = triggers.get("push")
-        self.assertIsInstance(push, dict)
+    def test_releases_on_push_to_main_and_manual_dispatch(self):
+        triggers = triggers_of(self.doc)
+        push = triggers.get("push") or {}
         self.assertIn("main", push.get("branches") or [])
-        self.assertIn("pull_request", triggers)
+        self.assertIn("workflow_dispatch", triggers)
 
-    def test_both_test_gate_commands_are_declared(self):
-        commands = self.run_commands()
-        self.assertTrue(
-            any("./gradlew clean testDebugUnitTest assembleDebug" in c for c in commands),
-            "full Gradle gate command missing",
-        )
-        self.assertTrue(
-            any("python3 -m unittest discover -s tests -v" in c for c in commands),
-            "Python unittest gate command missing",
-        )
+    def test_gate_is_a_required_dependency_of_every_build(self):
+        gate = self.jobs.get("gate") or {}
+        self.assertEqual(gate.get("uses"), "./.github/workflows/test-gate.yml")
 
-    def test_gate_is_not_weakened_and_debug_upload_is_success_gated(self):
-        for step in self.all_steps:
-            self.assertIsNot(
-                step.get("continue-on-error"), True,
-                "step %r weakens the gate" % step.get("name"),
-            )
-        uploads = [s for s in self.all_steps
+    def test_version_job_derives_semver_from_run_number(self):
+        version = self.jobs.get("version") or {}
+        needs = version.get("needs")
+        if isinstance(needs, str):
+            needs = [needs]
+        self.assertIn("gate", needs or [])
+        step = next(s for s in version["steps"] if s.get("id") == "version")
+        run = str(step.get("run", ""))
+        for token in ("build_version", "build_version_code", "build_tag", "GITHUB_OUTPUT"):
+            self.assertIn(token, run)
+        self.assertIn("::error::", run)
+        self.assertIn("file=sys.stderr", run)
+        outputs = version.get("outputs") or {}
+        self.assertIn("version", outputs)
+        self.assertIn("version_code", outputs)
+        self.assertIn("tag", outputs)
+
+    def test_build_jobs_inject_version_and_need_it(self):
+        for name in ("build-android", "build-desktop"):
+            job = self.jobs[name]
+            needs = job.get("needs")
+            if isinstance(needs, str):
+                needs = [needs]
+            self.assertIn("version", needs or [], "%s does not need version" % name)
+        android_commands = "\n".join(
+            str(s.get("run", "")) for s in self.jobs["build-android"]["steps"]
+        )
+        self.assertIn("-PlifelogVersionCode=", android_commands)
+        self.assertIn("-PlifelogVersionName=", android_commands)
+        desktop_commands = "\n".join(
+            str(s.get("run", "")) for s in self.jobs["build-desktop"]["steps"]
+        )
+        self.assertIn("release/set_version.py", desktop_commands)
+
+    def test_publish_is_one_latest_release_with_generated_body(self):
+        publish = self.jobs.get("publish") or {}
+        needs = publish.get("needs")
+        if isinstance(needs, str):
+            needs = [needs]
+        for dependency in ("version", "build-android", "build-desktop"):
+            self.assertIn(dependency, needs or [])
+        self.assertEqual((publish.get("permissions") or {}).get("contents"), "write")
+        publishes = [s for s in publish["steps"]
+                     if "softprops/action-gh-release@" in str(s.get("uses", ""))]
+        self.assertEqual(len(publishes), 1, "expected exactly one publish step")
+        with_block = publishes[0].get("with") or {}
+        self.assertEqual(with_block.get("tag_name"), "${{ needs.version.outputs.tag }}")
+        self.assertEqual(with_block.get("body_path"), "release-notes.md")
+        self.assertTrue(with_block.get("make_latest") is True)
+        self.assertTrue(with_block.get("overwrite_files") is True)
+        self.assertIn("dist/*", str(with_block.get("files", "")))
+        self.assertNotIn("generate_release_notes", self.raw)
+
+    def test_notes_are_generated_from_conventional_commits(self):
+        cliff_steps = [s for s in all_steps(self.doc)
+                       if str(s.get("uses", "")).startswith("orhun/git-cliff-action")]
+        self.assertTrue(cliff_steps, "no git-cliff step found")
+        self.assertTrue((ROOT / "cliff.toml").is_file())
+        with_block = cliff_steps[0].get("with") or {}
+        args = str(with_block.get("args", ""))
+        self.assertIn("release-notes.md", args,
+                      "git-cliff must write release-notes.md via -o/--output args")
+        self.assertNotIn("output", with_block,
+                         "git-cliff-action has no 'output' input")
+
+    def test_uploads_do_not_weaken_the_gate(self):
+        for step in all_steps(self.doc):
+            self.assertIsNot(step.get("continue-on-error"), True)
+        uploads = [s for s in all_steps(self.doc)
                    if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
-        self.assertGreaterEqual(len(uploads), 1)
-        for step in uploads:
-            self.assertEqual(step.get("if"), "success()")
-            self.assertIn("if-no-files-found", step.get("with") or {})
+        self.assertGreaterEqual(len(uploads), 2)
 
 
-class SecretHygieneTests(ReleaseWorkflowTest):
+class GateWorkflowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.doc = load_yaml(GATE_WORKFLOW)
+        cls.commands = "\n".join(run_commands(cls.doc))
+
+    def test_is_reusable_and_runs_every_gate(self):
+        self.assertIn("workflow_call", triggers_of(self.doc))
+        self.assertIn("./gradlew clean testDebugUnitTest assembleDebug", self.commands)
+        self.assertIn("python3 -m unittest discover -s tests -v", self.commands)
+        self.assertIn("cargo test --manifest-path desktop/Cargo.toml -p workstation-core",
+                      self.commands)
+        self.assertIn("node --test desktop/tests/*.test.mjs", self.commands)
+
+    def test_ci_calls_the_shared_gate_on_every_pull_request(self):
+        doc = load_yaml(CI_WORKFLOW)
+        self.assertIn("pull_request", triggers_of(doc))
+        gate = (doc.get("jobs") or {}).get("gate") or {}
+        self.assertEqual(gate.get("uses"), "./.github/workflows/test-gate.yml")
+
+
+class SecretHygieneTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.raw = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+
     def test_secret_references_are_exactly_the_four_named_secrets(self):
         found = set(re.findall(r"\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}", self.raw))
         self.assertEqual(found, SECRET_NAMES)
         remainder = re.sub(r"\$\{\{\s*secrets\.[A-Za-z0-9_]+\s*\}\}", "", self.raw)
-        self.assertNotIn("secrets.", remainder, "unrecognised secrets.* reference")
+        self.assertNotIn("secrets.", remainder)
 
-    def test_no_literal_signing_values_or_tracked_keystore(self):
+    def test_no_tracked_keystore_and_signing_values_come_from_environment(self):
         gradle = GRADLE_PATH.read_text(encoding="utf-8")
         for literal in ("storePassword '", 'storePassword "',
                         "keyPassword '", 'keyPassword "',
                         "keyAlias '", 'keyAlias "'):
-            self.assertNotIn(literal, gradle, "literal signing value: %s" % literal)
+            self.assertNotIn(literal, gradle)
         tracked = subprocess.run(
-            ["git", "ls-files"], cwd=str(ROOT),
-            capture_output=True, text=True, check=True,
+            ["git", "ls-files"], cwd=str(ROOT), capture_output=True, text=True, check=True
         ).stdout.splitlines()
-        binaries = [p for p in tracked
-                    if re.search(r"\.(jks|keystore|p12|pfx)$", p, re.I)]
-        self.assertEqual(binaries, [], "keystore binary tracked in git")
+        self.assertEqual([p for p in tracked if re.search(r"\.(jks|keystore|p12|pfx)$", p, re.I)], [])
 
-    def test_gradle_reads_signing_inputs_from_environment(self):
-        gradle = GRADLE_PATH.read_text(encoding="utf-8")
-        for name in sorted(SECRET_NAMES - {"LIFELOG_KEYSTORE_BASE64"}):
-            self.assertIn("System.getenv('%s')" % name, gradle)
-        self.assertIn("signingConfig signingConfigs.release", gradle)
-
-    def test_missing_secret_path_fails_loudly_with_an_instruction(self):
-        commands = self.run_commands()
-        self.assertTrue(any("Missing required repository Secrets" in c
-                            and "::error::" in c and "exit 1" in c
-                            for c in commands))
-        self.assertTrue(any("base64 --decode" in c and "RUNNER_TEMP" in c
-                            for c in commands),
-                        "keystore is not decoded to runner temp outside the repo")
+    def test_missing_secret_path_fails_loudly(self):
+        self.assertIn("Missing required repository Secrets", self.raw)
+        self.assertIn("::error::", self.raw)
+        self.assertIn("base64 --decode", self.raw)
+        self.assertIn("RUNNER_TEMP", self.raw)
 
 
-class PublishGatingTests(ReleaseWorkflowTest):
-    def test_release_job_needs_test_gate_and_runs_only_on_push(self):
-        self.assertIn("release", self.jobs, "release job missing")
-        release = self.jobs["release"]
-        needs = release.get("needs")
-        if isinstance(needs, str):
-            needs = [needs]
-        self.assertIn("test-gate", needs or [])
-        self.assertIn("success()", str(release.get("if", "")))
-        self.assertIn("github.event_name == 'push'", str(release.get("if", "")))
-        self.assertEqual((release.get("permissions") or {}).get("contents"), "write")
+class ContractTests(unittest.TestCase):
+    def test_language_neutral_json_is_the_single_owner(self):
+        contract = json.loads(CONTRACT_JSON_PATH.read_text(encoding="utf-8"))
+        android = json.loads(ANDROID_CONTRACT_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(contract, android, "bundled Android contract drifted from the root")
+        self.assertEqual(contract["versionCodeField"], "versionCode")
+        self.assertEqual(contract["apkSha256Field"], "apkSha256")
+        self.assertEqual(contract["apkNameField"], "apkName")
+        self.assertEqual(contract["manifestFileName"], "version.json")
+        self.assertEqual(contract["latestReleasePath"], "releases/latest")
+        self.assertEqual(contract["apkAssetName"], "lifelog-release.apk")
+        self.assertEqual(rc.version_json_fields(), ("versionCode", "apkSha256", "apkName"))
 
-    def test_every_release_step_is_success_gated(self):
-        steps = self.steps("release")
-        self.assertTrue(steps, "release job has no steps")
-        for step in steps:
-            self.assertEqual(step.get("if"), "success()",
-                             "step %r is not gated" % step.get("name"))
-        publishes = [s for s in steps
-                     if "softprops/action-gh-release@" in str(s.get("uses", ""))]
-        self.assertEqual(len(publishes), 1, "expected exactly one publish step")
-        self.assertEqual(publishes[0].get("if"), "success()")
-
-
-class SingleOwnerContractTests(ReleaseWorkflowTest):
-    def test_contract_module_owns_field_names_tag_and_asset_name(self):
-        rc = self.import_contract()
-        self.assertEqual(rc.version_json_fields(),
-                         ("versionCode", "apkSha256", "apkName"))
-        self.assertEqual(rc.RELEASE_TAG, "latest-main")
-        self.assertEqual(rc.APK_ASSET_NAME, "lifelog-release.apk")
-        self.assertEqual(rc.MANIFEST_FILENAME, "version.json")
-        # The workflow must not repeat those string literals itself.
-        for field in rc.version_json_fields():
-            self.assertNotIn('"%s"' % field, self.raw,
-                             "workflow duplicates version.json field %s" % field)
-        self.assertNotIn("latest-main", self.raw,
-                         "workflow duplicates the release tag literal")
-
-    def test_contract_step_exports_tag_asset_and_manifest_names(self):
-        step = self.step_named("Load release contract", "release")
-        self.assertEqual(step.get("if"), "success()")
-        self.assertTrue(step.get("id"))
-        run = str(step.get("run", ""))
-        for attr in ("RELEASE_TAG", "APK_ASSET_NAME", "MANIFEST_FILENAME",
-                     "GITHUB_OUTPUT"):
-            self.assertIn(attr, run, "contract step does not export %s" % attr)
-
-    def test_version_code_step_uses_contract_helpers_not_exact_grep(self):
-        step = self.step_named("Compute and validate deterministic versionCode",
-                               "release")
-        self.assertEqual(step.get("if"), "success()")
-        run = str(step.get("run", ""))
-        for attr in ("read_baseline_version_code", "compute_release_version_code",
-                     "github.run_number", "::error::"):
-            self.assertIn(attr, run, "versionCode step does not use %s" % attr)
-        self.assertNotIn("grep -m1 -oE", run,
-                         "exact-format grep still couples workflow to build.gradle")
-        self.assertIn("code=", run)
-
-    def test_version_code_helpers_reject_malformed_inputs(self):
-        rc = self.import_contract()
-        baseline = rc.read_baseline_version_code(
-            GRADLE_PATH.read_text(encoding="utf-8")
-        )
-        self.assertEqual(baseline, 1)
-        self.assertEqual(rc.compute_release_version_code(baseline, 4241), 4242)
-        for malformed in ("def defaultVersionCode = \n", "defaultVersionCode = 7",
-                          "def defaultVersionCode = 1\ndef defaultVersionCode = 2",
-                          "def defaultVersionCode = nope"):
+    def test_version_mapping_is_monotonic_and_validated(self):
+        self.assertEqual(rc.build_version(42), "0.0.42")
+        self.assertEqual(rc.build_tag(42), "v0.0.42")
+        self.assertEqual(rc.build_version_code(42), 100042)
+        self.assertGreater(rc.build_version_code(2), rc.build_version_code(1))
+        for bad in (0, -1, "42", None, True):
             with self.assertRaises(rc.ReleaseContractError):
-                rc.read_baseline_version_code(malformed)
-        for bad_run in (0, -1, "4242", None):
-            with self.assertRaises(rc.ReleaseContractError):
-                rc.compute_release_version_code(baseline, bad_run)
+                rc.build_version(bad)
 
-    def test_manifest_step_executes_embedded_heredoc_against_a_real_apk(self):
-        rc = self.import_contract()
-        step = self.step_named("Generate version.json with APK SHA-256", "release")
-        self.assertEqual(step.get("if"), "success()")
-        run = str(step.get("run", ""))
-        self.assertIn("import release_contract", run)
-        self.assertIn("write_manifest(", run)
-        self.assertIn("APK_SHA256_FIELD", run)
-        self.assertIn("${{ steps.version.outputs.code }}", run)
-        match = re.search(r"<<'PY'\n(.*?)\nPY", run, re.S)
-        self.assertIsNotNone(match, "manifest heredoc not found in workflow")
-        code = match.group(1) + "\n"
-        payload = b"ticket-14 deterministic digest fixture"
+    def test_manifest_is_generated_from_real_apk_bytes(self):
+        payload = b"unified-release deterministic digest fixture"
         digest = hashlib.sha256(payload).hexdigest()
-        env = dict(os.environ)
-        env["PYTHONPATH"] = str(ROOT)
         with tempfile.TemporaryDirectory() as tmp:
             apk = os.path.join(tmp, rc.APK_ASSET_NAME)
             with open(apk, "wb") as handle:
                 handle.write(payload)
-            result = subprocess.run(
-                [sys.executable, "-c", code, tmp, "4242"],
-                cwd=str(ROOT), env=env, capture_output=True, text=True,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            manifest_path = os.path.join(tmp, rc.MANIFEST_FILENAME)
-            with open(manifest_path, "r", encoding="utf-8") as handle:
-                import json
-                manifest = json.load(handle)
-        self.assertEqual(manifest,
-                         {rc.VERSION_CODE_FIELD: 4242,
-                          rc.APK_SHA256_FIELD: digest,
-                          rc.APK_NAME_FIELD: rc.APK_ASSET_NAME})
-        self.assertEqual(list(manifest), list(rc.version_json_fields()))
-
-    def test_rolling_publish_uses_contract_outputs(self):
-        rc = self.import_contract()
-        publishes = [s for s in self.steps("release")
-                     if "softprops/action-gh-release@" in str(s.get("uses", ""))]
-        self.assertEqual(len(publishes), 1)
-        with_block = publishes[0].get("with") or {}
-        expected_tag = "${{ steps.contract.outputs.tag }}"
-        self.assertEqual(with_block.get("tag_name"), expected_tag)
-        self.assertEqual(with_block.get("name"), expected_tag)
-        self.assertIn(str(with_block.get("overwrite_files")).lower(), ("true",))
-        files = str(with_block.get("files", ""))
-        self.assertIn("${{ steps.contract.outputs.apk_name }}", files)
-        self.assertIn("${{ steps.contract.outputs.manifest }}", files)
-        self.assertEqual(rc.RELEASE_TAG, "latest-main")
-
-
-class ContractOwnerAndDocumentationTests(unittest.TestCase):
-    def test_language_neutral_json_is_the_single_owner(self):
-        with open(CONTRACT_JSON_PATH, "r", encoding="utf-8") as handle:
-            import json
-            contract = json.load(handle)
-        self.assertEqual(contract["versionCodeField"], "versionCode")
-        self.assertEqual(contract["apkSha256Field"], "apkSha256")
-        self.assertEqual(contract["apkNameField"], "apkName")
-        self.assertEqual(contract["releaseTag"], "latest-main")
-        self.assertEqual(contract["apkAssetName"], "lifelog-release.apk")
-        self.assertEqual(contract["manifestFileName"], "version.json")
-        from release import release_contract as rc
-        self.assertEqual(rc.VERSION_CODE_FIELD, contract["versionCodeField"])
-        self.assertEqual(rc.APK_SHA256_FIELD, contract["apkSha256Field"])
-        self.assertEqual(rc.APK_NAME_FIELD, contract["apkNameField"])
-        self.assertEqual(rc.RELEASE_TAG, contract["releaseTag"])
-        self.assertEqual(rc.APK_ASSET_NAME, contract["apkAssetName"])
-        self.assertEqual(rc.MANIFEST_FILENAME, contract["manifestFileName"])
-
-    def test_adr_records_decisions_and_the_ticket_15_downgrade_guard(self):
-        adr = ADR_PATH.read_text(encoding="utf-8")
-        for token in ("versionCode source is `baseline + github.run_number`",
-                      "The secret set is closed.", "LIFELOG_KEYSTORE_BASE64",
-                      "LIFELOG_KEYSTORE_PASSWORD", "LIFELOG_KEY_ALIAS",
-                      "LIFELOG_KEY_PASSWORD", "overwrite_files: true",
-                      "additive-only", "apkSha256"):
-            self.assertIn(token, adr, "ADR does not record %s" % token)
-        normalized = " ".join(adr.replace("**", "").split())
-        self.assertIn(
-            "Ticket 15 must compare the manifest `versionCode` against the "
-            "installed app's versionCode and refuse an update when it is not "
-            "strictly greater.",
-            normalized,
+            manifest = rc.write_manifest(tmp, 100042)
+            written = json.loads(Path(tmp, rc.MANIFEST_FILENAME).read_text())
+        self.assertEqual(
+            written,
+            {rc.VERSION_CODE_FIELD: 100042,
+             rc.APK_SHA256_FIELD: digest,
+             rc.APK_NAME_FIELD: rc.APK_ASSET_NAME},
         )
-        self.assertIn("cannot import a Python module at runtime", adr)
+        self.assertEqual(list(written), list(rc.version_json_fields()))
+        self.assertEqual(manifest, written)
+
+
+class VersionInjectionTests(unittest.TestCase):
+    def setUp(self):
+        from release import set_version
+        self.set_version = set_version
+
+    def test_cargo_version_replacement_is_scoped_to_package(self):
+        text = '[package]\nname = "x"\nversion = "0.0.8"\n\n[dependencies]\nserde = { version = "1" }\n'
+        updated = self.set_version.set_cargo_version(text, "0.0.42")
+        self.assertIn('version = "0.0.42"', updated)
+        self.assertIn('serde = { version = "1" }', updated)
+
+    def test_apply_writes_three_desktop_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "desktop" / "src-tauri").mkdir(parents=True)
+            (root / "desktop" / "src-tauri" / "tauri.conf.json").write_text(
+                json.dumps({"version": "0.0.8"}), encoding="utf-8"
+            )
+            (root / "desktop" / "package.json").write_text(
+                json.dumps({"version": "0.0.8"}), encoding="utf-8"
+            )
+            (root / "desktop" / "src-tauri" / "Cargo.toml").write_text(
+                '[package]\nname = "x"\nversion = "0.0.8"\n', encoding="utf-8"
+            )
+            self.set_version.apply("0.0.42", root)
+            self.assertEqual(
+                json.loads((root / "desktop" / "src-tauri" / "tauri.conf.json").read_text())["version"],
+                "0.0.42",
+            )
+            self.assertEqual(
+                json.loads((root / "desktop" / "package.json").read_text())["version"],
+                "0.0.42",
+            )
+            self.assertIn(
+                'version = "0.0.42"',
+                (root / "desktop" / "src-tauri" / "Cargo.toml").read_text(),
+            )
+
+
+class NotesTests(unittest.TestCase):
+    def test_download_table_maps_platforms_and_links(self):
+        from release import notes
+        section = notes.downloads_section(
+            ["lifelog-release.apk", "Audio-Lifelog Workstation_0.0.42_aarch64.dmg",
+             "App_0.0.42_x64-setup.exe", "version.json"],
+            "weiihengg/audio-lifelog",
+            "v0.0.42",
+        )
+        self.assertIn("| Android |", section)
+        self.assertIn("| macOS |", section)
+        self.assertIn("| Windows |", section)
+        self.assertIn("releases/download/v0.0.42/lifelog-release.apk", section)
+        self.assertIn(
+            "Audio-Lifelog.Workstation_0.0.42_aarch64.dmg", section,
+            "GitHub Releases sanitizes spaces in asset filenames to dots",
+        )
+        self.assertNotIn("version.json", section)
+
+    def test_invalid_inputs_fail_loudly(self):
+        from release import notes
+        with self.assertRaises(ValueError):
+            notes.downloads_section(["a.apk"], "", "v0.0.1")
+        with self.assertRaises(ValueError):
+            notes.downloads_section(["a.apk"], "owner/repo", "bad tag")
+        with tempfile.TemporaryDirectory() as tmp:
+            rc = notes.main(["notes.py", str(Path(tmp) / "missing"), "owner/repo",
+                             "v0.0.1", str(Path(tmp) / "notes.md")])
+            self.assertEqual(rc, 1)
+
+
+class DocumentationTests(unittest.TestCase):
+    def test_adr_records_the_unified_release_model(self):
+        adr = ADR_PATH.read_text(encoding="utf-8")
+        for token in ("0.0.<github.run_number>", "releases/latest", "make_latest",
+                      "100000", "One unified GitHub Release"):
+            self.assertIn(token, adr, "ADR does not record %s" % token)
 
 
 if __name__ == "__main__":

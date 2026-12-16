@@ -12,7 +12,7 @@ public final class ReleaseFixtures {
             + "  \"apkSha256Field\": \"apkSha256\",\n"
             + "  \"apkNameField\": \"apkName\",\n"
             + "  \"manifestFileName\": \"version.json\",\n"
-            + "  \"releaseTag\": \"latest-main\",\n"
+            + "  \"latestReleasePath\": \"releases/latest\",\n"
             + "  \"apkAssetName\": \"lifelog-release.apk\"\n"
             + "}";
 
@@ -27,7 +27,7 @@ public final class ReleaseFixtures {
     }
 
     public static String releaseJson() {
-        return "{\"tag_name\":\"latest-main\",\"assets\":["
+        return "{\"tag_name\":\"v0.0.42\",\"assets\":["
                 + "{\"name\":\"version.json\",\"browser_download_url\":\"" + MANIFEST_URL + "\"},"
                 + "{\"name\":\"lifelog-release.apk\",\"browser_download_url\":\"" + APK_URL + "\"}"
                 + "]}";
