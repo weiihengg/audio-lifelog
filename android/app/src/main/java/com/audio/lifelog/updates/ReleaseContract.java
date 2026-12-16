@@ -12,16 +12,16 @@ public final class ReleaseContract {
     private final String apkSha256Field;
     private final String apkNameField;
     private final String manifestFileName;
-    private final String releaseTag;
+    private final String latestReleasePath;
     private final String apkAssetName;
 
     private ReleaseContract(String versionCodeField, String apkSha256Field, String apkNameField,
-            String manifestFileName, String releaseTag, String apkAssetName) {
+            String manifestFileName, String latestReleasePath, String apkAssetName) {
         this.versionCodeField = versionCodeField;
         this.apkSha256Field = apkSha256Field;
         this.apkNameField = apkNameField;
         this.manifestFileName = manifestFileName;
-        this.releaseTag = releaseTag;
+        this.latestReleasePath = latestReleasePath;
         this.apkAssetName = apkAssetName;
     }
 
@@ -32,7 +32,7 @@ public final class ReleaseContract {
                 Json.requiredString(root, "apkSha256Field"),
                 Json.requiredString(root, "apkNameField"),
                 Json.requiredString(root, "manifestFileName"),
-                Json.requiredString(root, "releaseTag"),
+                Json.requiredString(root, "latestReleasePath"),
                 Json.requiredString(root, "apkAssetName"));
     }
 
@@ -52,8 +52,8 @@ public final class ReleaseContract {
         return manifestFileName;
     }
 
-    public String releaseTag() {
-        return releaseTag;
+    public String latestReleasePath() {
+        return latestReleasePath;
     }
 
     public String apkAssetName() {

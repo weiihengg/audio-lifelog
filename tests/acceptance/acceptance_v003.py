@@ -168,11 +168,11 @@ BEHAVIOURS = [
         "owner": "integration/v0.0.1 (PR #33)",
     },
     {
-        "name": "CI test gating and signed rolling release",
+        "name": "CI test gating and unified auto-release",
         "markers": [
-            ("file", ".github/workflows/ci-release.yml"),
-            ("file", "release-contract.json"),
-            ("file", "release_contract.py"),
+            ("file", ".github/workflows/release.yml"),
+            ("file", "release/release-contract.json"),
+            ("file", "release/release_contract.py"),
         ],
         "owner": "integration/v0.0.1 (PR #34, PR #35)",
     },
@@ -228,7 +228,7 @@ DEVICE_ONLY = [
         "close_with": "install a signed release build with lower versionCode, launch with autoCheckUpdatesOnLaunch on, accept update and approve OS install permission",
     },
     {
-        "step": "CI publish of a signed APK and rolling latest-main release on push to main",
+        "step": "CI publish of a signed APK and unified v* release on push to main",
         "close_with": "push to main and verify Actions test-gate then release job assets (lifelog-release.apk + version.json)",
     },
 ]

@@ -1,7 +1,7 @@
 # ADR 0007 — CI signing, rolling release, and the version.json contract
 
 **Status:** Accepted for ticket 14; the downgrade risk is explicitly accepted and
-assigned to ticket 15.
+assigned to ticket 15. Superseded by ADR 0011 for the release/tagging model.
 **Scope:** `.github/workflows/ci-release.yml`, `app/build.gradle` signing and
 versionCode baseline, `release_contract.py`, and the `version.json` manifest
 consumed by ticket 15's in-app updater.

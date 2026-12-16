@@ -130,7 +130,7 @@ public final class LaunchUpdateCheck {
     private static ReleaseFeed productionFeed(Context context) {
         ReleaseContract contract = readContract(context);
         ReleaseEndpoint endpoint = new ReleaseEndpoint(
-                API_BASE_URL, REPOSITORY_SLUG, contract.releaseTag());
+                API_BASE_URL, REPOSITORY_SLUG, contract.latestReleasePath());
         return new HttpReleaseFeed(endpoint, TIMEOUT_MILLIS);
     }
 
