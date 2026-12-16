@@ -15,9 +15,15 @@
           <span id="version-badge" class="badge">v0.0.7</span>
         </div>
         <div class="actions">
+          <span id="update-status" class="muted"></span>
           <button id="check-update-btn" class="btn secondary">Check Updates</button>
         </div>
       </header>
+
+      <div class="trust-badge" role="status">
+        <span class="dot" aria-hidden="true"></span>
+        <span>Sandboxed · Local Ingestion Only · Zero Cloud Telemetry</span>
+      </div>
 
       <section class="grid">
         <article class="card">
@@ -46,9 +52,19 @@
           </div>
           <div class="btn-row">
             <button id="choose-root-btn" class="btn secondary">Change Folder</button>
-            <button id="reveal-root-btn" class="btn secondary">Reveal in Finder</button>
+            <button id="reveal-root-btn" class="btn secondary">Open Folder</button>
           </div>
         </article>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>Sessions &amp; Downloads</h2>
+          <span id="session-count" class="muted">0 sessions</span>
+        </div>
+        <div id="session-list" class="transfer-list">
+          <p class="muted empty">No sessions stored yet…</p>
+        </div>
       </section>
 
       <section class="card">

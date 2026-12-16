@@ -5,12 +5,12 @@
 | File | Type | Source |
 |---|---|---|
 | `audio-lifelog-v0.0.3-debug.apk` | Debug build — unsigned, debuggable | Built locally by the nightly bots |
-| `audio-lifelog-v0.0.3-release.apk` | ← **Drop the release APK here** | Download from GitHub → Releases → `latest-main` |
+| `audio-lifelog-v0.0.3-release.apk` | ← **Drop the release APK here** | Download from GitHub → Releases → latest `v*` release |
 
 ## How to get the release APK
 
-1. Go to: https://github.com/weiihengg/audio-lifelog/releases/tag/latest-main
-2. Download the `.apk` asset
+1. Go to: https://github.com/weiihengg/audio-lifelog/releases/latest
+2. Download the `lifelog-release.apk` asset
 3. Rename it to `audio-lifelog-v<version>-release.apk` and drop it here
 
 ## Why can't the release APK be built locally?
