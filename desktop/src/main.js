@@ -10,8 +10,9 @@ async function renderQr() {
   const select = document.getElementById("address-select");
   const host = select.value || "127.0.0.1";
   const payload = JSON.stringify({
-    url: `http://${host}:${currentStatus.port}`,
+    url: `https://${host}:${currentStatus.port}`,
     token: currentStatus.token,
+    cert_sha256: currentStatus.cert_sha256,
   });
   const canvas = document.getElementById("qr-canvas");
   await QRCode.toCanvas(canvas, payload, { width: 140, margin: 1 });

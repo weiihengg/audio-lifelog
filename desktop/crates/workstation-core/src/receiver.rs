@@ -28,13 +28,18 @@ impl ReceiverState {
     }
 
     pub fn validate_token(&self, headers: &HeaderMap) -> bool {
+        use subtle::ConstantTimeEq;
+
         let provided = headers
             .get("X-Lifelog-Token")
             .and_then(|v| v.to_str().ok())
             .map(str::trim)
             .unwrap_or("");
         let expected = self.token.read().unwrap();
-        !expected.is_empty() && provided == expected.as_str()
+        if expected.is_empty() || provided.len() != expected.len() {
+            return false;
+        }
+        provided.as_bytes().ct_eq(expected.as_bytes()).into()
     }
 }
 
