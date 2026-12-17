@@ -99,6 +99,7 @@ Suggested personas for this project (adapt per change):
 - **Accessibility user**: TalkBack, large font, contrast, touch-target size.
 - **Strict spec / QA reviewer**: acceptance criteria, ticket wording, contract edges.
 - **Desktop / Workstation operator**: pairing, sync, tray presence, release/update flow.
+- **Packaged App / First-Launch user** (mandatory for any change to `desktop/`, `android/`, or `.github/workflows/`): trace the installed artifact end-to-end — download from GitHub Releases → OS security gate (macOS Gatekeeper/notarization & universal arch, Windows SmartScreen, Android APK signature) → first launch → core feature execution (bundled resources, tray icon, subprocess `PATH`).
 - **Backend / ingestion engineer**: encoding, metadata atomicity, server error handling.
 
 ## 5. Testing and quality gates
@@ -108,7 +109,12 @@ Run **all** of the project's real CI gates before committing or opening a PR (no
 - **Android:** `cd android && ./gradlew clean testDebugUnitTest assembleDebug`
 - **Python / backend / release contract:** `python3 -m unittest discover -s tests -v` (plus any
   relevant `scripts/acceptance-*.sh` or `tests/acceptance_*.py` suites).
-- **Desktop / Rust:** `cargo test --manifest-path desktop/Cargo.toml -p workstation-core`
+- **Desktop / Rust:** `cargo test --manifest-path desktop/Cargo.toml -p workstation-core`, `cargo check --manifest-path desktop/Cargo.toml`, and `cd desktop && npm run build` + `node --test desktop/tests/*.test.mjs`.
+- **Packaging & Runtime Invariants (Desktop & Mobile):**
+  - Never rely on `CARGO_MANIFEST_DIR`, repo-relative `../../` paths, or developer `PATH` in packaged runtime code; bundle runtime scripts via `tauri.conf.json` `bundle.resources` and resolve them via `app.path().resource_dir()`.
+  - Account for OS environment differences when invoking external tools (`python3` vs `python`/`py` on Windows; Finder-launched `.app` bundles omitting Homebrew/venv `PATH` on macOS) and surface spawn/runtime errors in the UI rather than failing silently.
+  - Never merge placeholder assets (e.g. tiny/missing `.icns`/`.ico`/`.png` icons, all-zero updater keys) into `main`.
+  - Do not promote un-notarized/unsigned desktop builds to `releases/latest` (`make_latest: true`) once production signing is enabled; gate `latest` on post-build artifact verification.
 - **Lint / format:** whatever the repo configures (e.g. `ruff`, Android lint). Do not skip.
 - **CI workflow parity:** whenever you move directories, rename packages, or change
   `Cargo.toml` workspace members, Gradle paths, or test entrypoints, check `.github/workflows/*.yml`
