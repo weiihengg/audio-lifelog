@@ -44,7 +44,7 @@ Title format: `<type>(<scope>): <concise imperative summary>`
 
 Example: `feat(sync): configurable auto-sync schedule for the workstation`.
 
-## 3. Required PR body — all four sections are mandatory
+## 3. Required PR body — all five sections are mandatory
 
 Every PR description MUST contain these sections. Do not omit, and do not fabricate results.
 
@@ -52,11 +52,12 @@ Every PR description MUST contain these sections. Do not omit, and do not fabric
 A bullet list of the concrete changes: affected modules/files and the user-facing behaviour.
 Distinguish what is new, what changed, and what was removed.
 
-### Tests that prove it works
-The **exact commands** you ran and their **actual results**, e.g.:
-`./gradlew testDebugUnitTest` → PASS (NN/NN), `pytest tests/ -v` → PASS, acceptance scripts, etc.
-Map each test back to the acceptance criteria / ticket it covers. Never claim a test passed unless
-you ran it and saw it pass. If a check is impossible in this environment, say so explicitly.
+### Tests that prove it works — and why they prove success
+The **exact commands** you ran, their **actual results** (e.g. `./gradlew testDebugUnitTest` → PASS (NN/NN)), and **why** those tests prove the change works.
+Map each test back to the acceptance criteria / ticket it covers. Never claim a test passed unless you ran it and saw it pass. If a check is impossible in this environment, mark it `NOT EXECUTED (OS/hardware gap)`.
+
+### UI/UX & Click-through simulation
+Document the interactive click-through walkthrough simulating a real user across affected screens/controls, and verify alignment with `docs/build-plan/intents/INTENT_UI_UX.md` ("Quiet Instrument" light monochrome design, permanent privacy trust badge, minimal onboarding, zero clutter). If a native OS UI (e.g. macOS `.dmg` or Windows `.exe`) cannot run in the current container, explicitly record `NOT EXECUTED (OS/hardware gap)`.
 
 ### Personas and situations tested — and why this proves it works
 A table or list of every persona/scenario exercised. For each one, state:
@@ -65,9 +66,11 @@ A table or list of every persona/scenario exercised. For each one, state:
 3. the observed result (pass/fail + evidence),
 4. **why that result gives confidence the feature works for real users.**
 
-### Risks, limits, and reviewer notes
-Known gaps, hardware-dependent paths not covered here, follow-up work, and any deliberate
-deviation from the ticket wording.
+### Future breaking points, build robustness verdict, and risks
+Explicitly state:
+1. **Build robustness verdict**: Is this build robust enough for end-users right now? (Yes/No + why.)
+2. **Future breaking points**: What assumptions, OS updates, dependency/PATH changes, or scale edges could break this in the future?
+3. **Known gaps & follow-up**: Hardware-dependent paths not covered here and any deliberate deviation from the ticket wording.
 
 ## 4. Rigorous multi-agent QA gate — required before any PR
 
@@ -86,6 +89,8 @@ No PR is opened until the change has survived **plural, independent** verificati
 - Fix every flagged issue and re-run the affected personas. Repeat until the **whole swarm is
   green**.
 - Only then open the PR, and summarise the persona matrix in the PR body (§3).
+- **UI/UX & Click-through simulation (required for any UI change)**: Simulate a real user clicking through every affected screen, button, dialog, and error state, and verify compliance with `docs/build-plan/intents/INTENT_UI_UX.md` ("Quiet Instrument" aesthetic, trust badge, zero clutter). Any OS/hardware target that cannot be launched in the current environment (e.g. macOS `.dmg` or Windows `.exe` on Linux) must be recorded as `NOT EXECUTED (OS/hardware gap)`—never marked as passed.
+- **No CI gate on `.agents/qa_logs/`**: QA logs are verified by independent reviewing agents, not by a CI workflow job; keep them accurate and complete.
 - If the harness genuinely cannot launch multiple agents, simulate several independent persona
   passes, log them, and state the limitation in the PR body. Never silently skip this gate.
 
@@ -106,15 +111,18 @@ Suggested personas for this project (adapt per change):
 
 Run **all** of the project's real CI gates before committing or opening a PR (not just the module you touched):
 
-- **Android:** `cd android && ./gradlew clean testDebugUnitTest assembleDebug`
+- **Android:** `cd android && ./gradlew clean testDebugUnitTest assembleDebug` (plus `assembleRelease` in CI to catch ProGuard/R8 shrinking issues).
 - **Python / backend / release contract:** `python3 -m unittest discover -s tests -v` (plus any
   relevant `scripts/acceptance-*.sh` or `tests/acceptance_*.py` suites).
 - **Desktop / Rust:** `cargo test --manifest-path desktop/Cargo.toml -p workstation-core`, `cargo check --manifest-path desktop/Cargo.toml`, and `cd desktop && npm run build` + `node --test desktop/tests/*.test.mjs`.
+- **Build-Minimum / No-Bloat Rule:**
+  - Build the minimum needed to get the job done cleanly—never add heavy bundled runtimes (e.g. embedded Python/ML sidecars), unused dependencies, or unnecessary bloat to the app or installers. Justify any new dependency or bundle size increase in the PR.
 - **Packaging & Runtime Invariants (Desktop & Mobile):**
+  - Target `universal-apple-darwin` on macOS so both Apple Silicon and Intel Macs are supported.
   - Never rely on `CARGO_MANIFEST_DIR`, repo-relative `../../` paths, or developer `PATH` in packaged runtime code; bundle runtime scripts via `tauri.conf.json` `bundle.resources` and resolve them via `app.path().resource_dir()`.
   - Account for OS environment differences when invoking external tools (`python3` vs `python`/`py` on Windows; Finder-launched `.app` bundles omitting Homebrew/venv `PATH` on macOS) and surface spawn/runtime errors in the UI rather than failing silently.
   - Never merge placeholder assets (e.g. tiny/missing `.icns`/`.ico`/`.png` icons, all-zero updater keys) into `main`.
-  - Do not promote un-notarized/unsigned desktop builds to `releases/latest` (`make_latest: true`) once production signing is enabled; gate `latest` on post-build artifact verification.
+  - Keep unsigned/un-notarized desktop builds as `prerelease` (do not promote to `releases/latest` / `make_latest: true`) until Apple Developer ID + Windows Authenticode signing and post-build smoke tests pass.
 - **Lint / format:** whatever the repo configures (e.g. `ruff`, Android lint). Do not skip.
 - **CI workflow parity:** whenever you move directories, rename packages, or change
   `Cargo.toml` workspace members, Gradle paths, or test entrypoints, check `.github/workflows/*.yml`
