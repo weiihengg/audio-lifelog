@@ -40,11 +40,22 @@ jobs:
         working-directory: android
         run: ./gradlew clean testDebugUnitTest assembleDebug --console=plain
 
+      - name: Gradle release assemble
+        working-directory: android
+        run: ./gradlew assembleRelease --console=plain
+
       - name: Python unittest suite
         run: python3 -m unittest discover -s tests -v
 
       - name: Desktop Rust core tests
         run: cargo test --manifest-path desktop/Cargo.toml -p workstation-core
+
+      - name: Desktop Tauri compile check
+        run: cargo check --manifest-path desktop/Cargo.toml
+
+      - name: Desktop frontend build
+        working-directory: desktop
+        run: npm ci && npm run build
 
       - name: Desktop updater tests
         run: node --test desktop/tests/*.test.mjs
