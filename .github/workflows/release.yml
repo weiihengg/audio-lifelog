@@ -130,6 +130,21 @@ jobs:
           print("APK SHA-256:", manifest[rc.APK_SHA256_FIELD])
           PY
 
+      - name: Smoke-test signed Android APK
+        env:
+          VERSION_CODE: ${{ needs.version.outputs.version_code }}
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose build/release/lifelog-release.apk
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          manifest = json.loads(Path("build/release/version.json").read_text(encoding="utf-8"))
+          assert manifest["versionCode"] == int(os.environ["VERSION_CODE"]), manifest
+          print("Verified APK signature and version.json:", manifest["versionCode"])
+          PY
+
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -182,6 +197,39 @@ jobs:
       - name: Build unsigned desktop installer
         working-directory: desktop
         run: npm run tauri -- build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      - name: Smoke-test macOS .dmg bundle
+        if: matrix.platform == 'macos-latest'
+        run: |
+          DMG=$(ls desktop/target/*/release/bundle/dmg/*.dmg | head -n 1)
+          test -s "$DMG"
+          MOUNT_DIR=$(mktemp -d)
+          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MOUNT_DIR"
+          trap 'hdiutil detach "$MOUNT_DIR" -force || true' EXIT
+          APP=$(find "$MOUNT_DIR" -maxdepth 1 -name "*.app" | head -n 1)
+          test -d "$APP"
+          BIN=$(find "$APP/Contents/MacOS" -type f -perm +111 | head -n 1)
+          test -s "$BIN"
+          file "$BIN"
+          lipo -archs "$BIN"
+
+      - name: Smoke-test Windows .exe installer
+        if: matrix.platform == 'windows-latest'
+        shell: bash
+        run: |
+          EXE=$(ls desktop/target/*/release/bundle/nsis/*.exe | head -n 1)
+          test -s "$EXE"
+          python - <<'PY'
+          import glob
+          exe = glob.glob("desktop/target/*/release/bundle/nsis/*.exe")[0]
+          with open(exe, "rb") as f:
+              header = f.read(2)
+              f.seek(0, 2)
+              size = f.tell()
+          assert header == b"MZ", f"Invalid PE header: {header!r}"
+          assert size > 1_000_000, f"Installer unexpectedly small: {size}"
+          print(f"Verified Windows NSIS installer: {exe} ({size} bytes)")
+          PY
 
       - name: Upload desktop installer
         uses: actions/upload-artifact@v4

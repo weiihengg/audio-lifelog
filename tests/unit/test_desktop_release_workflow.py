@@ -60,6 +60,24 @@ class TestDesktopReleaseWorkflow(unittest.TestCase):
             os.path.isfile(os.path.join(REPO_ROOT, "desktop", "src-tauri", "icons", "icon.ico"))
         )
 
+    def test_gate_and_ci_enforce_compile_and_dry_run_packaging(self):
+        gate_path = os.path.join(REPO_ROOT, ".github", "workflows", "test-gate.yml")
+        ci_path = os.path.join(REPO_ROOT, ".github", "workflows", "ci.yml")
+        with open(gate_path, "r", encoding="utf-8") as handle:
+            gate_raw = handle.read()
+        with open(ci_path, "r", encoding="utf-8") as handle:
+            ci_doc = yaml.safe_load(handle)
+
+        self.assertIn("cargo check --manifest-path desktop/Cargo.toml", gate_raw)
+        self.assertIn("npm run build", gate_raw)
+        self.assertIn("./gradlew assembleRelease", gate_raw)
+        self.assertIn("desktop-package-dry-run", ci_doc["jobs"])
+
+    def test_release_workflow_runs_post_build_artifact_smoke_tests(self):
+        self.assertIn("apksigner", self.raw_workflow)
+        self.assertIn("hdiutil attach", self.raw_workflow)
+        self.assertIn('header == b"MZ"', self.raw_workflow)
+
 
 if __name__ == "__main__":
     unittest.main()
