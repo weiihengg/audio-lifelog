@@ -170,7 +170,7 @@ jobs:
       matrix:
         include:
           # Intel runner cross-compiles aarch64; macos-latest arm64 pool is capacity-constrained (issue #104).
-          - platform: macos-14
+          - platform: macos-15-intel
             target: aarch64-apple-darwin
             bundles: dmg
             artifact_path: desktop/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
@@ -210,7 +210,7 @@ jobs:
         run: npm run tauri -- build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
 
       - name: Smoke-test macOS .dmg bundle
-        if: matrix.platform == 'macos-14'
+        if: matrix.platform == 'macos-15-intel'
         run: |
           DMG=$(ls desktop/target/*/release/bundle/dmg/*.dmg | head -n 1)
           test -s "$DMG"
