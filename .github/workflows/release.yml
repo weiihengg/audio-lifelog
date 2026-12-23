@@ -12,6 +12,7 @@ on:
   push:
     branches:
       - main
+      - beta
   workflow_dispatch:
 
 permissions:
@@ -29,12 +30,15 @@ jobs:
   version:
     name: Compute release version
     needs: gate
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
       version_code: ${{ steps.version.outputs.version_code }}
       tag: ${{ steps.version.outputs.tag }}
+      channel: ${{ steps.version.outputs.channel }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      make_latest: ${{ steps.version.outputs.make_latest }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -43,6 +47,7 @@ jobs:
         id: version
         env:
           RUN_NUMBER: ${{ github.run_number }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import os
@@ -50,9 +55,14 @@ jobs:
           from release import release_contract as rc
           try:
               run = int(os.environ["RUN_NUMBER"])
-              print("version=%s" % rc.build_version(run))
+              channel = "beta" if os.environ.get("REF_NAME") == "beta" else "stable"
+              is_beta = channel == "beta"
+              print("version=%s" % rc.build_version(run, channel=channel))
               print("version_code=%d" % rc.build_version_code(run))
-              print("tag=%s" % rc.build_tag(run))
+              print("tag=%s" % rc.build_tag(run, channel=channel))
+              print("channel=%s" % channel)
+              print("prerelease=%s" % ("true" if is_beta else "false"))
+              print("make_latest=%s" % ("false" if is_beta else "true"))
           except (rc.ReleaseContractError, ValueError) as exc:
               print("::error::Invalid release version input: %s" % exc, file=sys.stderr)
               sys.exit(1)
@@ -283,6 +293,7 @@ jobs:
           name: Audio-Lifelog ${{ needs.version.outputs.version }}
           target_commitish: ${{ github.sha }}
           body_path: release-notes.md
-          make_latest: true
+          prerelease: ${{ needs.version.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.version.outputs.make_latest }}
           overwrite_files: true
           files: dist/*
