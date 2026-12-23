@@ -38,7 +38,7 @@ CONTRACT_JSON_PATH = ROOT / "release" / "release-contract.json"
 ANDROID_CONTRACT_PATH = (
     ROOT / "android" / "app" / "src" / "main" / "assets" / "release-contract.json"
 )
-ADR_PATH = ROOT / "docs" / "adr" / "0011-unified-auto-release.md"
+ADR_PATH = ROOT / ".docs" / "adr" / "0011-unified-auto-release.md"
 
 SECRET_NAMES = {
     "LIFELOG_KEYSTORE_BASE64",

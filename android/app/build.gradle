@@ -3,7 +3,7 @@ plugins {
 }
 
 // The release workflow injects one version per merge to main; see
-// .github/workflows/release.yml and docs/adr/0011-unified-auto-release.md.
+// .github/workflows/release.yml and .docs/adr/0011-unified-auto-release.md.
 // The defaults only apply to local builds. CI always passes a versionCode of
 // 100000 + github.run_number, which is above every previously published code.
 def defaultVersionCode = 1

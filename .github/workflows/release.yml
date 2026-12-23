@@ -5,7 +5,7 @@
 # installers, and publishes a single GitHub Release (e.g. v0.0.42) marked
 # "latest". Both the Android updater (`releases/latest`) and the desktop updater
 # resolve that release. No version is committed: the tag is the source of truth
-# and is injected into the build files. See docs/adr/0011-unified-auto-release.md.
+# and is injected into the build files. See .docs/adr/0011-unified-auto-release.md.
 name: Release
 
 on:

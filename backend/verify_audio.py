@@ -11,7 +11,7 @@
 # A model_factory seam lets tests observe the exact constructor and transcribe
 # arguments without mocking a private method. The ffprobe seam is at the data
 # source (an Adapter returning ffprobe JSON), so malformed evidence is
-# testable without a binary. See docs/adr/0001-transcription-verifier-seams.md.
+# testable without a binary. See .docs/adr/0001-transcription-verifier-seams.md.
 
 from __future__ import annotations
 
@@ -167,7 +167,7 @@ def parse_opus_input_rate(extradata: Optional[str]) -> int:
     This Module depends on ffprobe's two-space hex-dump layout. An absent or
     unrecognisable OpusHead is an unknown layout, not a zero rate: it raises
     AudioProbeError so the report fails loudly rather than looking clean but
-    wrong. See docs/adr/0001-transcription-verifier-seams.md.
+    wrong. See .docs/adr/0001-transcription-verifier-seams.md.
     """
     if not extradata:
         raise AudioProbeError("OpusHead extradata missing from ffprobe output")

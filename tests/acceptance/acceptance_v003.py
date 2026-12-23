@@ -192,7 +192,7 @@ NON_GOALS = [
         "item": "Boot-time auto-restore / re-arm after reboot or force-stop",
         "policy": "Explicit non-goal per BuildPlan/INTENT.md (PR #29 closed; Android 14+ forbids BOOT_COMPLETED microphone foreground service launch).",
         "markers": [
-            ("contains", "NO Boot-Time Auto-Restore :: docs/build-plan/INTENT.md"),
+            ("contains", "NO Boot-Time Auto-Restore :: .docs/build-plan/INTENT.md"),
             ("absent", "BOOT_COMPLETED :: app/src/main/AndroidManifest.xml"),
         ],
     }
