@@ -48,7 +48,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
+          # Intel runner cross-compiles aarch64; macos-latest arm64 pool is capacity-constrained (issue #104).
+          - platform: macos-14
             target: aarch64-apple-darwin
             bundles: dmg
           - platform: windows-latest

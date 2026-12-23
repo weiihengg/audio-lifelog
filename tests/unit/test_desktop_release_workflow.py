@@ -33,7 +33,7 @@ class TestDesktopReleaseWorkflow(unittest.TestCase):
         self.assertEqual(
             targets,
             {
-                ("macos-latest", "aarch64-apple-darwin", "dmg"),
+                ("macos-14", "aarch64-apple-darwin", "dmg"),
                 ("windows-latest", "x86_64-pc-windows-msvc", "nsis"),
             },
         )
