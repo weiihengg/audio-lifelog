@@ -69,5 +69,8 @@ jobs:
       - name: Desktop Tauri compile check
         run: cargo check --manifest-path desktop/Cargo.toml
 
+      - name: Desktop Rust clippy
+        run: cargo clippy --manifest-path desktop/Cargo.toml --all-targets -- -D warnings
+
       - name: Desktop updater tests
         run: node --test desktop/tests/*.test.mjs

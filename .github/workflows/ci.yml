@@ -7,6 +7,16 @@ permissions:
   contents: read
 
 jobs:
+  enforce-beta-promotion:
+    name: Enforce beta -> main branch policy
+    if: github.base_ref == 'main' && github.head_ref != 'beta'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject direct PR to main
+        run: |
+          echo "::error::PRs to 'main' must come from 'beta' (ADR 0012). Retarget this PR to 'beta'."
+          exit 1
+
   gate:
     name: Test gate
     uses: ./.github/workflows/test-gate.yml
@@ -38,7 +48,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
+          # Intel runner cross-compiles aarch64; macos-latest arm64 pool is capacity-constrained (issue #104).
+          - platform: macos-15-intel
             target: aarch64-apple-darwin
             bundles: dmg
           - platform: windows-latest

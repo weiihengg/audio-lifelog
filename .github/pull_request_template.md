@@ -1,7 +1,7 @@
 <!--
 PR title format: <type>(<scope>): <concise imperative summary>
 Base branch: default `beta` for all feature/fix/ticket PRs. `main` accepts promotions ONLY from `beta` (ADR 0012).
-See .agents/rules/AGENTS.md and docs/standards/CODE_STANDARDS.md.
+See .agents/rules/AGENTS.md and .docs/standards/CODE_STANDARDS.md.
 -->
 
 ### What changed
@@ -15,7 +15,7 @@ See .agents/rules/AGENTS.md and docs/standards/CODE_STANDARDS.md.
   - Coverage (`>= 80%` line coverage for core suites): 
 
 ### UI/UX & Click-through simulation
-- Walkthrough verifying `docs/build-plan/intents/INTENT_UI_UX.md` ("Quiet Instrument", trust badge, minimal onboarding, zero clutter), or `NOT EXECUTED (OS/hardware gap)` / `N/A — no UI change`.
+- Walkthrough verifying `.docs/build-plan/intents/INTENT_UI_UX.md` ("Quiet Instrument", trust badge, minimal onboarding, zero clutter), or `NOT EXECUTED (OS/hardware gap)` / `N/A — no UI change`.
 
 ### Personas and situations tested — and why this proves it works
 | Persona / Situation | Exercised | Observed Result | Why it gives confidence |

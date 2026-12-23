@@ -67,10 +67,7 @@ pub fn load_or_create_tls_identity(
     }
 
     let certified = generate_simple_self_signed(hosts).map_err(|e| {
-        std::io::Error::new(
-            std::io::ErrorKind::Other,
-            format!("failed to generate self-signed certificate: {e}"),
-        )
+        std::io::Error::other(format!("failed to generate self-signed certificate: {e}"))
     })?;
     let cert_pem = certified.cert.pem();
     let key_pem = certified.key_pair.serialize_pem();
@@ -107,6 +104,8 @@ pub fn load_or_create_tls_identity(
 pub fn rustls_server_config(
     identity: &TlsIdentity,
 ) -> std::io::Result<Arc<rustls::ServerConfig>> {
+    // shortcut: ring provider lacks post-quantum support; swap when migrating to aws-lc-rs.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     let mut cert_reader = Cursor::new(identity.cert_pem.as_bytes());

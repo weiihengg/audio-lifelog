@@ -11,7 +11,7 @@ No cloud account, analytics, telemetry, API key or external service is used.
 The token is local pre-shared configuration (``LIFELOG_TOKEN``) and the only
 outbound network behaviour is the local service advertisement.
 
-Public seams (see docs/adr/0002-ingestion-receiver-seams.md):
+Public seams (see .docs/adr/0002-ingestion-receiver-seams.md):
   * ``create_app(config, runner=..., registrar=...)`` -- the HTTP seam, tested
     with Starlette's TestClient; ``runner`` and ``registrar`` are injectable.
   * ``VerificationRunner.run(session_id, audio_path, digest)`` -- the dispatch

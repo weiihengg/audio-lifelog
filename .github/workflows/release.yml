@@ -5,13 +5,14 @@
 # installers, and publishes a single GitHub Release (e.g. v0.0.42) marked
 # "latest". Both the Android updater (`releases/latest`) and the desktop updater
 # resolve that release. No version is committed: the tag is the source of truth
-# and is injected into the build files. See docs/adr/0011-unified-auto-release.md.
+# and is injected into the build files. See .docs/adr/0011-unified-auto-release.md.
 name: Release
 
 on:
   push:
     branches:
       - main
+      - beta
   workflow_dispatch:
 
 permissions:
@@ -29,12 +30,15 @@ jobs:
   version:
     name: Compute release version
     needs: gate
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
       version_code: ${{ steps.version.outputs.version_code }}
       tag: ${{ steps.version.outputs.tag }}
+      channel: ${{ steps.version.outputs.channel }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      make_latest: ${{ steps.version.outputs.make_latest }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -43,6 +47,7 @@ jobs:
         id: version
         env:
           RUN_NUMBER: ${{ github.run_number }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import os
@@ -50,9 +55,14 @@ jobs:
           from release import release_contract as rc
           try:
               run = int(os.environ["RUN_NUMBER"])
-              print("version=%s" % rc.build_version(run))
+              channel = "beta" if os.environ.get("REF_NAME") == "beta" else "stable"
+              is_beta = channel == "beta"
+              print("version=%s" % rc.build_version(run, channel=channel))
               print("version_code=%d" % rc.build_version_code(run))
-              print("tag=%s" % rc.build_tag(run))
+              print("tag=%s" % rc.build_tag(run, channel=channel))
+              print("channel=%s" % channel)
+              print("prerelease=%s" % ("true" if is_beta else "false"))
+              print("make_latest=%s" % ("false" if is_beta else "true"))
           except (rc.ReleaseContractError, ValueError) as exc:
               print("::error::Invalid release version input: %s" % exc, file=sys.stderr)
               sys.exit(1)
@@ -159,7 +169,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
+          # Intel runner cross-compiles aarch64; macos-latest arm64 pool is capacity-constrained (issue #104).
+          - platform: macos-15-intel
             target: aarch64-apple-darwin
             bundles: dmg
             artifact_path: desktop/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
@@ -199,7 +210,7 @@ jobs:
         run: npm run tauri -- build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
 
       - name: Smoke-test macOS .dmg bundle
-        if: matrix.platform == 'macos-latest'
+        if: matrix.platform == 'macos-15-intel'
         run: |
           DMG=$(ls desktop/target/*/release/bundle/dmg/*.dmg | head -n 1)
           test -s "$DMG"
@@ -211,7 +222,11 @@ jobs:
           BIN=$(find "$APP/Contents/MacOS" -type f -perm +111 | head -n 1)
           test -s "$BIN"
           file "$BIN"
-          lipo -archs "$BIN"
+          ARCHS=$(lipo -archs "$BIN")
+          echo "Architectures: $ARCHS"
+          echo "$ARCHS" | grep -qw "arm64"
+          test -f "$APP/Contents/Resources/verify_audio.py"
+          echo "Verified bundled verify_audio.py inside .app bundle"
 
       - name: Smoke-test Windows .exe installer
         if: matrix.platform == 'windows-latest'
@@ -279,6 +294,7 @@ jobs:
           name: Audio-Lifelog ${{ needs.version.outputs.version }}
           target_commitish: ${{ github.sha }}
           body_path: release-notes.md
-          make_latest: true
+          prerelease: ${{ needs.version.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.version.outputs.make_latest }}
           overwrite_files: true
           files: dist/*

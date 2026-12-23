@@ -38,7 +38,7 @@ CONTRACT_JSON_PATH = ROOT / "release" / "release-contract.json"
 ANDROID_CONTRACT_PATH = (
     ROOT / "android" / "app" / "src" / "main" / "assets" / "release-contract.json"
 )
-ADR_PATH = ROOT / "docs" / "adr" / "0011-unified-auto-release.md"
+ADR_PATH = ROOT / ".docs" / "adr" / "0011-unified-auto-release.md"
 
 SECRET_NAMES = {
     "LIFELOG_KEYSTORE_BASE64",
@@ -79,7 +79,9 @@ class ReleaseTriggerTests(unittest.TestCase):
     def test_releases_on_push_to_main_and_manual_dispatch(self):
         triggers = triggers_of(self.doc)
         push = triggers.get("push") or {}
-        self.assertIn("main", push.get("branches") or [])
+        branches = push.get("branches") or []
+        self.assertIn("main", branches)
+        self.assertIn("beta", branches)
         self.assertIn("workflow_dispatch", triggers)
 
     def test_gate_is_a_required_dependency_of_every_build(self):
@@ -134,7 +136,10 @@ class ReleaseTriggerTests(unittest.TestCase):
         with_block = publishes[0].get("with") or {}
         self.assertEqual(with_block.get("tag_name"), "${{ needs.version.outputs.tag }}")
         self.assertEqual(with_block.get("body_path"), "release-notes.md")
-        self.assertTrue(with_block.get("make_latest") is True)
+        self.assertEqual(
+            with_block.get("prerelease"), "${{ needs.version.outputs.prerelease == 'true' }}"
+        )
+        self.assertEqual(with_block.get("make_latest"), "${{ needs.version.outputs.make_latest }}")
         self.assertTrue(with_block.get("overwrite_files") is True)
         self.assertIn("dist/*", str(with_block.get("files", "")))
         self.assertNotIn("generate_release_notes", self.raw)
@@ -178,6 +183,8 @@ class GateWorkflowTests(unittest.TestCase):
         self.assertIn("pull_request", triggers_of(doc))
         gate = (doc.get("jobs") or {}).get("gate") or {}
         self.assertEqual(gate.get("uses"), "./.github/workflows/test-gate.yml")
+        guard = (doc.get("jobs") or {}).get("enforce-beta-promotion") or {}
+        self.assertEqual(guard.get("if"), "github.base_ref == 'main' && github.head_ref != 'beta'")
 
 
 class SecretHygieneTests(unittest.TestCase):
@@ -225,11 +232,15 @@ class ContractTests(unittest.TestCase):
     def test_version_mapping_is_monotonic_and_validated(self):
         self.assertEqual(rc.build_version(42), "0.0.42")
         self.assertEqual(rc.build_tag(42), "v0.0.42")
+        self.assertEqual(rc.build_version(42, channel="beta"), "0.0.42-beta.1")
+        self.assertEqual(rc.build_tag(42, channel="beta"), "v0.0.42-beta.1")
         self.assertEqual(rc.build_version_code(42), 100042)
         self.assertGreater(rc.build_version_code(2), rc.build_version_code(1))
         for bad in (0, -1, "42", None, True):
             with self.assertRaises(rc.ReleaseContractError):
                 rc.build_version(bad)
+        with self.assertRaises(rc.ReleaseContractError):
+            rc.build_version(42, channel="nightly")
 
     def test_manifest_is_generated_from_real_apk_bytes(self):
         payload = b"unified-release deterministic digest fixture"
