@@ -127,9 +127,125 @@ pub struct VerifyAudioCliRunner {
     pub script_path: PathBuf,
 }
 
+/// Resolve the bundled `verify_audio.py` script inside the packaged app's resource directory.
+/// Fails loudly with the searched path if the resource is missing.
+pub fn resolve_verify_audio_script(resource_dir: &Path) -> Result<PathBuf, String> {
+    let direct = resource_dir.join("verify_audio.py");
+    if direct.is_file() {
+        return Ok(direct);
+    }
+    Err(format!(
+        "Bundled verify_audio.py was not found in resource directory (checked {})",
+        direct.display()
+    ))
+}
+
+/// Ordered candidate Python interpreter paths/names for the current OS.
+pub fn python_candidates() -> Vec<&'static str> {
+    #[cfg(target_os = "macos")]
+    {
+        vec![
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3",
+            "/usr/bin/python3",
+            "python3",
+        ]
+    }
+    #[cfg(target_os = "windows")]
+    {
+        vec!["python", "py", "python3"]
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        vec!["/usr/bin/python3", "/usr/local/bin/python3", "python3"]
+    }
+}
+
+/// Build a `PATH` string that prepends common Homebrew/local tool directories on Unix
+/// so Finder-launched macOS `.app` bundles can locate `ffprobe` and `python3`.
+pub fn build_enriched_path(current: Option<&str>) -> String {
+    #[cfg(unix)]
+    {
+        let mut parts: Vec<String> = Vec::new();
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+            if !parts.iter().any(|p| p == dir) {
+                parts.push(dir.to_string());
+            }
+        }
+        if let Some(existing) = current {
+            for entry in existing.split(':').filter(|s| !s.is_empty()) {
+                if !parts.iter().any(|p| p == entry) {
+                    parts.push(entry.to_string());
+                }
+            }
+        }
+        parts.join(":")
+    }
+    #[cfg(windows)]
+    {
+        current.unwrap_or_default().to_string()
+    }
+}
+
+fn candidate_exists_and_runs(bin: &str, path_env: &str) -> bool {
+    let candidate_path = Path::new(bin);
+    if candidate_path.is_absolute() && !candidate_path.is_file() {
+        return false;
+    }
+    Command::new(bin)
+        .env("PATH", path_env)
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// Resolve a working Python executable from an optional user override, `PYTHON_BIN`,
+/// or OS-specific defaults.
+pub fn resolve_python_bin(override_bin: Option<&str>) -> Result<String, String> {
+    let current_path = std::env::var("PATH").ok();
+    let enriched = build_enriched_path(current_path.as_deref());
+
+    if let Some(explicit) = override_bin.map(str::trim).filter(|s| !s.is_empty()) {
+        if candidate_exists_and_runs(explicit, &enriched) {
+            return Ok(explicit.to_string());
+        }
+        return Err(format!(
+            "Configured Python interpreter '{explicit}' is not runnable"
+        ));
+    }
+
+    if let Ok(env_bin) = std::env::var("PYTHON_BIN") {
+        let trimmed = env_bin.trim();
+        if !trimmed.is_empty() {
+            if candidate_exists_and_runs(trimmed, &enriched) {
+                return Ok(trimmed.to_string());
+            }
+            return Err(format!(
+                "PYTHON_BIN interpreter '{trimmed}' is not runnable"
+            ));
+        }
+    }
+
+    let candidates = python_candidates();
+    for candidate in &candidates {
+        if candidate_exists_and_runs(candidate, &enriched) {
+            return Ok((*candidate).to_string());
+        }
+    }
+
+    Err(format!(
+        "No working Python 3 interpreter found (tried: {}). Install Python 3 with faster-whisper and ffprobe, or set PYTHON_BIN.",
+        candidates.join(", ")
+    ))
+}
+
 impl TranscriberRunner for VerifyAudioCliRunner {
     fn transcribe(&self, audio_path: &Path) -> Result<String, String> {
+        let current_path = std::env::var("PATH").ok();
+        let enriched_path = build_enriched_path(current_path.as_deref());
         let output = Command::new(&self.python_bin)
+            .env("PATH", &enriched_path)
             .arg(&self.script_path)
             .arg("--json")
             .arg(audio_path)
@@ -255,5 +371,40 @@ mod tests {
         let err = fail_runner.transcribe(&audio_file).unwrap_err();
         assert!(err.contains("code 3"));
         assert!(err.contains("bad audio"));
+    }
+
+    #[test]
+    fn resolve_verify_audio_script_finds_bundled_file_and_fails_loudly_when_missing() {
+        let dir = TempDir::new().unwrap();
+        let err = resolve_verify_audio_script(dir.path()).unwrap_err();
+        assert!(err.contains("verify_audio.py"));
+
+        let script = dir.path().join("verify_audio.py");
+        std::fs::write(&script, "print('ok')\n").unwrap();
+        assert_eq!(resolve_verify_audio_script(dir.path()).unwrap(), script);
+    }
+
+    #[test]
+    fn build_enriched_path_prepends_homebrew_dirs_without_duplicates() {
+        let enriched = build_enriched_path(Some("/usr/bin:/bin:/opt/homebrew/bin"));
+        #[cfg(unix)]
+        {
+            assert!(enriched.starts_with("/opt/homebrew/bin:/usr/local/bin:"));
+            assert_eq!(enriched.matches("/opt/homebrew/bin").count(), 1);
+            assert!(enriched.contains("/usr/bin"));
+        }
+        #[cfg(windows)]
+        {
+            assert_eq!(enriched, "/usr/bin:/bin:/opt/homebrew/bin");
+        }
+    }
+
+    #[test]
+    fn resolve_python_bin_validates_explicit_override_and_finds_default() {
+        let err = resolve_python_bin(Some("/nonexistent/audio-lifelog-python-bin")).unwrap_err();
+        assert!(err.contains("not runnable"));
+
+        let detected = resolve_python_bin(None).unwrap();
+        assert!(!detected.is_empty());
     }
 }

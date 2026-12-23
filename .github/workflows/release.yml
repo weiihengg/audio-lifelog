@@ -211,7 +211,11 @@ jobs:
           BIN=$(find "$APP/Contents/MacOS" -type f -perm +111 | head -n 1)
           test -s "$BIN"
           file "$BIN"
-          lipo -archs "$BIN"
+          ARCHS=$(lipo -archs "$BIN")
+          echo "Architectures: $ARCHS"
+          echo "$ARCHS" | grep -qw "arm64"
+          test -f "$APP/Contents/Resources/verify_audio.py"
+          echo "Verified bundled verify_audio.py inside .app bundle"
 
       - name: Smoke-test Windows .exe installer
         if: matrix.platform == 'windows-latest'

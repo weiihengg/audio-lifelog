@@ -65,12 +65,17 @@ async function refreshSessions() {
       procBtn.className = "btn small secondary";
       procBtn.textContent = session.stage === "Processing" ? "Retry Process" : "Process";
       procBtn.addEventListener("click", async () => {
+        const errEl = document.getElementById("session-error");
+        errEl.hidden = true;
+        errEl.textContent = "";
         procBtn.disabled = true;
         procBtn.textContent = "Processing…";
         try {
           await invoke("process_session_command", { sessionId: session.session_id });
         } catch (err) {
-          console.error("Processing failed:", err);
+          const msg = err instanceof Error ? err.message : String(err);
+          errEl.textContent = `Processing failed for ${session.session_id}: ${msg}`;
+          errEl.hidden = false;
         } finally {
           await refreshSessions();
         }
