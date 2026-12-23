@@ -1,6 +1,6 @@
 # ADR 0011 — Unified automatic release per merge to main
 
-**Status:** Accepted. Supersedes ADR 0007's rolling `latest-main` release model.
+**Status:** Accepted. Supersedes ADR 0007's rolling `latest-main` release model. Superseded by ADR 0012's two-channel `beta` → `main` SemVer release model.
 **Scope:** `.github/workflows/release.yml`, `.github/workflows/ci.yml`,
 `.github/workflows/test-gate.yml`, `android/app/build.gradle`,
 `release/release_contract.py`, `release/set_version.py`, the Android updater

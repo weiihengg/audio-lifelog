@@ -1,5 +1,7 @@
 # Feature Intent: CI Quality Gate & GitHub Self-Update Distribution
 
+> **Note:** Superseded in release mechanics by [ADR 0012](../../adr/0012-beta-to-main-semver-and-build-standard.md) (two-channel `beta` → `main` SemVer releases, Apple Silicon-only `aarch64-apple-darwin`, in-repo `Casks/`, detached Homebrew updater, no `tauri-plugin-updater` / `latest.json`, Android R8 shrinking, and CI lint/packaging gates). Retained below as original feature intent.
+
 ## 1. Purpose
 Eliminate manual ADB/APK uninstall-reinstall cycles during real-world field testing while ensuring that only builds passing all automated checks are distributed to the user's phone.
 

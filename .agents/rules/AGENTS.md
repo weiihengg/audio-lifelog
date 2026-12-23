@@ -23,8 +23,8 @@ is committed and opened as a pull request. When the work is complete and verifie
 3. Commit on the current work branch with a clear message that matches the repo style
    (`<type>(<scope>): <summary>`).
 4. Push the branch to `origin` (`github.com/weiihengg/audio-lifelog`).
-5. Open a pull request against the correct base branch — default `main`, or the
-   `integration/*` / `ticket/*` branch the work belongs to.
+5. Open a pull request against the correct base branch — default **`beta`** for all feature,
+   fix, and ticket work; **`main`** accepts promotion PRs **only from `beta`** (see ADR 0012).
 6. Return the **PR URL** to the user.
 
 Do not leave finished work uncommitted. Do not commit or open a PR for half-finished work. If you
@@ -111,19 +111,21 @@ Suggested personas for this project (adapt per change):
 
 Run **all** of the project's real CI gates before committing or opening a PR (not just the module you touched):
 
-- **Android:** `cd android && ./gradlew clean testDebugUnitTest assembleDebug` (plus `assembleRelease` in CI to catch ProGuard/R8 shrinking issues).
-- **Python / backend / release contract:** `python3 -m unittest discover -s tests -v` (plus any
+- **Android:** `cd android && ./gradlew clean lintDebug testDebugUnitTest assembleDebug` (plus `assembleRelease` with `minifyEnabled true` and `shrinkResources true` to catch ProGuard/R8 shrinking issues; validate shrunk APKs on-device from `beta` before promoting to `main`).
+- **Python / backend / release contract:** `ruff check backend release tests` and `python3 -m unittest discover -s tests -v` (plus any
   relevant `scripts/acceptance-*.sh` or `tests/acceptance_*.py` suites).
-- **Desktop / Rust:** `cargo test --manifest-path desktop/Cargo.toml -p workstation-core`, `cargo check --manifest-path desktop/Cargo.toml`, and `cd desktop && npm run build` + `node --test desktop/tests/*.test.mjs`.
+- **Desktop / Rust:** `cargo test --manifest-path desktop/Cargo.toml -p workstation-core`, `cargo check --manifest-path desktop/Cargo.toml`, `cargo clippy --manifest-path desktop/Cargo.toml --all-targets -- -D warnings`, and `cd desktop && npm run build` + `node --test desktop/tests/*.test.mjs`.
 - **Build-Minimum / No-Bloat Rule:**
   - Build the minimum needed to get the job done cleanly—never add heavy bundled runtimes (e.g. embedded Python/ML sidecars), unused dependencies, or unnecessary bloat to the app or installers. Justify any new dependency or bundle size increase in the PR.
 - **Packaging & Runtime Invariants (Desktop & Mobile):**
-  - Target `universal-apple-darwin` on macOS so both Apple Silicon and Intel Macs are supported.
-  - Never rely on `CARGO_MANIFEST_DIR`, repo-relative `../../` paths, or developer `PATH` in packaged runtime code; bundle runtime scripts via `tauri.conf.json` `bundle.resources` and resolve them via `app.path().resource_dir()`.
-  - Account for OS environment differences when invoking external tools (`python3` vs `python`/`py` on Windows; Finder-launched `.app` bundles omitting Homebrew/venv `PATH` on macOS) and surface spawn/runtime errors in the UI rather than failing silently.
-  - Never merge placeholder assets (e.g. tiny/missing `.icns`/`.ico`/`.png` icons, all-zero updater keys) into `main`.
-  - Keep unsigned/un-notarized desktop builds as `prerelease` (do not promote to `releases/latest` / `make_latest: true`) until Apple Developer ID + Windows Authenticode signing and post-build smoke tests pass.
-- **Lint / format:** whatever the repo configures (e.g. `ruff`, Android lint). Do not skip.
+  - Target `aarch64-apple-darwin` (Apple Silicon only) on macOS; maintain Homebrew casks in `Casks/` (`audio-lifelog.rb` for Stable, `audio-lifelog@beta.rb` for Beta).
+  - Desktop updates offer a Stable / Beta channel switcher in the UI; Homebrew upgrades run via a **detached helper** after the app quits (`/opt/homebrew/bin/brew upgrade --cask` + relaunch), falling back to opening the downloaded `.dmg` if Homebrew is absent.
+  - Never rely on `CARGO_MANIFEST_DIR`, repo-relative `../../` paths, or developer `PATH` in packaged runtime code; bundle lightweight runtime scripts (e.g. `backend/verify_audio.py`) via `tauri.conf.json` `bundle.resources` and resolve them via `app.path().resource_dir()`.
+  - Account for OS environment differences when invoking external tools (`python3` vs `python`/`py` on Windows; Finder-launched `.app` bundles omitting Homebrew/venv `PATH` on macOS; allow an optional user override) and surface spawn/runtime errors in the UI rather than failing silently.
+  - Never merge placeholder assets (e.g. tiny/missing `.icns`/`.ico`/`.png` icons, unused updater plugins, or all-zero updater keys). Enforce this via the CI packaging sanity check.
+  - **Two-channel promotion (ADR 0012):** `beta` publishes **Beta Releases** (`vX.Y.Z-beta.N`, `prerelease: true`, `make_latest: false`); only `beta` promotes into `main`, which publishes **Stable Releases** (`vX.Y.Z`, `prerelease: false`, `make_latest: true`). Android keeps `versionCode = 100000 + github.run_number` across both channels.
+- **Lint / format:** enforce `lintDebug`, `cargo clippy --all-targets -- -D warnings`, `ruff check`, and the packaging sanity check in `test-gate.yml`. Do not skip.
+- **Coverage:** target `>= 80%` line coverage in CI for core unit-test suites alongside seam/contract tests.
 - **CI workflow parity:** whenever you move directories, rename packages, or change
   `Cargo.toml` workspace members, Gradle paths, or test entrypoints, check `.github/workflows/*.yml`
   and run the exact workflow commands locally so CI cannot break on stale names or paths.
@@ -133,7 +135,7 @@ Follow the on-host build notes in the repo `README.md` (JDK 17, Android SDK 34, 
 
 ## 6. General
 
-- Follow existing code conventions and keep diffs focused.
+- Follow [docs/standards/CODE_STANDARDS.md](../../docs/standards/CODE_STANDARDS.md) (fail-loud errors, no `unwrap()` in non-test Rust, atomic writes, offline seam tests, security/privacy checklist) and keep diffs focused.
 - Never commit secrets, keys, keystores, or generated build output.
 - If instructions conflict, the most recent explicit user request wins; otherwise this file is
   the source of truth for the commit → PR workflow.

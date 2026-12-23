@@ -71,3 +71,17 @@ _Avoid_: Skin, dark theme, styling
 **Tactile Engine**:
 The linear resonant actuator haptic subsystem that synthesizes crisp mechanical clicks, ticks, and escalating waveforms across state transitions and UI controls.
 _Avoid_: Buzzer, vibrator, vibration profile
+
+## Release & Distribution
+
+**Stable Release**:
+The standard production release published from the promoted mainline, recommended for everyday use and offered as the default download.
+_Avoid_: Latest-main, standard build, final release
+
+**Beta Release**:
+The pre-release published ahead of Stable Release so testers and opt-in users can validate upcoming changes before promotion.
+_Avoid_: Nightly, preview build, dev release
+
+**Promotion**:
+The controlled step of advancing validated work from the beta line into the stable line; work does not enter the stable line directly.
+_Avoid_: Hotfix push, direct release, cherry-pick release

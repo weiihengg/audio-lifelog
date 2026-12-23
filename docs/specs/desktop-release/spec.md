@@ -1,5 +1,7 @@
 # Desktop Release Pipeline, Light Monochrome UI & GitHub Self-Updater Spec
 
+> **Note:** The release branching (`beta` → `main`), SemVer tagging (`vX.Y.Z-beta.N` → `vX.Y.Z`), Homebrew cask distribution, detached updater, and removal of `tauri-plugin-updater` are now governed by [ADR 0012](../../adr/0012-beta-to-main-semver-and-build-standard.md). Where this earlier spec describes ADR 0011 (`main`-only, `v0.0.<run_number>`, registered `tauri-plugin-updater`), ADR 0012 takes precedence.
+
 ## 1. Overview
 Deliver a simple, secret-free GitHub Actions release pipeline for the **Audio-Lifelog Workstation** desktop app (`desktop/`), producing **macOS `.dmg`** (`aarch64-apple-darwin`) and **Windows x64 `.exe`** (`x86_64-pc-windows-msvc`) installers on every push to `main`.
 
