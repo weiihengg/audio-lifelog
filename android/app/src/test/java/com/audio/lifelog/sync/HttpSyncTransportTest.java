@@ -206,6 +206,23 @@ public class HttpSyncTransportTest {
         assertTrue(response.verified());
     }
 
+    @Test
+    public void parsesDesktopReceiverFilesArrayResponseAsVerified() throws Exception {
+        String desktopJson = "{\"status\":\"ok\",\"session_id\":\"" + request.sessionId()
+                + "\",\"files\":["
+                + "{\"filename\":\"" + request.audioFile().getName() + "\",\"sha256\":\""
+                + request.audioSha256() + "\",\"verified\":true},"
+                + "{\"filename\":\"" + request.metadataFile().getName() + "\",\"sha256\":\""
+                + request.metadataSha256() + "\",\"verified\":true}"
+                + "]}";
+        opener.connection.response = desktopJson.getBytes(StandardCharsets.UTF_8);
+
+        UploadResponse response = new HttpSyncTransport(opener, 5000, 5000).upload(request);
+        assertTrue(response.verified());
+        assertEquals(request.audioSha256(), response.sha256());
+        assertEquals(request.metadataSha256(), response.metadataSha256());
+    }
+
     private void assertRejectedBeforeOpen(String host) throws Exception {
         try {
             new HttpSyncTransport(opener, 5000, 5000).upload(requestWithHost(host));

@@ -26,6 +26,13 @@
          feature. The grant comes from the system unknown-app-sources screen. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- API 30+ package visibility: allow resolving an optional external QR scanner app. -->
+    <queries>
+        <intent>
+            <action android:name="com.google.zxing.client.android.SCAN" />
+        </intent>
+    </queries>
+
     <application
         android:name=".LifelogApplication"
         android:allowBackup="false"

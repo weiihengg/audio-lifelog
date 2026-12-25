@@ -63,4 +63,31 @@ public class SettingsQrPairingTest {
         assertEquals("192.168.1.50", after.workstation().host());
         assertEquals("existing-token", after.preSharedToken());
     }
+
+    @Test
+    public void applyingHttpsQrPayloadPersistsCertPinAndPreservesHttpsOnEdit() {
+        String pin = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        SettingsActivity activity = Robolectric.buildActivity(SettingsActivity.class)
+                .create().start().resume().get();
+
+        boolean applied = activity.applyPairingPayload(
+                "{\"url\":\"https://100.64.9.8:8765\",\"token\":\"qr-tok-https\",\"cert_sha256\":\""
+                        + pin + "\"}");
+        assertTrue(applied);
+
+        Settings persisted = new SharedPreferencesSettingsRepository(
+                RuntimeEnvironment.getApplication()).load();
+        assertEquals("https", persisted.workstation().scheme());
+        assertEquals("100.64.9.8", persisted.workstation().host());
+        assertEquals(8765, persisted.workstation().port());
+        assertEquals("qr-tok-https", persisted.preSharedToken());
+        assertEquals(pin, persisted.workstationCertSha256());
+
+        // Editing port after pairing must NOT downgrade https -> http.
+        ((EditText) activity.findViewById(R.id.workstation_port_input)).setText("9000");
+        Settings afterEdit = new SharedPreferencesSettingsRepository(
+                RuntimeEnvironment.getApplication()).load();
+        assertEquals("https", afterEdit.workstation().scheme());
+        assertEquals(9000, afterEdit.workstation().port());
+    }
 }

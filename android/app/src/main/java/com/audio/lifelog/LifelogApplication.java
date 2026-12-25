@@ -4,6 +4,7 @@ import android.app.Application;
 import android.util.Log;
 
 import androidx.work.Configuration;
+import androidx.work.ExistingPeriodicWorkPolicy;
 
 import com.audio.lifelog.offload.NightlyOffloadSetup;
 import com.audio.lifelog.offload.WorkManagerOffloadScheduler;
@@ -19,9 +20,9 @@ public final class LifelogApplication extends Application implements Configurati
     @Override
     public void onCreate() {
         super.onCreate();
-        // Idempotent: KEEP policy never creates a second periodic worker. The worker re-reads
-        // settings on every run, so toggling nightly sync needs no re-install.
-        NightlyOffloadSetup.configure(new WorkManagerOffloadScheduler(this),
+        // Idempotent: KEEP policy never resets or duplicates the periodic worker on cold start.
+        NightlyOffloadSetup.configure(
+                new WorkManagerOffloadScheduler(this, ExistingPeriodicWorkPolicy.KEEP),
                 new SharedPreferencesSettingsRepository(this).load());
     }
 

@@ -84,9 +84,47 @@ public final class LocalHostPolicy {
 
     private static boolean isIpLiteral(String value) {
         if (value.indexOf(':') >= 0) {
-            return value.matches("[0-9a-f:.]+(%[0-9a-z]+)?");
+            return isValidIpv6Literal(value);
         }
-        return value.matches("[0-9]+(\\.[0-9]+){3}");
+        String[] parts = value.split("\\.", -1);
+        if (parts.length != 4) {
+            return false;
+        }
+        for (String part : parts) {
+            if (part.isEmpty() || part.length() > 3) {
+                return false;
+            }
+            for (int i = 0; i < part.length(); i++) {
+                char c = part.charAt(i);
+                if (c < '0' || c > '9') {
+                    return false;
+                }
+            }
+            int octet = Integer.parseInt(part);
+            if (octet < 0 || octet > 255) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isValidIpv6Literal(String value) {
+        if (!value.matches("[0-9a-f:.]+(%[0-9a-z]+)?")) {
+            return false;
+        }
+        int zoneIdx = value.indexOf('%');
+        String core = zoneIdx >= 0 ? value.substring(0, zoneIdx) : value;
+        int doubleColon = core.indexOf("::");
+        if (doubleColon >= 0 && core.indexOf("::", doubleColon + 2) >= 0) {
+            return false;
+        }
+        if (core.startsWith(":") && !core.startsWith("::")) {
+            return false;
+        }
+        if (core.endsWith(":") && !core.endsWith("::")) {
+            return false;
+        }
+        return true;
     }
 
     private static boolean isUniqueLocalIpv6(InetAddress address) {

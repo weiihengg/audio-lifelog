@@ -144,7 +144,7 @@ def packets_from_ffprobe(packet_doc: dict) -> tuple[PacketTiming, ...]:
     which would fabricate gaps in an otherwise contiguous stream.
     """
     packets: list[PacketTiming] = []
-    for entry in packet_doc.get("packets", []):
+    for entry in packet_doc.get("packets") or []:
         if "pts_time" not in entry or "duration_time" not in entry:
             continue
         try:
@@ -350,6 +350,20 @@ class SubprocessFfprobe:
         )
 
 
+def _parse_float_field(value: object, name: str, path: Path) -> float:
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        raise AudioProbeError(f"invalid {name} value {value!r} in {path}") from exc
+
+
+def _parse_int_field(value: object, name: str, path: Path) -> int:
+    try:
+        return int(float(value))  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        raise AudioProbeError(f"invalid {name} value {value!r} in {path}") from exc
+
+
 def probe_audio(path: Path, source: Optional[FfprobeSource] = None) -> AudioProbe:
     audio_file = Path(path)
     if not audio_file.is_file():
@@ -363,11 +377,24 @@ def probe_audio(path: Path, source: Optional[FfprobeSource] = None) -> AudioProb
         raise AudioProbeError(f"no audio stream in {audio_file}")
     stream = audio_streams[0]
     fmt = stream_doc.get("format", {})
-    duration = float(fmt.get("duration") or stream.get("duration") or 0.0)
+    raw_duration = (
+        fmt.get("duration")
+        if fmt.get("duration") not in (None, "", "N/A")
+        else stream.get("duration")
+    )
+    duration = _parse_float_field(
+        raw_duration if raw_duration is not None else 0.0, "duration", audio_file
+    )
     if duration <= 0.0:
         raise AudioProbeError(f"could not read duration of {audio_file}")
     codec = stream.get("codec_name", "unknown")
-    sample_rate = int(float(stream.get("sample_rate", 0) or 0))
+    raw_rate = stream.get("sample_rate")
+    sample_rate = _parse_int_field(
+        raw_rate if raw_rate not in (None, "", "N/A") else 0, "sample_rate", audio_file
+    )
+    channels = _parse_int_field(stream.get("channels", 0) or 0, "channels", audio_file)
+    if channels < 1:
+        raise AudioProbeError(f"invalid channel count {channels} in {audio_file}")
     input_rate = (
         parse_opus_input_rate(stream.get("extradata"))
         if codec == "opus"
@@ -379,7 +406,7 @@ def probe_audio(path: Path, source: Optional[FfprobeSource] = None) -> AudioProb
         container=fmt.get("format_name", "unknown"),
         stream_rate_hz=sample_rate,
         input_rate_hz=input_rate,
-        channels=int(stream.get("channels", 0)),
+        channels=channels,
         duration_seconds=duration,
     )
     return AudioProbe(media=media, packets=packets_from_ffprobe(packet_doc))
@@ -433,11 +460,19 @@ class FasterWhisperBackend:
         self.device = device
         self.compute_type = compute_type
         self._model_factory = model_factory
+        self._cached_model: object | None = None
 
     def transcribe(self, audio_path: Path) -> Transcription:
-        model = self._model_factory(
-            self.model, device=self.device, compute_type=self.compute_type
-        )
+        if self._cached_model is None:
+            try:
+                self._cached_model = self._model_factory(
+                    self.model, device=self.device, compute_type=self.compute_type
+                )
+            except BackendError:
+                raise
+            except Exception as exc:
+                raise BackendError(f"failed to load model '{self.model}': {exc}") from exc
+        model = self._cached_model
         # One binding feeds both the call and the report: they cannot diverge.
         vad_filter = True
         try:
@@ -446,25 +481,27 @@ class FasterWhisperBackend:
                 vad_filter=vad_filter,
                 word_timestamps=True,
             )
+            segments = tuple(
+                Segment(
+                    start=float(s.start),
+                    end=float(s.end),
+                    text=s.text,
+                    words=tuple(
+                        Word(
+                            text=w.word,
+                            start=float(w.start),
+                            end=float(w.end),
+                            probability=float(w.probability),
+                        )
+                        for w in (s.words or [])
+                    ),
+                )
+                for s in raw_segments
+            )
+        except BackendError:
+            raise
         except Exception as exc:
             raise BackendError(f"transcription failed: {exc}") from exc
-        segments = tuple(
-            Segment(
-                start=float(s.start),
-                end=float(s.end),
-                text=s.text,
-                words=tuple(
-                    Word(
-                        text=w.word,
-                        start=float(w.start),
-                        end=float(w.end),
-                        probability=float(w.probability),
-                    )
-                    for w in (s.words or [])
-                ),
-            )
-            for s in raw_segments
-        )
         return Transcription(
             segments=segments,
             language=getattr(info, "language", None),

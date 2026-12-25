@@ -34,6 +34,7 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
     private static final String KEY_SCHEME = "workstation_scheme";
     private static final String KEY_HOST = "workstation_host";
     private static final String KEY_PORT = "workstation_port";
+    private static final String KEY_CERT_SHA256 = "workstation_cert_sha256";
     private static final String KEY_RETENTION = "retention_hours";
     private static final String KEY_TOKEN = "pre_shared_token";
     private static final String KEY_CHUNK = "chunk_duration_minutes";
@@ -120,6 +121,8 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
         builder.autoCheckUpdatesOnLaunch(prefs.getBoolean(KEY_AUTO_UPDATE,
                 Settings.defaults().autoCheckUpdatesOnLaunch()));
         builder.quietSchedules(decodeQuietSchedules(prefs.getString(KEY_QUIET_SCHEDULES, "")));
+        String certSha = prefs.getString(KEY_CERT_SHA256, "");
+        builder.workstationCertSha256(certSha == null ? "" : certSha);
         return builder.build();
     }
 
@@ -143,6 +146,7 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
                 .putString(KEY_SCHEME, workstation.scheme())
                 .putString(KEY_HOST, workstation.host())
                 .putInt(KEY_PORT, workstation.port())
+                .putString(KEY_CERT_SHA256, settings.workstationCertSha256())
                 .putInt(KEY_RETENTION, settings.retentionPolicy().hours())
                 .putString(KEY_TOKEN, settings.preSharedToken())
                 .putInt(KEY_CHUNK, settings.chunkDurationMinutes())

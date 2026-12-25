@@ -77,4 +77,11 @@ public class LocalHostPolicyTest {
         assertTrue(LocalHostPolicy.isAllowed("http", "workstation.ts.net", null));
         assertFalse(LocalHostPolicy.isAllowed("ftp", "192.168.1.20", "secret-token"));
     }
+
+    @Test
+    public void rejectsMalformedIpLiteralsWithoutDnsLookup() {
+        assertFalse(LocalHostPolicy.isLocalDestination("999.999.999.999"));
+        assertFalse(LocalHostPolicy.isLocalDestination("1::2::3"));
+        assertFalse(LocalHostPolicy.isLocalDestination("192.168.1.300"));
+    }
 }

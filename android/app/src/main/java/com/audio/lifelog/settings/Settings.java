@@ -28,7 +28,8 @@ public final class Settings {
             DayOfWeek.SUNDAY,
             true,
             true,
-            Collections.emptyList());
+            Collections.emptyList(),
+            "");
 
     private final DeskTriggerMode deskTriggerMode;
     private final boolean wifiFilterEnabled;
@@ -48,6 +49,7 @@ public final class Settings {
     private final boolean syncRequireCharging;
     private final boolean syncRequireUnmetered;
     private final List<QuietSchedule> quietSchedules;
+    private final String workstationCertSha256;
 
     private Settings(DeskTriggerMode deskTriggerMode, boolean wifiFilterEnabled,
             List<String> allowedSsids, boolean transitInhibitEnabled,
@@ -56,7 +58,7 @@ public final class Settings {
             String preSharedToken, ChunkDuration chunkDuration, boolean wifiAutoArmOnRejoin,
             boolean autoCheckUpdatesOnLaunch, SyncFrequency syncFrequency,
             DayOfWeek weeklySyncDay, boolean syncRequireCharging, boolean syncRequireUnmetered,
-            List<QuietSchedule> quietSchedules) {
+            List<QuietSchedule> quietSchedules, String workstationCertSha256) {
         this.deskTriggerMode = deskTriggerMode;
         this.wifiFilterEnabled = wifiFilterEnabled;
         this.allowedSsids = allowedSsids;
@@ -75,6 +77,7 @@ public final class Settings {
         this.syncRequireCharging = syncRequireCharging;
         this.syncRequireUnmetered = syncRequireUnmetered;
         this.quietSchedules = quietSchedules;
+        this.workstationCertSha256 = workstationCertSha256 == null ? "" : workstationCertSha256;
     }
 
     public static Settings defaults() {
@@ -170,6 +173,11 @@ public final class Settings {
         return quietSchedules;
     }
 
+    /** Optional SHA-256 hex fingerprint for pinning the Workstation's self-signed TLS cert. */
+    public String workstationCertSha256() {
+        return workstationCertSha256;
+    }
+
     public Builder toBuilder() {
         return new Builder(this);
     }
@@ -194,6 +202,7 @@ public final class Settings {
         private boolean syncRequireCharging;
         private boolean syncRequireUnmetered;
         private List<QuietSchedule> quietSchedules;
+        private String workstationCertSha256;
 
         private Builder(Settings source) {
             this.deskTriggerMode = source.deskTriggerMode;
@@ -214,6 +223,7 @@ public final class Settings {
             this.syncRequireCharging = source.syncRequireCharging;
             this.syncRequireUnmetered = source.syncRequireUnmetered;
             this.quietSchedules = source.quietSchedules;
+            this.workstationCertSha256 = source.workstationCertSha256;
         }
 
         public Builder deskTriggerMode(DeskTriggerMode value) {
@@ -323,12 +333,18 @@ public final class Settings {
             return this;
         }
 
+        public Builder workstationCertSha256(String value) {
+            this.workstationCertSha256 = value == null ? "" : value.trim();
+            return this;
+        }
+
         public Settings build() {
             return new Settings(deskTriggerMode, wifiFilterEnabled, allowedSsids,
                     transitInhibitEnabled, debounceSeconds, liftGraceSeconds, nightlySyncEnabled,
                     workstation, retentionPolicy, preSharedToken, chunkDuration, wifiAutoArmOnRejoin,
                     autoCheckUpdatesOnLaunch, syncFrequency, weeklySyncDay,
-                    syncRequireCharging, syncRequireUnmetered, quietSchedules);
+                    syncRequireCharging, syncRequireUnmetered, quietSchedules,
+                    workstationCertSha256);
         }
     }
 }
