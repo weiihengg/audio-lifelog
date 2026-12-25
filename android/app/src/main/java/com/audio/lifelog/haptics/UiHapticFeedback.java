@@ -72,4 +72,34 @@ public final class UiHapticFeedback {
                     VibrationEffect.EFFECT_DOUBLE_CLICK));
         }
     }
+
+    /** Delicate expanding micro-ripple synchronized with a Glyph Matrix touch pulse. */
+    public void performGlyphPulse() {
+        if (vibrator.areAllPrimitivesSupported(
+                VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
+                VibrationEffect.Composition.PRIMITIVE_TICK)) {
+            effectSink.accept(VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.5f)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.72f, 38)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.35f, 65)
+                    .compose());
+        } else {
+            effectSink.accept(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK));
+        }
+    }
+
+    /** Crisp Nothing-style three-stage mechanical lock-in for tactile status checks. */
+    public void performGlyphLockIn() {
+        if (vibrator.areAllPrimitivesSupported(
+                VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+                VibrationEffect.Composition.PRIMITIVE_CLICK)) {
+            effectSink.accept(VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.45f)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.85f, 28)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.55f, 55)
+                    .compose());
+        } else {
+            effectSink.accept(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK));
+        }
+    }
 }
