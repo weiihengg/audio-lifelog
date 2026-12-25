@@ -286,6 +286,39 @@ public class DashboardControllerTest {
         assertTrue(MetadataJson.audioPruned(readJson(recent.metadataFile())));
     }
 
+    @Test
+    public void playbackState_tracksPlayingNaturalEndAndSelectionSwitch() throws Exception {
+        FinalizedSession first = DashboardFixtures.finalized(store, "ses-1", 1, 60, 512, true);
+        FinalizedSession second = DashboardFixtures.finalized(store, "ses-2", 1, 60, 512, true);
+        control.durationMs = 60_000;
+
+        controller.select(first);
+        assertEquals(DashboardUi.PlaybackState.IDLE, ui.lastPlaybackState);
+
+        controller.playSelected();
+        assertEquals(DashboardUi.PlaybackState.PLAYING, ui.lastPlaybackState);
+
+        control.playing = false;
+        controller.onProgressTick();
+        assertEquals(DashboardUi.PlaybackState.PAUSED, ui.lastPlaybackState);
+
+        controller.playSelected();
+        assertEquals(DashboardUi.PlaybackState.PLAYING, ui.lastPlaybackState);
+        controller.select(second);
+        assertFalse("switching selection stops previous audio", control.playing);
+        assertEquals(DashboardUi.PlaybackState.IDLE, ui.lastPlaybackState);
+    }
+
+    @Test
+    public void prunedPart_reportsErrorStateViaShowError() throws Exception {
+        FinalizedSession pruned = DashboardFixtures.pruned(store, "ses-err", 1);
+        controller.select(pruned);
+        controller.playSelected();
+
+        assertEquals(DashboardUi.PlaybackState.ERROR, ui.lastPlaybackState);
+        assertTrue(ui.lastError, ui.lastError.contains("pruned"));
+    }
+
     private static String readJson(File file) throws Exception {
         return new String(java.nio.file.Files.readAllBytes(file.toPath()),
                 java.nio.charset.StandardCharsets.UTF_8);
@@ -313,6 +346,8 @@ public class DashboardControllerTest {
         final List<FinalizedSession> sessions = new ArrayList<>();
         boolean emptyShown;
         String status = "";
+        String lastError = "";
+        DashboardUi.PlaybackState lastPlaybackState = DashboardUi.PlaybackState.IDLE;
         Runnable confirmationRunnable;
         FinalizedSession pendingConfirmation;
         int progressPosition;
@@ -344,8 +379,19 @@ public class DashboardControllerTest {
         }
 
         @Override
+        public void showPlaybackState(PlaybackState state, String detail) {
+            lastPlaybackState = state;
+        }
+
+        @Override
         public void showStatus(String message) {
             status = message;
+        }
+
+        @Override
+        public void showError(String message) {
+            status = message;
+            lastError = message;
         }
 
         @Override

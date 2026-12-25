@@ -12,9 +12,9 @@
     <color name="lifelog_ink_tertiary">#9CA3AF</color>
     <color name="lifelog_on_primary">#FFFFFF</color>
 
-    <!-- Minimal Micro-Dot Semantic Accents -->
-    <color name="lifelog_accent_recording">#DC2626</color>
-    <color name="lifelog_accent_armed">#D97706</color>
+    <!-- Minimal Micro-Dot Semantic Accents (WCAG AA >= 4.5:1 on canvas, card & elevated) -->
+    <color name="lifelog_accent_recording">#C40014</color>
+    <color name="lifelog_accent_armed">#9A4500</color>
     <color name="lifelog_accent_disarmed">#9CA3AF</color>
-    <color name="lifelog_accent_synced">#059669</color>
+    <color name="lifelog_accent_synced">#1A6E30</color>
 </resources>

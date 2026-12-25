@@ -16,6 +16,25 @@ MAIN_JS = REPO_ROOT / "desktop" / "src" / "main.js"
 ACTIVITY_MAIN_XML = (
     REPO_ROOT / "android" / "app" / "src" / "main" / "res" / "layout" / "activity_main.xml"
 )
+ACTIVITY_DASHBOARD_XML = (
+    REPO_ROOT / "android" / "app" / "src" / "main" / "res" / "layout" / "activity_dashboard.xml"
+)
+ANDROID_COLORS_XML = (
+    REPO_ROOT / "android" / "app" / "src" / "main" / "res" / "values" / "colors.xml"
+)
+AUDIT_DASHBOARD_JAVA = (
+    REPO_ROOT
+    / "android"
+    / "app"
+    / "src"
+    / "main"
+    / "java"
+    / "com"
+    / "audio"
+    / "lifelog"
+    / "dashboard"
+    / "AuditDashboardActivity.java"
+)
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
 
 
@@ -157,6 +176,86 @@ class UiQaGateTest(unittest.TestCase):
             glyph_matrix.attrib.get(f"{ANDROID_NS}importantForAccessibility"),
             "no",
             "Decorative glyph_matrix canvas must be hidden from TalkBack",
+        )
+
+    def test_android_colors_meet_wcag_aa_contrast(self) -> None:
+        root = ET.parse(ANDROID_COLORS_XML).getroot()
+        colors = {
+            el.attrib["name"]: el.text.strip().lower()
+            for el in root.findall("color")
+            if el.text and el.text.strip().startswith("#")
+        }
+        for bg_key in ("lifelog_canvas", "lifelog_surface_card", "lifelog_surface_elevated"):
+            self.assertIn(bg_key, colors)
+            for fg_key in (
+                "lifelog_ink_primary",
+                "lifelog_ink_secondary",
+                "lifelog_accent_recording",
+                "lifelog_accent_armed",
+                "lifelog_accent_synced",
+            ):
+                self.assertIn(fg_key, colors)
+                ratio = _contrast_ratio(colors[fg_key], colors[bg_key])
+                self.assertGreaterEqual(
+                    ratio,
+                    4.5,
+                    f"Android contrast {fg_key} ({colors[fg_key]}) on {bg_key} ({colors[bg_key]}) "
+                    f"is {ratio:.2f}:1 (< 4.5:1 WCAG AA)",
+                )
+
+    def test_android_dashboard_has_waveform_and_calm_playback_state_contract(self) -> None:
+        root = ET.parse(ACTIVITY_DASHBOARD_XML).getroot()
+        by_id = {
+            el.attrib[f"{ANDROID_NS}id"].split("/")[-1]: el
+            for el in root.iter()
+            if f"{ANDROID_NS}id" in el.attrib
+        }
+        required_ids = {
+            "dashboard_status",
+            "sync_now_button",
+            "cleanup_now_button",
+            "empty_state",
+            "session_list",
+            "playback_deck",
+            "selected_label",
+            "selected_context",
+            "playback_state_dot",
+            "playback_state_label",
+            "playback_codec_label",
+            "scrub_seek",
+            "position_label",
+            "play_button",
+            "pause_button",
+            "delete_button",
+        }
+        missing = required_ids - set(by_id)
+        self.assertFalse(missing, f"activity_dashboard.xml missing IDs: {sorted(missing)}")
+
+        self.assertEqual(
+            by_id["scrub_seek"].tag,
+            "com.audio.lifelog.ui.WaveformScrubView",
+            "scrub_seek must use WaveformScrubView for real amplitude playback feedback",
+        )
+        self.assertEqual(
+            by_id["playback_state_label"].attrib.get(f"{ANDROID_NS}accessibilityLiveRegion"),
+            "polite",
+            "playback_state_label must announce state changes politely",
+        )
+        self.assertEqual(
+            by_id["position_label"].attrib.get(f"{ANDROID_NS}fontFeatureSettings"),
+            "tnum",
+            "position_label must use tabular numerals",
+        )
+        self.assertEqual(
+            by_id["playback_state_dot"].attrib.get(f"{ANDROID_NS}importantForAccessibility"),
+            "no",
+            "Decorative playback_state_dot must be hidden from TalkBack",
+        )
+        java_src = AUDIT_DASHBOARD_JAVA.read_text(encoding="utf-8")
+        self.assertNotIn(
+            "R.string.codec_label",
+            java_src,
+            "AuditDashboardActivity must not overwrite dashboard_status with Codec jargon",
         )
 
 

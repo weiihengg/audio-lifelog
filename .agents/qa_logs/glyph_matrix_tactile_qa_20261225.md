@@ -37,3 +37,20 @@
   - `ruff check --no-cache tests/unit/test_ui_qa_gate.py` → **All checks passed!**.
   - `cd android && ./gradlew testDebugUnitTest --tests "com.audio.lifelog.ui.*" --tests "com.audio.lifelog.glyph.*" --tests "com.audio.lifelog.haptics.*"` → **BUILD SUCCESSFUL (46/46 passed, 0 failures, 0 errors, 0 skipped)**.
   - **Known gaps tracked honestly (not claimed passing):** Desktop inline audio playback & voice waveform (`MISSING`), Android voice waveform scrubber (`MISSING`), Android calm playing-state header (`PARTIAL`), native macOS/Windows WebView & physical Nothing Phone (3)/(4a) Pro hardware (`NOT EXECUTED (OS/hardware gap)`).
+
+## Android Playback State, Voice Waveform & Contrast Gap-Closure Pass (2026-12-25)
+- Closed all Android gaps tracked in `.docs/standards/UI_QA_CHECKLIST.md` (`UX-AUD-01`, `UX-AUD-02`, `UX-AUD-04`, `UX-FLO-04`) and upgraded `UX-AUD-03` & `UX-VIS-01`:
+  - Added pure-JVM `WaveformEnvelope` (with bounded-memory `Accumulator` and exact timeline-preserving `foldStep`), `AudioWaveformDecoder`, and off-thread `MediaCodecWaveformDecoder` (samples evenly spaced real windows on recordings > 2 min; returns empty on unsupported/corrupt files — zero fake random bars).
+  - Added `WaveformScrubView` (extends `SeekBar`, preserving native drag, keyboard stepping, and TalkBack range semantics) rendering monochrome played/unplayed bars with a pulsing active playhead (respects `ValueAnimator.areAnimatorsEnabled()` and window visibility) and an honest hairline baseline track when empty.
+  - Updated `activity_dashboard.xml`, `strings.xml`, `DashboardUi`, `DashboardController`, and `AuditDashboardActivity` with dedicated `playback_state_dot`, live `playback_state_label` (`Ready`/`Playing`/`Paused`/`Unavailable`, `accessibilityLiveRegion="polite"`), `playback_codec_label` (never overwrites `dashboard_status` with `"Codec: ..."`), `m:ss / m:ss` (`h:mm:ss` ≥ 1h) in `tnum` tabular numerals, natural EOF pause detection, stopping stale audio on session switch, and `DashboardUi.showError(...)` in `#C40014` WCAG AA error ink.
+  - Aligned Android `colors.xml` semantic accents with `.docs/DESIGN.md` (`#C40014`, `#9A4500`, `#1A6E30`) and updated `ThemeFoundationTest` + extended `tests/unit/test_ui_qa_gate.py`.
+- **Real bugs caught RED → fixed GREEN:**
+  1. `WaveformEnvelope.Accumulator.fold()` halved existing buckets without doubling `foldStep`, skewing timeline positions of samples after folding → added `foldStep`, `pendingMax`, and `pendingCount` (caught by `WaveformEnvelopeTest`).
+  2. `AuditDashboardUiQaTest.emptyWaveform_drawsCalmBaselineWithoutCrashing` expected `IMPORTANT_FOR_ACCESSIBILITY_AUTO` while native `SeekBar` defaults to `IMPORTANT_FOR_ACCESSIBILITY_YES` → verified `YES`.
+- **Verified results:**
+  - `QEMU_LD_PREFIX=/usr/x86_64-linux-gnu ./gradlew testDebugUnitTest --tests "com.audio.lifelog.dashboard.*" --tests "com.audio.lifelog.ui.*" --tests "com.audio.lifelog.glyph.*" --tests "com.audio.lifelog.haptics.*"` → **BUILD SUCCESSFUL (105 tests, 0 failures, 0 errors, 1 skipped)**.
+  - `ruff check --no-cache tests/unit/test_ui_qa_gate.py && python3 -m unittest tests/unit/test_ui_qa_gate.py tests/unit/test_packaging_sanity.py tests/unit/test_ci_release_contract.py -v` → **PASS (33/33; ruff clean)**.
+  - `cd desktop && npm run build && npm run test:qa` → **PASS (Vite 780ms; 26/26 JS tests across 8 suites)**.
+- **Still honestly tracked (out of UI-only PR #106 scope or OS/hardware-gated):**
+  - Desktop inline audio playback & real voice waveform (`UX-AUD-01..04`): `MISSING` (requires a local audio-stream IPC command in `desktop/src-tauri/src/lib.rs`, kept for a separate functional PR).
+  - Native macOS/Windows WebView rendering & physical Nothing Phone (3)/(4a) Pro Glyph hardware (`UX-HW-01`, `UX-HW-02`): `NOT EXECUTED (OS/hardware gap)`.
