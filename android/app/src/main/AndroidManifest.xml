@@ -25,6 +25,8 @@
          update at the moment of install — never at launch, during the check or for a disabled
          feature. The grant comes from the system unknown-app-sources screen. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Optional Nothing Phone Glyph Matrix permission; safe no-op on non-Nothing devices. -->
+    <uses-permission android:name="com.nothing.ketchum.permission.ENABLE" />
 
     <!-- API 30+ package visibility: allow resolving an optional external QR scanner app. -->
     <queries>
@@ -69,6 +71,25 @@
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
+        </service>
+
+        <!-- Nothing OS Glyph Toy integration (Phone 3 / Phone 4a Pro). Safe no-op elsewhere. -->
+        <service
+            android:name=".glyph.LifelogGlyphToyService"
+            android:exported="true"
+            android:permission="com.nothing.ketchum.permission.ENABLE">
+            <intent-filter>
+                <action android:name="com.nothing.glyph.action.TOY" />
+            </intent-filter>
+            <meta-data
+                android:name="com.nothing.glyph.toy.name"
+                android:value="@string/app_name" />
+            <meta-data
+                android:name="com.nothing.glyph.toy.image"
+                android:resource="@mipmap/ic_launcher" />
+            <meta-data
+                android:name="com.nothing.glyph.toy.aod_support"
+                android:value="1" />
         </service>
 
         <activity

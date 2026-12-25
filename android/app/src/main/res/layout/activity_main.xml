@@ -127,12 +127,12 @@
                 android:layout_marginTop="4dp"
                 android:orientation="horizontal">
 
-                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="monospace" android:gravity="center" android:text="WF" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
-                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="monospace" android:gravity="center" android:text="MO" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
-                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="monospace" android:gravity="center" android:text="PO" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
-                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="monospace" android:gravity="center" android:text="ST" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
-                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="monospace" android:gravity="center" android:text="PR" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
-                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="monospace" android:gravity="center" android:text="MIC" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="sans-serif" android:gravity="center" android:text="Wi-Fi" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="sans-serif" android:gravity="center" android:text="Motion" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="sans-serif" android:gravity="center" android:text="Desk" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="sans-serif" android:gravity="center" android:text="Still" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="sans-serif" android:gravity="center" android:text="Private" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="sans-serif" android:gravity="center" android:text="Mic" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
             </LinearLayout>
 
             <LinearLayout

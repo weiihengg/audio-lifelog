@@ -1,0 +1,38 @@
+import { invoke } from "@tauri-apps/api/core";
+import { open, save } from "@tauri-apps/plugin-dialog";
+
+/** Thin boundary around Tauri IPC so views never import Tauri internals directly. */
+export const ipc = {
+  getStatus: () => invoke("get_status"),
+  getSessions: () => invoke("get_sessions"),
+  getLlmConfig: () => invoke("get_llm_config"),
+  saveLlmConfig: (payload) => invoke("save_llm_config_command", payload),
+  probeLlm: (payload) => invoke("probe_llm_connection", payload),
+  processSession: (sessionId, whisperModel) =>
+    invoke("process_session_command", { sessionId, whisperModel }),
+  extractSummary: (sessionId) =>
+    invoke("extract_session_summary_command", { sessionId }),
+  getFileText: (sessionId, filename) =>
+    invoke("get_session_file_text", { sessionId, filename }),
+  saveFileAs: async (sessionId, filename) => {
+    const dest = await save({ defaultPath: filename });
+    if (!dest) return null;
+    return invoke("save_session_file_as", { sessionId, filename, destination: dest });
+  },
+  pickAndImportAudio: async () => {
+    const selected = await open({
+      multiple: false,
+      filters: [{ name: "Audio", extensions: ["ogg", "opus", "m4a", "wav", "mp3"] }],
+    });
+    if (!selected) return null;
+    return invoke("import_audio_file", { sourcePath: selected, sessionId: null });
+  },
+  chooseStorageRoot: async () => {
+    const selected = await open({ directory: true, multiple: false });
+    if (!selected) return null;
+    return invoke("set_storage_root", { path: selected });
+  },
+  revealFolder: (sessionId = null) => invoke("reveal_in_finder", { sessionId }),
+  rotateToken: () => invoke("rotate_token"),
+  openExternalUrl: (url) => invoke("open_external_url", { url }),
+};

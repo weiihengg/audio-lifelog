@@ -1,0 +1,532 @@
+import QRCode from "qrcode";
+import { AI_PRESETS, WHISPER_PROFILES, detectPresetId } from "../core/copy.js";
+import { ipc } from "../core/ipc.js";
+import { extractOrigin, formatProbeStatus } from "../llm_ui.js";
+import {
+  isTactileSoundEnabled,
+  playClick,
+  playErrorDetent,
+  playLockIn,
+  setTactileSoundEnabled,
+} from "../tactile_audio.js";
+import { checkLatestDesktopRelease, detectDesktopPlatform } from "../updater.js";
+
+/** Native-feeling tabbed Settings sheet (⌘,) with progressive disclosure. */
+export function mountSettingsModal(dialog, store, { onRefreshAll }) {
+  let activeTab = "phone";
+  let rotateArmedUntil = 0;
+  let clearKeyPending = false;
+  let pendingUpdateUrl = null;
+  let updateMsg = "";
+  let updateTone = "";
+  let probeMsg = "";
+  let probeTone = "";
+  let discoveredModels = [];
+
+  const header = document.createElement("div");
+  header.className = "sheet-header";
+  const seg = document.createElement("div");
+  seg.className = "segmented";
+  const tabs = [
+    { id: "phone", label: "Phone & Sync" },
+    { id: "transcription", label: "Transcription" },
+    { id: "ai", label: "AI Notes" },
+    { id: "updates", label: "Updates & Privacy" },
+  ];
+  const tabBtns = new Map();
+  for (const t of tabs) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "seg-btn";
+    b.textContent = t.label;
+    b.addEventListener("click", () => {
+      activeTab = t.id;
+      render();
+    });
+    seg.appendChild(b);
+    tabBtns.set(t.id, b);
+  }
+  const doneBtn = document.createElement("button");
+  doneBtn.type = "button";
+  doneBtn.className = "btn primary";
+  doneBtn.textContent = "Done";
+  doneBtn.addEventListener("click", () => dialog.close());
+  header.append(seg, doneBtn);
+
+  const body = document.createElement("div");
+  body.className = "sheet-body";
+  dialog.replaceChildren(header, body);
+
+  function renderPhoneTab(state) {
+    const status = state.status;
+    if (!status) {
+      const p = document.createElement("p");
+      p.className = "setting-hint";
+      p.textContent = "Loading connection details…";
+      body.replaceChildren(p);
+      return;
+    }
+
+    const intro = document.createElement("p");
+    intro.className = "setting-hint";
+    intro.textContent =
+      "Open Audio Lifelog on your Android phone, go to Settings → Scan Pairing QR, and point your camera here.";
+
+    const qrFrame = document.createElement("div");
+    qrFrame.className = "qr-frame";
+    const canvas = document.createElement("canvas");
+    canvas.className = "qr-canvas";
+    canvas.width = 160;
+    canvas.height = 160;
+
+    const right = document.createElement("div");
+    right.className = "setting-row";
+    right.style.flex = "1";
+    right.style.minWidth = "200px";
+
+    const addrLabel = document.createElement("label");
+    addrLabel.className = "setting-label";
+    addrLabel.textContent = "Address";
+    const addrSelect = document.createElement("select");
+    addrSelect.className = "select";
+    const hasReal = status.addresses?.length > 0;
+    const addrs = hasReal ? status.addresses : [{ kind: "this computer only", ip: "127.0.0.1" }];
+    for (const a of addrs) {
+      const opt = document.createElement("option");
+      opt.value = a.ip;
+      opt.textContent = `${a.ip} (${a.kind})`;
+      addrSelect.appendChild(opt);
+    }
+
+    const drawQr = () => {
+      const host = addrSelect.value || "127.0.0.1";
+      const fmt = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+      const payload = JSON.stringify({
+        url: `https://${fmt}:${status.port}`,
+        token: status.token,
+        cert_sha256: status.cert_sha256,
+      });
+      QRCode.toCanvas(canvas, payload, { width: 160, margin: 1 }).catch(() => {});
+    };
+    addrSelect.addEventListener("change", drawQr);
+    drawQr();
+
+    right.append(addrLabel, addrSelect);
+    if (!hasReal) {
+      const warn = document.createElement("p");
+      warn.className = "feedback-warn";
+      warn.style.margin = "4px 0 0 0";
+      warn.textContent = "Connect to Wi-Fi or Tailscale so your phone can reach this computer.";
+      right.appendChild(warn);
+    }
+    qrFrame.append(canvas, right);
+
+    // Progressive disclosure: technical credentials tucked away cleanly.
+    const details = document.createElement("details");
+    details.className = "details-block";
+    const sum = document.createElement("summary");
+    sum.textContent = "Connection details";
+    details.appendChild(sum);
+
+    const keyRow = document.createElement("div");
+    keyRow.className = "setting-row";
+    const kLabel = document.createElement("span");
+    kLabel.className = "setting-label";
+    kLabel.textContent = "Pairing key";
+    const kInline = document.createElement("div");
+    kInline.className = "btn-row";
+    const kVal = document.createElement("code");
+    kVal.className = "mono";
+    kVal.textContent =
+      status.token.length > 12 ? `${status.token.slice(0, 8)}…${status.token.slice(-4)}` : status.token;
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn";
+    copyBtn.textContent = "Copy";
+    copyBtn.addEventListener("click", async () => {
+      await navigator.clipboard.writeText(status.token);
+      copyBtn.textContent = "Copied";
+      setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
+    });
+    const resetBtn = document.createElement("button");
+    resetBtn.type = "button";
+    resetBtn.className = "btn";
+    resetBtn.textContent = "Reset Key";
+    resetBtn.addEventListener("click", async () => {
+      if (Date.now() > rotateArmedUntil) {
+        rotateArmedUntil = Date.now() + 4000;
+        resetBtn.textContent = "Confirm Reset?";
+        setTimeout(() => {
+          if (Date.now() >= rotateArmedUntil) resetBtn.textContent = "Reset Key";
+        }, 4100);
+        return;
+      }
+      rotateArmedUntil = 0;
+      await ipc.rotateToken();
+      await onRefreshAll();
+      render();
+    });
+    kInline.append(kVal, copyBtn, resetBtn);
+    keyRow.append(kLabel, kInline);
+
+    const fp = document.createElement("p");
+    fp.className = "setting-hint mono";
+    fp.style.marginTop = "10px";
+    fp.style.wordBreak = "break-all";
+    fp.textContent = `Security fingerprint: ${status.cert_sha256}`;
+    details.append(keyRow, fp);
+
+    body.replaceChildren(intro, qrFrame, details);
+  }
+
+  function renderTranscriptionTab(state) {
+    const qRow = document.createElement("div");
+    qRow.className = "setting-row";
+    const qLbl = document.createElement("label");
+    qLbl.className = "setting-label";
+    qLbl.textContent = "Accuracy";
+    const qSel = document.createElement("select");
+    qSel.className = "select";
+    for (const p of WHISPER_PROFILES) {
+      const opt = document.createElement("option");
+      opt.value = p.value;
+      opt.textContent = p.label;
+      if (p.value === state.whisperModel) opt.selected = true;
+      qSel.appendChild(opt);
+    }
+    qSel.addEventListener("change", () => store.setState({ whisperModel: qSel.value }));
+    const qHint = document.createElement("p");
+    qHint.className = "setting-hint";
+    qHint.textContent = "Runs completely offline on this computer using Whisper.";
+    qRow.append(qLbl, qSel, qHint);
+
+    const fRow = document.createElement("div");
+    fRow.className = "setting-row";
+    const fLbl = document.createElement("span");
+    fLbl.className = "setting-label";
+    fLbl.textContent = "Where recordings are saved";
+    const fPath = document.createElement("code");
+    fPath.className = "mono";
+    fPath.textContent = state.status?.storage_root ?? "~/Lifelog";
+    const fBtns = document.createElement("div");
+    fBtns.className = "btn-row";
+    const changeBtn = document.createElement("button");
+    changeBtn.type = "button";
+    changeBtn.className = "btn";
+    changeBtn.textContent = "Choose Folder…";
+    changeBtn.addEventListener("click", async () => {
+      const picked = await ipc.chooseStorageRoot();
+      if (picked) {
+        await onRefreshAll();
+        render();
+      }
+    });
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "btn";
+    openBtn.textContent = "Show in Folder";
+    openBtn.addEventListener("click", () => ipc.revealFolder(null));
+    fBtns.append(changeBtn, openBtn);
+    fRow.append(fLbl, fPath, fBtns);
+
+    body.replaceChildren(qRow, fRow);
+  }
+
+  function renderAiTab(state) {
+    const cfg = state.llmConfig ?? {
+      base_url: "http://127.0.0.1:11434/v1",
+      model: "",
+      has_api_key: false,
+      auto_extract: false,
+    };
+    const savedOrigin = extractOrigin(cfg.base_url);
+
+    const presetRow = document.createElement("div");
+    presetRow.className = "setting-row";
+    const pLbl = document.createElement("span");
+    pLbl.className = "setting-label";
+    pLbl.textContent = "Provider";
+    const pSeg = document.createElement("div");
+    pSeg.className = "segmented";
+
+    const urlInput = document.createElement("input");
+    urlInput.type = "url";
+    urlInput.className = "input mono";
+    urlInput.value = cfg.base_url;
+    urlInput.placeholder = "http://127.0.0.1:11434/v1";
+
+    const modelInput = document.createElement("input");
+    modelInput.type = "text";
+    modelInput.className = "input";
+    modelInput.setAttribute("list", "settings-model-list");
+    modelInput.value = cfg.model;
+    modelInput.placeholder = "e.g. qwen2.5:7b";
+    const datalist = document.createElement("datalist");
+    datalist.id = "settings-model-list";
+    for (const m of discoveredModels) {
+      const opt = document.createElement("option");
+      opt.value = m;
+      datalist.appendChild(opt);
+    }
+
+    const keyInput = document.createElement("input");
+    keyInput.type = "password";
+    keyInput.className = "input";
+    const updateKeyHint = () => {
+      const same = savedOrigin && extractOrigin(urlInput.value) === savedOrigin;
+      keyInput.placeholder =
+        cfg.has_api_key && !clearKeyPending && same
+          ? "Saved for this address"
+          : "Optional";
+      clearBtn.hidden = !(cfg.has_api_key && !clearKeyPending && same);
+    };
+
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "btn";
+    clearBtn.textContent = "Clear Key";
+    clearBtn.addEventListener("click", () => {
+      clearKeyPending = true;
+      keyInput.value = "";
+      updateKeyHint();
+    });
+
+    const activePreset = detectPresetId(cfg.base_url);
+    for (const p of AI_PRESETS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = p.id === activePreset ? "seg-btn active" : "seg-btn";
+      b.textContent = p.label;
+      b.addEventListener("click", () => {
+        for (const el of pSeg.querySelectorAll(".seg-btn")) el.classList.remove("active");
+        b.classList.add("active");
+        if (p.baseUrl) urlInput.value = p.baseUrl;
+        updateKeyHint();
+      });
+      pSeg.appendChild(b);
+    }
+    presetRow.append(pLbl, pSeg);
+
+    const mRow = document.createElement("div");
+    mRow.className = "setting-row";
+    const mLbl = document.createElement("label");
+    mLbl.className = "setting-label";
+    mLbl.textContent = "Model name";
+    mRow.append(mLbl, modelInput, datalist);
+
+    const autoRow = document.createElement("label");
+    autoRow.className = "setting-inline";
+    const autoCopy = document.createElement("span");
+    autoCopy.className = "setting-label";
+    autoCopy.textContent = "Summarize automatically after transcribing";
+    const autoSwitch = document.createElement("input");
+    autoSwitch.type = "checkbox";
+    autoSwitch.className = "switch-input";
+    autoSwitch.checked = Boolean(cfg.auto_extract);
+    autoRow.append(autoCopy, autoSwitch);
+
+    const adv = document.createElement("details");
+    adv.className = "details-block";
+    adv.open = activePreset === "custom";
+    const advSum = document.createElement("summary");
+    advSum.textContent = "Server address & key";
+    const uLbl = document.createElement("label");
+    uLbl.className = "setting-label";
+    uLbl.textContent = "Address";
+    const kLbl = document.createElement("label");
+    kLbl.className = "setting-label";
+    kLbl.style.marginTop = "8px";
+    kLbl.textContent = "API key (optional)";
+    const kRow = document.createElement("div");
+    kRow.className = "btn-row";
+    kRow.append(keyInput, clearBtn);
+    keyInput.style.flex = "1";
+    urlInput.addEventListener("input", () => {
+      clearKeyPending = false;
+      updateKeyHint();
+    });
+    adv.append(advSum, uLbl, urlInput, kLbl, kRow);
+    updateKeyHint();
+
+    const feedback = document.createElement("p");
+    feedback.className = probeTone === "ok" ? "feedback-ok" : probeTone === "err" ? "feedback-err" : "setting-hint";
+    feedback.textContent = probeMsg;
+
+    const btnRow = document.createElement("div");
+    btnRow.className = "btn-row";
+    const testBtn = document.createElement("button");
+    testBtn.type = "button";
+    testBtn.className = "btn";
+    testBtn.textContent = "Test Connection";
+    testBtn.addEventListener("click", async () => {
+      testBtn.disabled = true;
+      probeMsg = "Checking connection…";
+      probeTone = "";
+      feedback.textContent = probeMsg;
+      try {
+        const res = await ipc.probeLlm({
+          baseUrl: urlInput.value,
+          model: modelInput.value,
+          apiKey: keyInput.value || null,
+        });
+        discoveredModels = res.models || [];
+        probeMsg = formatProbeStatus(res);
+        probeTone = res.reachable ? "ok" : "err";
+        if (!modelInput.value && discoveredModels.length) {
+          modelInput.value = discoveredModels[0];
+        }
+        if (res.reachable) playLockIn();
+        else playErrorDetent();
+      } catch (err) {
+        discoveredModels = [];
+        probeMsg = String(err);
+        probeTone = "err";
+        playErrorDetent();
+      } finally {
+        testBtn.disabled = false;
+        feedback.className = probeTone === "ok" ? "feedback-ok" : "feedback-err";
+        feedback.textContent = probeMsg;
+      }
+    });
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn primary";
+    saveBtn.textContent = "Save";
+    saveBtn.addEventListener("click", async () => {
+      saveBtn.disabled = true;
+      try {
+        const saved = await ipc.saveLlmConfig({
+          baseUrl: urlInput.value,
+          model: modelInput.value,
+          apiKey: keyInput.value || null,
+          clearApiKey: clearKeyPending,
+          autoExtract: autoSwitch.checked,
+          timeoutSecs: null,
+        });
+        clearKeyPending = false;
+        store.setState({ llmConfig: saved });
+        probeMsg = "Saved.";
+        probeTone = "ok";
+        playClick();
+        render();
+      } catch (err) {
+        probeMsg = String(err);
+        probeTone = "err";
+        feedback.className = "feedback-err";
+        feedback.textContent = probeMsg;
+        playErrorDetent();
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+    btnRow.append(testBtn, saveBtn);
+
+    body.replaceChildren(presetRow, mRow, autoRow, adv, btnRow, feedback);
+  }
+
+  function renderUpdatesTab(state) {
+    const chRow = document.createElement("div");
+    chRow.className = "setting-inline";
+    const chLbl = document.createElement("span");
+    chLbl.className = "setting-label";
+    chLbl.textContent = "Update channel";
+    const chSeg = document.createElement("div");
+    chSeg.className = "segmented";
+    for (const ch of ["stable", "beta"]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = state.updateChannel === ch ? "seg-btn active" : "seg-btn";
+      b.textContent = ch === "stable" ? "Stable" : "Beta";
+      b.addEventListener("click", () => {
+        pendingUpdateUrl = null;
+        updateMsg = "";
+        store.setState({ updateChannel: ch });
+        render();
+      });
+      chSeg.appendChild(b);
+    }
+    chRow.append(chLbl, chSeg);
+
+    const updRow = document.createElement("div");
+    updRow.className = "btn-row";
+    const checkBtn = document.createElement("button");
+    checkBtn.type = "button";
+    checkBtn.className = "btn";
+    checkBtn.textContent = "Check for Updates";
+    checkBtn.addEventListener("click", async () => {
+      checkBtn.disabled = true;
+      updateMsg = "Checking…";
+      updateTone = "";
+      render();
+      const res = await checkLatestDesktopRelease({
+        currentVersion: state.status?.version ?? "0.0.0",
+        platform: detectDesktopPlatform(navigator.userAgent),
+        channel: state.updateChannel,
+      });
+      updateMsg = res.message;
+      updateTone = res.status === "error" ? "err" : "ok";
+      pendingUpdateUrl = res.status === "update-available" ? res.downloadUrl : null;
+      checkBtn.disabled = false;
+      render();
+    });
+    updRow.appendChild(checkBtn);
+    if (pendingUpdateUrl) {
+      const dlBtn = document.createElement("button");
+      dlBtn.type = "button";
+      dlBtn.className = "btn primary";
+      dlBtn.textContent = "Download Update";
+      dlBtn.addEventListener("click", () => ipc.openExternalUrl(pendingUpdateUrl));
+      updRow.appendChild(dlBtn);
+    }
+    const updStatus = document.createElement("p");
+    updStatus.className = updateTone === "err" ? "feedback-err" : "setting-hint";
+    updStatus.textContent = updateMsg || `Version ${state.status?.version ?? "—"}`;
+
+    const soundRow = document.createElement("label");
+    soundRow.className = "setting-inline";
+    soundRow.style.borderTop = "1px solid var(--line)";
+    soundRow.style.paddingTop = "16px";
+    const sLbl = document.createElement("span");
+    sLbl.className = "setting-label";
+    sLbl.textContent = "Subtle tactile click sounds";
+    const sToggle = document.createElement("input");
+    sToggle.type = "checkbox";
+    sToggle.className = "switch-input";
+    sToggle.checked = isTactileSoundEnabled();
+    sToggle.addEventListener("change", () => {
+      setTactileSoundEnabled(sToggle.checked);
+      if (sToggle.checked) playClick();
+    });
+    soundRow.append(sLbl, sToggle);
+
+    const privacy = document.createElement("p");
+    privacy.className = "setting-hint";
+    privacy.style.borderTop = "1px solid var(--line)";
+    privacy.style.paddingTop = "16px";
+    privacy.textContent =
+      "Privacy: Audio Lifelog stays strictly local — sandboxed storage, encrypted phone sync over LAN or Tailscale, and zero cloud telemetry.";
+
+    body.replaceChildren(chRow, updRow, updStatus, soundRow, privacy);
+  }
+
+  function render() {
+    for (const [id, btn] of tabBtns.entries()) {
+      btn.classList.toggle("active", id === activeTab);
+    }
+    const state = store.getState();
+    if (activeTab === "phone") renderPhoneTab(state);
+    else if (activeTab === "transcription") renderTranscriptionTab(state);
+    else if (activeTab === "ai") renderAiTab(state);
+    else renderUpdatesTab(state);
+  }
+
+  return {
+    open(tab = "phone") {
+      activeTab = tab;
+      probeMsg = "";
+      render();
+      if (!dialog.open) dialog.showModal();
+    },
+  };
+}
