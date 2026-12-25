@@ -81,6 +81,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: 'gradle'
 
       - name: Verify required release secrets are configured
         env:
@@ -207,7 +208,34 @@ jobs:
 
       - name: Build unsigned desktop installer
         working-directory: desktop
-        run: npm run tauri -- build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+        shell: bash
+        run: |
+          if [ "$(uname -s)" = "Darwin" ]; then
+            # Prevent Spotlight from locking temporary interstitial DMG volumes.
+            sudo mdutil -a -i off >/dev/null 2>&1 || true
+          fi
+          detach_stale_dmg_mounts() {
+            [ "$(uname -s)" = "Darwin" ] || return 0
+            hdiutil info | awk '
+              /^image-path[[:space:]]*:/ { match_img = ($0 ~ /release\/bundle\/dmg\//) }
+              match_img && /^\/dev\/disk[0-9]+[[:space:]]/ { print $1; match_img = 0 }
+            ' | while read -r dev; do
+              hdiutil detach "$dev" -force || true
+            done
+            rm -f target/*/release/bundle/dmg/rw.*.dmg
+          }
+          max_attempts=3
+          for attempt in $(seq 1 "$max_attempts"); do
+            if npm run tauri -- build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}; then
+              exit 0
+            fi
+            if [ "$(uname -s)" != "Darwin" ] || [ "$attempt" -eq "$max_attempts" ]; then
+              exit 1
+            fi
+            echo "::warning::macOS desktop bundle attempt $attempt failed; detaching stale DMG mounts and retrying..."
+            detach_stale_dmg_mounts
+            sleep $((attempt * 5))
+          done
 
       - name: Smoke-test macOS .dmg bundle
         if: matrix.platform == 'macos-15-intel'
