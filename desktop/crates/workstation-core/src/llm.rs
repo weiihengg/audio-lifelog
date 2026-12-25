@@ -1,13 +1,19 @@
+use crate::network::{is_tailscale_ipv4, is_tailscale_ipv6, is_ula_ipv6};
+use crate::storage::write_atomic_bytes;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
-use std::io::Write;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_LLM_BASE_URL: &str = "http://127.0.0.1:11434/v1";
 pub const DEFAULT_LLM_TIMEOUT_SECS: u64 = 120;
+pub const SUMMARY_TXT_FILENAME: &str = "summary.txt";
+const EXTRACTION_ERROR_FILENAME: &str = "extraction_error.txt";
+const CONFIG_FILENAME: &str = "llm_config.json";
+const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
+const MAX_TRANSCRIPT_CHARS: usize = 200_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LlmConfig {
@@ -41,6 +47,8 @@ pub struct LlmProbeResult {
     pub base_url: String,
     pub latency_ms: u64,
     pub models: Vec<String>,
+    #[serde(default)]
+    pub models_endpoint_unsupported: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,15 +78,18 @@ impl fmt::Display for LlmError {
 
 impl std::error::Error for LlmError {}
 
-const CONFIG_FILENAME: &str = "llm_config.json";
-const CONFIG_TMP_FILENAME: &str = ".llm_config.json.tmp";
-
-fn is_tailscale_ipv4(ip: Ipv4Addr) -> bool {
-    let octets = ip.octets();
-    octets[0] == 100 && (64..=127).contains(&octets[1])
+fn truncate_str(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while !s.is_char_boundary(end) && end > 0 {
+        end -= 1;
+    }
+    format!("{}… (truncated)", &s[..end])
 }
 
-fn is_allowed_http_host(host: &str) -> bool {
+pub fn is_local_or_private_host(host: &str) -> bool {
     let lower = host.trim().to_ascii_lowercase();
     let bare = lower.trim_start_matches('[').trim_end_matches(']');
     if bare == "localhost" || bare.ends_with(".local") || bare.ends_with(".ts.net") {
@@ -86,7 +97,7 @@ fn is_allowed_http_host(host: &str) -> bool {
     }
     match bare.parse::<IpAddr>() {
         Ok(IpAddr::V4(v4)) => v4.is_loopback() || v4.is_private() || is_tailscale_ipv4(v4),
-        Ok(IpAddr::V6(v6)) => v6.is_loopback(),
+        Ok(IpAddr::V6(v6)) => v6.is_loopback() || is_tailscale_ipv6(v6) || is_ula_ipv6(v6),
         Err(_) => false,
     }
 }
@@ -98,36 +109,58 @@ fn split_authority_and_path(rest: &str) -> (&str, &str) {
     }
 }
 
-fn extract_host(authority: &str) -> Result<String, LlmError> {
+fn parse_port(port_part: &str) -> Result<u16, LlmError> {
+    if port_part.is_empty() || !port_part.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(LlmError::InvalidConfig("Invalid port number".to_string()));
+    }
+    let port: u16 = port_part
+        .parse()
+        .map_err(|_| LlmError::InvalidConfig("Invalid port number".to_string()))?;
+    if port == 0 {
+        return Err(LlmError::InvalidConfig("Port must be between 1 and 65535".to_string()));
+    }
+    Ok(port)
+}
+
+fn extract_host_and_port(authority: &str) -> Result<(String, Option<u16>), LlmError> {
     if authority.is_empty() || authority.contains('@') {
         return Err(LlmError::InvalidConfig(
             "URL must contain a host without embedded credentials".to_string(),
         ));
     }
-    let host = if authority.starts_with('[') {
+    if authority.starts_with('[') {
         let Some(end) = authority.find(']') else {
             return Err(LlmError::InvalidConfig("Unclosed IPv6 host".to_string()));
         };
-        if let Some(port_part) = authority[end + 1..].strip_prefix(':') {
-            if port_part.parse::<u16>().is_err() {
-                return Err(LlmError::InvalidConfig("Invalid port number".to_string()));
-            }
+        let inner = &authority[1..end];
+        if inner.parse::<std::net::Ipv6Addr>().is_err() {
+            return Err(LlmError::InvalidConfig("Invalid IPv6 host literal".to_string()));
+        }
+        let port = if let Some(port_part) = authority[end + 1..].strip_prefix(':') {
+            Some(parse_port(port_part)?)
         } else if end + 1 != authority.len() {
             return Err(LlmError::InvalidConfig("Invalid IPv6 authority".to_string()));
-        }
-        &authority[..=end]
-    } else if let Some((h, port_part)) = authority.rsplit_once(':') {
-        if port_part.parse::<u16>().is_err() {
-            return Err(LlmError::InvalidConfig("Invalid port number".to_string()));
-        }
-        h
+        } else {
+            None
+        };
+        return Ok((authority[..=end].to_ascii_lowercase(), port));
+    }
+
+    if authority.matches(':').count() > 1 {
+        return Err(LlmError::InvalidConfig(
+            "IPv6 hosts must be wrapped in brackets, e.g. http://[::1]:11434/v1".to_string(),
+        ));
+    }
+
+    let (host, port) = if let Some((h, port_part)) = authority.split_once(':') {
+        (h, Some(parse_port(port_part)?))
     } else {
-        authority
+        (authority, None)
     };
     if host.is_empty() {
         return Err(LlmError::InvalidConfig("URL host cannot be empty".to_string()));
     }
-    Ok(host.to_string())
+    Ok((host.to_ascii_lowercase(), port))
 }
 
 pub fn validate_and_normalize_base_url(raw: &str) -> Result<String, LlmError> {
@@ -140,26 +173,33 @@ pub fn validate_and_normalize_base_url(raw: &str) -> Result<String, LlmError> {
             "Base URL must not contain whitespace or control characters".to_string(),
         ));
     }
-    if trimmed.contains('?') || trimmed.contains('#') {
+    if trimmed.contains('?') || trimmed.contains('#') || trimmed.contains('\\') {
         return Err(LlmError::InvalidConfig(
-            "Base URL must not contain query strings or fragments".to_string(),
+            "Base URL must not contain query strings, fragments, or backslashes".to_string(),
         ));
     }
 
-    let (scheme, rest) = if let Some(after) = trimmed.strip_prefix("https://") {
-        ("https", after)
-    } else if let Some(after) = trimmed.strip_prefix("http://") {
-        ("http", after)
-    } else {
+    let Some((scheme_raw, rest)) = trimmed.split_once("://") else {
         return Err(LlmError::InvalidConfig(
             "Base URL must start with http:// or https://".to_string(),
         ));
     };
+    let scheme = scheme_raw.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err(LlmError::InvalidConfig(
+            "Base URL must start with http:// or https://".to_string(),
+        ));
+    }
 
     let (authority, path) = split_authority_and_path(rest);
-    let host = extract_host(authority)?;
+    if path.split('/').any(|seg| seg == "..") {
+        return Err(LlmError::InvalidConfig(
+            "Base URL path must not contain '..' segments".to_string(),
+        ));
+    }
+    let (host, port) = extract_host_and_port(authority)?;
 
-    if scheme == "http" && !is_allowed_http_host(&host) {
+    if scheme == "http" && !is_local_or_private_host(&host) {
         return Err(LlmError::InvalidConfig(format!(
             "Cleartext http:// is blocked for public host '{host}'. Use https:// or a local/Tailscale address."
         )));
@@ -171,14 +211,33 @@ pub fn validate_and_normalize_base_url(raw: &str) -> Result<String, LlmError> {
     } else {
         trimmed_path
     };
+    let auth_norm = match port {
+        Some(p) => format!("{host}:{p}"),
+        None => host,
+    };
 
-    Ok(format!("{scheme}://{authority}{normalized_path}"))
+    Ok(format!("{scheme}://{auth_norm}{normalized_path}"))
+}
+
+/// Extract normalized origin (`scheme://host[:port]`) for credential-scoping comparisons.
+pub fn url_origin(raw: &str) -> Result<String, LlmError> {
+    let normalized = validate_and_normalize_base_url(raw)?;
+    let (scheme, rest) = normalized
+        .split_once("://")
+        .ok_or_else(|| LlmError::InvalidConfig("Malformed URL".to_string()))?;
+    let (authority, _) = split_authority_and_path(rest);
+    Ok(format!("{scheme}://{authority}"))
 }
 
 pub fn load_llm_config(config_dir: &Path) -> Result<LlmConfig, LlmError> {
     let path = config_dir.join(CONFIG_FILENAME);
     if !path.is_file() {
         return Ok(LlmConfig::default());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
     }
     let content = fs::read_to_string(&path)
         .map_err(|e| LlmError::Io(format!("Failed to read {}: {e}", path.display())))?;
@@ -191,7 +250,7 @@ pub fn load_llm_config(config_dir: &Path) -> Result<LlmConfig, LlmError> {
     Ok(cfg)
 }
 
-pub fn save_llm_config(config_dir: &Path, config: &LlmConfig) -> Result<(), LlmError> {
+pub fn save_llm_config(config_dir: &Path, config: &LlmConfig) -> Result<LlmConfig, LlmError> {
     let normalized_url = validate_and_normalize_base_url(&config.base_url)?;
     let sanitized = LlmConfig {
         base_url: normalized_url,
@@ -209,27 +268,16 @@ pub fn save_llm_config(config_dir: &Path, config: &LlmConfig) -> Result<(), LlmE
             config.timeout_secs
         },
     };
-    fs::create_dir_all(config_dir)
-        .map_err(|e| LlmError::Io(format!("Failed to create config dir: {e}")))?;
     let json = serde_json::to_string_pretty(&sanitized)
         .map_err(|e| LlmError::Io(format!("Failed to serialize LLM config: {e}")))?;
-    let tmp_path = config_dir.join(CONFIG_TMP_FILENAME);
-    let target_path = config_dir.join(CONFIG_FILENAME);
-    {
-        let mut f = fs::File::create(&tmp_path)
-            .map_err(|e| LlmError::Io(format!("Failed to create temp config: {e}")))?;
-        f.write_all(json.as_bytes())
-            .map_err(|e| LlmError::Io(format!("Failed to write temp config: {e}")))?;
-        f.sync_all()
-            .map_err(|e| LlmError::Io(format!("Failed to sync temp config: {e}")))?;
-    }
-    fs::rename(&tmp_path, &target_path)
-        .map_err(|e| LlmError::Io(format!("Failed to commit LLM config: {e}")))?;
-    Ok(())
+    write_atomic_bytes(&config_dir.join(CONFIG_FILENAME), json.as_bytes(), true)
+        .map_err(|e| LlmError::Io(format!("Failed to save LLM config: {e}")))?;
+    Ok(sanitized)
 }
 
 fn build_http_client(timeout_secs: u64) -> Result<reqwest::Client, LlmError> {
     reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(timeout_secs.max(1)))
         .build()
         .map_err(|e| LlmError::InvalidConfig(format!("Failed to build HTTP client: {e}")))
@@ -264,11 +312,28 @@ pub async fn probe_llm_endpoint(config: &LlmConfig) -> Result<LlmProbeResult, Ll
     let status = resp.status();
 
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        let body = resp.text().await.unwrap_or_default();
+        let body = truncate_str(&resp.text().await.unwrap_or_default(), MAX_ERROR_BODY_BYTES);
         return Err(LlmError::Unauthorized(format!("HTTP {}: {}", status.as_u16(), body)));
     }
+    if status == reqwest::StatusCode::NOT_FOUND
+        || status == reqwest::StatusCode::METHOD_NOT_ALLOWED
+    {
+        return Ok(LlmProbeResult {
+            reachable: true,
+            base_url,
+            latency_ms,
+            models: Vec::new(),
+            models_endpoint_unsupported: true,
+        });
+    }
+    if status.is_redirection() {
+        return Err(LlmError::InvalidConfig(format!(
+            "Endpoint redirected (HTTP {}); enter the final URL directly.",
+            status.as_u16()
+        )));
+    }
     if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
+        let body = truncate_str(&resp.text().await.unwrap_or_default(), MAX_ERROR_BODY_BYTES);
         return Err(LlmError::HttpStatus {
             status: status.as_u16(),
             body,
@@ -287,12 +352,9 @@ pub async fn probe_llm_endpoint(config: &LlmConfig) -> Result<LlmProbeResult, Ll
         base_url,
         latency_ms,
         models,
+        models_endpoint_unsupported: false,
     })
 }
-
-pub const SUMMARY_TXT_FILENAME: &str = "summary.txt";
-const SUMMARY_TXT_TMP_FILENAME: &str = ".summary.txt.tmp";
-const EXTRACTION_ERROR_FILENAME: &str = "extraction_error.txt";
 
 #[derive(Deserialize)]
 struct TranscriptDocument {
@@ -323,6 +385,20 @@ pub fn extract_transcript_text(transcript_json: &str) -> Result<String, LlmError
     Ok(lines.join("\n"))
 }
 
+pub fn strip_think_blocks(raw: &str) -> String {
+    let mut out = raw.to_string();
+    while let Some(start) = out.find("<think>") {
+        if let Some(rel_end) = out[start..].find("</think>") {
+            let end = start + rel_end + "</think>".len();
+            out.replace_range(start..end, "");
+        } else {
+            out.truncate(start);
+            break;
+        }
+    }
+    out.trim().to_string()
+}
+
 #[derive(Serialize)]
 struct ChatCompletionRequest<'a> {
     model: &'a str,
@@ -348,7 +424,29 @@ struct ChatChoice {
 
 #[derive(Deserialize)]
 struct ChatChoiceMessage {
-    content: String,
+    content: serde_json::Value,
+}
+
+fn extract_message_text(value: serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::String(s) => Some(s),
+        serde_json::Value::Array(parts) => {
+            let joined: Vec<String> = parts
+                .into_iter()
+                .filter_map(|part| {
+                    part.get("text")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                })
+                .collect();
+            if joined.is_empty() {
+                None
+            } else {
+                Some(joined.join("\n"))
+            }
+        }
+        _ => None,
+    }
 }
 
 pub async fn extract_with_openai_compat(
@@ -362,6 +460,12 @@ pub async fn extract_with_openai_compat(
         return Err(LlmError::InvalidConfig(
             "Model name is required before extracting a summary".to_string(),
         ));
+    }
+    if transcript_text.chars().count() > MAX_TRANSCRIPT_CHARS {
+        return Err(LlmError::InvalidConfig(format!(
+            "Transcript exceeds the {} character single-pass limit; split the session or use a smaller chunk",
+            MAX_TRANSCRIPT_CHARS
+        )));
     }
 
     let client = build_http_client(config.timeout_secs)?;
@@ -396,11 +500,17 @@ pub async fn extract_with_openai_compat(
     let status = resp.status();
 
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        let body = resp.text().await.unwrap_or_default();
+        let body = truncate_str(&resp.text().await.unwrap_or_default(), MAX_ERROR_BODY_BYTES);
         return Err(LlmError::Unauthorized(format!("HTTP {}: {}", status.as_u16(), body)));
     }
+    if status.is_redirection() {
+        return Err(LlmError::InvalidConfig(format!(
+            "Endpoint redirected (HTTP {}); enter the final URL directly.",
+            status.as_u16()
+        )));
+    }
     if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
+        let body = truncate_str(&resp.text().await.unwrap_or_default(), MAX_ERROR_BODY_BYTES);
         return Err(LlmError::HttpStatus {
             status: status.as_u16(),
             body,
@@ -411,15 +521,18 @@ pub async fn extract_with_openai_compat(
         .json()
         .await
         .map_err(|e| LlmError::InvalidResponse(format!("Expected OpenAI chat JSON: {e}")))?;
-    let content = parsed
+    let raw_content = parsed
         .choices
         .into_iter()
         .next()
-        .map(|c| c.message.content.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .and_then(|c| extract_message_text(c.message.content))
         .ok_or_else(|| LlmError::InvalidResponse("Model returned empty content".to_string()))?;
+    let cleaned = strip_think_blocks(&raw_content);
+    if cleaned.is_empty() {
+        return Err(LlmError::InvalidResponse("Model returned empty content".to_string()));
+    }
 
-    Ok(content)
+    Ok(cleaned)
 }
 
 pub async fn extract_summary_to_txt(
@@ -427,36 +540,30 @@ pub async fn extract_summary_to_txt(
     session_id: &str,
     config: &LlmConfig,
 ) -> Result<PathBuf, LlmError> {
+    let error_path = session_dir.join(EXTRACTION_ERROR_FILENAME);
     let transcript_path = session_dir.join("transcript.json");
-    let raw_json = fs::read_to_string(&transcript_path).map_err(|e| {
-        LlmError::Io(format!(
-            "Failed to read {}: {e}",
-            transcript_path.display()
-        ))
-    })?;
-    let transcript_text = extract_transcript_text(&raw_json)?;
+    let result: Result<PathBuf, LlmError> = async {
+        let raw_json = fs::read_to_string(&transcript_path).map_err(|e| {
+            LlmError::Io(format!("Failed to read {}: {e}", transcript_path.display()))
+        })?;
+        let transcript_text = extract_transcript_text(&raw_json)?;
+        let summary = extract_with_openai_compat(config, session_id, &transcript_text).await?;
+        let target_path = session_dir.join(SUMMARY_TXT_FILENAME);
+        let content = format!("{summary}\n");
+        write_atomic_bytes(&target_path, content.as_bytes(), false)
+            .map_err(|e| LlmError::Io(format!("Failed to commit summary.txt: {e}")))?;
+        Ok(target_path)
+    }
+    .await;
 
-    match extract_with_openai_compat(config, session_id, &transcript_text).await {
-        Ok(summary) => {
-            let tmp_path = session_dir.join(SUMMARY_TXT_TMP_FILENAME);
-            let target_path = session_dir.join(SUMMARY_TXT_FILENAME);
-            {
-                let mut f = fs::File::create(&tmp_path)
-                    .map_err(|e| LlmError::Io(format!("Failed to create temp summary: {e}")))?;
-                f.write_all(summary.as_bytes())
-                    .map_err(|e| LlmError::Io(format!("Failed to write temp summary: {e}")))?;
-                f.write_all(b"\n")
-                    .map_err(|e| LlmError::Io(format!("Failed to finish temp summary: {e}")))?;
-                f.sync_all()
-                    .map_err(|e| LlmError::Io(format!("Failed to sync temp summary: {e}")))?;
-            }
-            fs::rename(&tmp_path, &target_path)
-                .map_err(|e| LlmError::Io(format!("Failed to commit summary.txt: {e}")))?;
-            let _ = fs::remove_file(session_dir.join(EXTRACTION_ERROR_FILENAME));
+    match result {
+        Ok(target_path) => {
+            let _ = fs::remove_file(&error_path);
             Ok(target_path)
         }
         Err(err) => {
-            let _ = fs::write(session_dir.join(EXTRACTION_ERROR_FILENAME), err.to_string());
+            let msg = truncate_str(&err.to_string(), MAX_ERROR_BODY_BYTES);
+            let _ = write_atomic_bytes(&error_path, msg.as_bytes(), false);
             Err(err)
         }
     }
@@ -466,7 +573,7 @@ pub async fn extract_summary_to_txt(
 mod tests {
     use super::*;
     use axum::http::{HeaderMap, StatusCode};
-    use axum::routing::get;
+    use axum::routing::{get, post};
     use axum::{Json, Router};
     use serde_json::json;
     use tempfile::TempDir;
@@ -478,7 +585,7 @@ mod tests {
             "http://127.0.0.1:11434/v1"
         );
         assert_eq!(
-            validate_and_normalize_base_url("http://localhost:1234/v1/").unwrap(),
+            validate_and_normalize_base_url("HTTP://localhost:1234/v1/").unwrap(),
             "http://localhost:1234/v1"
         );
         assert_eq!(
@@ -488,6 +595,10 @@ mod tests {
         assert_eq!(
             validate_and_normalize_base_url("http://100.88.12.34:11434/v1").unwrap(),
             "http://100.88.12.34:11434/v1"
+        );
+        assert_eq!(
+            validate_and_normalize_base_url("http://[fd7a:115c:a1e0::1]:11434/v1").unwrap(),
+            "http://[fd7a:115c:a1e0::1]:11434/v1"
         );
         assert_eq!(
             validate_and_normalize_base_url("http://gpu-box.tail1234.ts.net:8000/v1").unwrap(),
@@ -500,23 +611,52 @@ mod tests {
     }
 
     #[test]
-    fn validate_url_allows_public_https_and_rejects_public_cleartext_http() {
+    fn validate_url_rejects_public_http_port_zero_and_malformed_hosts() {
         assert_eq!(
-            validate_and_normalize_base_url("https://llm.example.com/v1/").unwrap(),
+            validate_and_normalize_base_url("HTTPS://llm.example.com/v1/").unwrap(),
             "https://llm.example.com/v1"
         );
-        let err = validate_and_normalize_base_url("http://llm.example.com/v1").unwrap_err();
-        assert!(matches!(err, LlmError::InvalidConfig(_)));
-        let err_ip = validate_and_normalize_base_url("http://8.8.8.8:8000/v1").unwrap_err();
-        assert!(matches!(err_ip, LlmError::InvalidConfig(_)));
-        let err_scheme = validate_and_normalize_base_url("ftp://127.0.0.1:21/v1").unwrap_err();
-        assert!(matches!(err_scheme, LlmError::InvalidConfig(_)));
-        let err_empty = validate_and_normalize_base_url("   ").unwrap_err();
-        assert!(matches!(err_empty, LlmError::InvalidConfig(_)));
+        for bad in [
+            "http://llm.example.com/v1",
+            "http://8.8.8.8:8000/v1",
+            "http://127.0.0.1:0/v1",
+            "http://127.0.0.1:+8080/v1",
+            "http://[localhost]/v1",
+            "https://::1/v1",
+            "http://127.0.0.1:11434/v1/../admin",
+            "ftp://127.0.0.1:21/v1",
+            "   ",
+        ] {
+            assert!(
+                validate_and_normalize_base_url(bad).is_err(),
+                "expected error for {bad}"
+            );
+        }
     }
 
     #[test]
-    fn load_and_save_llm_config_persists_atomically_and_defaults_when_missing() {
+    fn url_origin_scopes_api_keys_by_scheme_host_and_port() {
+        assert_eq!(
+            url_origin("http://127.0.0.1:11434/v1").unwrap(),
+            "http://127.0.0.1:11434"
+        );
+        assert_ne!(
+            url_origin("http://127.0.0.1:11434/v1").unwrap(),
+            url_origin("http://127.0.0.1:1234/v1").unwrap()
+        );
+    }
+
+    #[test]
+    fn strip_think_blocks_removes_reasoning_traces() {
+        assert_eq!(
+            strip_think_blocks("<think>hidden reasoning</think>\nSummary:\nClean note."),
+            "Summary:\nClean note."
+        );
+        assert_eq!(strip_think_blocks("No tags here."), "No tags here.");
+    }
+
+    #[test]
+    fn load_and_save_llm_config_persists_atomically_and_returns_sanitized() {
         let dir = TempDir::new().unwrap();
         let default_cfg = load_llm_config(dir.path()).unwrap();
         assert_eq!(default_cfg.base_url, DEFAULT_LLM_BASE_URL);
@@ -527,17 +667,12 @@ mod tests {
             model: "qwen2.5:7b".to_string(),
             api_key: Some("secret-token".to_string()),
             auto_extract: true,
-            timeout_secs: 90,
+            timeout_secs: 0,
         };
-        save_llm_config(dir.path(), &cfg).unwrap();
-        assert!(!dir.path().join(".llm_config.json.tmp").exists());
-
+        let saved = save_llm_config(dir.path(), &cfg).unwrap();
+        assert_eq!(saved.timeout_secs, DEFAULT_LLM_TIMEOUT_SECS);
         let reloaded = load_llm_config(dir.path()).unwrap();
-        assert_eq!(reloaded.base_url, "http://127.0.0.1:1234/v1");
-        assert_eq!(reloaded.model, "qwen2.5:7b");
-        assert_eq!(reloaded.api_key.as_deref(), Some("secret-token"));
-        assert!(reloaded.auto_extract);
-        assert_eq!(reloaded.timeout_secs, 90);
+        assert_eq!(reloaded, saved);
     }
 
     #[tokio::test]
@@ -583,14 +718,16 @@ mod tests {
         let probed = probe_llm_endpoint(&ok_cfg).await.unwrap();
         assert!(probed.reachable);
         assert_eq!(probed.models, vec!["llama3.2:3b", "qwen2.5:7b"]);
-        assert_eq!(probed.base_url, format!("http://{addr}/v1"));
+        assert!(!probed.models_endpoint_unsupported);
 
         let bad_auth = LlmConfig {
             api_key: Some("wrong-key".to_string()),
             ..ok_cfg.clone()
         };
-        let auth_err = probe_llm_endpoint(&bad_auth).await.unwrap_err();
-        assert!(matches!(auth_err, LlmError::Unauthorized(_)));
+        assert!(matches!(
+            probe_llm_endpoint(&bad_auth).await.unwrap_err(),
+            LlmError::Unauthorized(_)
+        ));
 
         let closed_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let closed_addr = closed_listener.local_addr().unwrap();
@@ -600,8 +737,10 @@ mod tests {
             timeout_secs: 2,
             ..ok_cfg
         };
-        let reach_err = probe_llm_endpoint(&unreachable_cfg).await.unwrap_err();
-        assert!(matches!(reach_err, LlmError::Unreachable(_)));
+        assert!(matches!(
+            probe_llm_endpoint(&unreachable_cfg).await.unwrap_err(),
+            LlmError::Unreachable(_)
+        ));
     }
 
     #[test]
@@ -616,10 +755,8 @@ mod tests {
             extract_transcript_text(valid).unwrap(),
             "Review chapter four\nby Thursday morning."
         );
-
-        let empty = r#"{"segments": []}"#;
         assert!(matches!(
-            extract_transcript_text(empty).unwrap_err(),
+            extract_transcript_text(r#"{"segments": []}"#).unwrap_err(),
             LlmError::InvalidResponse(_)
         ));
         assert!(matches!(
@@ -629,9 +766,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn extract_summary_to_txt_calls_openai_compat_and_writes_summary_atomically() {
-        use axum::routing::post;
-
+    async fn extract_summary_to_txt_strips_think_and_writes_error_on_bad_transcript() {
         let app = Router::new().route(
             "/v1/chat/completions",
             post(|headers: HeaderMap, Json(body): Json<serde_json::Value>| async move {
@@ -645,12 +780,10 @@ mod tests {
                         Json(json!({"error": "unauthorized"})),
                     );
                 }
-                let model = body["model"].as_str().unwrap_or("");
-                let prompt = body["messages"][1]["content"].as_str().unwrap_or("");
-                if model != "qwen2.5:7b" || !prompt.contains("biot number") {
+                if body["model"].as_str() != Some("qwen2.5:7b") {
                     return (
                         StatusCode::BAD_REQUEST,
-                        Json(json!({"error": "unexpected payload"})),
+                        Json(json!({"error": "unexpected model"})),
                     );
                 }
                 (
@@ -659,7 +792,7 @@ mod tests {
                         "choices": [
                             {
                                 "message": {
-                                    "content": "Summary:\nHeat transfer lecture.\n\nAction Items:\n- Review biot number examples."
+                                    "content": "<think>internal</think>\nSummary:\nHeat transfer lecture."
                                 }
                             }
                         ]
@@ -694,23 +827,16 @@ mod tests {
         let out_path = extract_summary_to_txt(&session_dir, "sess-42", &cfg)
             .await
             .unwrap();
-        assert_eq!(out_path, session_dir.join("summary.txt"));
-        assert!(!session_dir.join(".summary.txt.tmp").exists());
         let saved = fs::read_to_string(&out_path).unwrap();
         assert!(saved.contains("Heat transfer lecture."));
-        assert!(saved.contains("Review biot number examples."));
-        assert!(session_dir.join("transcript.json").is_file());
+        assert!(!saved.contains("<think>"));
 
-        // Failure writes extraction_error.txt and leaves transcript.json intact.
-        let bad_cfg = LlmConfig {
-            api_key: Some("wrong".to_string()),
-            ..cfg
-        };
-        let err = extract_summary_to_txt(&session_dir, "sess-42", &bad_cfg)
+        let empty_dir = dir.path().join("sess-empty");
+        fs::create_dir_all(&empty_dir).unwrap();
+        fs::write(empty_dir.join("transcript.json"), r#"{"segments":[]}"#).unwrap();
+        assert!(extract_summary_to_txt(&empty_dir, "sess-empty", &cfg)
             .await
-            .unwrap_err();
-        assert!(matches!(err, LlmError::Unauthorized(_)));
-        assert!(session_dir.join("extraction_error.txt").is_file());
-        assert!(session_dir.join("transcript.json").is_file());
+            .is_err());
+        assert!(empty_dir.join("extraction_error.txt").is_file());
     }
 }

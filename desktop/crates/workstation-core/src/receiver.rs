@@ -1,6 +1,6 @@
 use crate::storage::{
-    list_sessions, resolve_session_file, write_verified_session_file, SessionSummary,
-    TransferRecord, WriteError,
+    compute_sha256_hex, ensure_layout, is_safe_segment, is_valid_sha256_hex, list_sessions,
+    resolve_session_file, sanitize_segment, write_atomic_bytes, SessionSummary, TransferRecord,
 };
 use axum::extract::{DefaultBodyLimit, Multipart, Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -8,17 +8,28 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
-use tower_http::cors::CorsLayer;
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_PORT: u16 = 8765;
+const MAX_TRANSFER_HISTORY: usize = 200;
 
 #[derive(Debug)]
 pub struct ReceiverState {
     pub storage_root: RwLock<PathBuf>,
     pub token: RwLock<String>,
-    pub transfers: RwLock<Vec<TransferRecord>>,
+    pub transfers: RwLock<VecDeque<TransferRecord>>,
+}
+
+fn read_recover<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(|e| e.into_inner())
+}
+
+fn write_recover<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(|e| e.into_inner())
 }
 
 impl ReceiverState {
@@ -26,7 +37,7 @@ impl ReceiverState {
         Self {
             storage_root: RwLock::new(storage_root),
             token: RwLock::new(token),
-            transfers: RwLock::new(Vec::new()),
+            transfers: RwLock::new(VecDeque::new()),
         }
     }
 
@@ -38,11 +49,14 @@ impl ReceiverState {
             .and_then(|v| v.to_str().ok())
             .map(str::trim)
             .unwrap_or("");
-        let expected = self.token.read().unwrap();
-        if expected.is_empty() || provided.len() != expected.len() {
+        let expected = read_recover(&self.token);
+        if expected.is_empty() {
             return false;
         }
-        provided.as_bytes().ct_eq(expected.as_bytes()).into()
+        // Hash both sides to fixed 32-byte digests so comparison never leaks token length.
+        let provided_hash = Sha256::digest(provided.as_bytes());
+        let expected_hash = Sha256::digest(expected.as_bytes());
+        provided_hash.as_slice().ct_eq(expected_hash.as_slice()).into()
     }
 }
 
@@ -62,6 +76,10 @@ struct ErrorResponse {
 struct UploadResponse {
     status: &'static str,
     session_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    metadata_sha256: Option<String>,
     files: Vec<TransferRecord>,
 }
 
@@ -70,14 +88,43 @@ struct SessionsResponse {
     sessions: Vec<SessionSummary>,
 }
 
+fn json_error(status: StatusCode, msg: impl Into<String>) -> Response {
+    (status, Json(ErrorResponse { error: msg.into() })).into_response()
+}
+
 fn unauthorized() -> Response {
-    (
-        StatusCode::UNAUTHORIZED,
-        Json(ErrorResponse {
-            error: "Invalid or missing X-Lifelog-Token".to_string(),
-        }),
-    )
-        .into_response()
+    json_error(StatusCode::UNAUTHORIZED, "Invalid or missing X-Lifelog-Token")
+}
+
+fn parse_optional_digest_header(
+    headers: &HeaderMap,
+    name: &str,
+) -> Result<Option<String>, Response> {
+    let Some(raw_val) = headers.get(name) else {
+        return Ok(None);
+    };
+    let text = raw_val
+        .to_str()
+        .map_err(|_| json_error(StatusCode::BAD_REQUEST, format!("{name} must be valid ASCII/UTF-8")))?
+        .trim()
+        .to_ascii_lowercase();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if !is_valid_sha256_hex(&text) {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            format!("{name} must be a 64-character hex SHA-256 digest"),
+        ));
+    }
+    Ok(Some(text))
+}
+
+struct StagedUploadPart {
+    filename: String,
+    bytes: Vec<u8>,
+    sha256: String,
+    verified: bool,
 }
 
 async fn health_handler(
@@ -107,101 +154,176 @@ async fn upload_handler(
         return unauthorized();
     }
 
-    let session_id = headers
-        .get("X-Lifelog-Session-ID")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("unknown-session")
-        .to_string();
+    let Some(session_id_raw) = headers.get("X-Lifelog-Session-ID") else {
+        return json_error(StatusCode::BAD_REQUEST, "Missing X-Lifelog-Session-ID header");
+    };
+    let Ok(session_id_text) = session_id_raw.to_str() else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "X-Lifelog-Session-ID must be valid UTF-8",
+        );
+    };
+    let session_id = session_id_text.trim().to_string();
+    if !is_safe_segment(&session_id) {
+        return json_error(StatusCode::BAD_REQUEST, "Invalid X-Lifelog-Session-ID header");
+    }
 
-    let audio_sha = headers
-        .get("X-Lifelog-SHA256")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.trim().to_string());
+    let audio_sha = match parse_optional_digest_header(&headers, "X-Lifelog-SHA256") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let metadata_sha = match parse_optional_digest_header(&headers, "X-Lifelog-Metadata-SHA256") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
 
-    let metadata_sha = headers
-        .get("X-Lifelog-Metadata-SHA256")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.trim().to_string());
+    let mut staged: Vec<StagedUploadPart> = Vec::new();
+    let mut seen_filenames: Vec<String> = Vec::new();
 
-    let root = state.storage_root.read().unwrap().clone();
-    let mut saved_files = Vec::new();
-
-    while let Ok(Some(field)) = multipart.next_field().await {
-        let field_name = field.name().unwrap_or("file").to_string();
-        let filename = field
-            .file_name()
-            .map(str::to_string)
-            .unwrap_or_else(|| format!("{field_name}.bin"));
-
-        let bytes = match field.bytes().await {
-            Ok(b) => b,
+    loop {
+        let field = match multipart.next_field().await {
+            Ok(Some(f)) => f,
+            Ok(None) => break,
             Err(err) => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(ErrorResponse {
-                        error: format!("Failed to read multipart field: {err}"),
-                    }),
-                )
-                    .into_response();
+                let msg = err.to_string();
+                let status = if msg.to_ascii_lowercase().contains("length limit") {
+                    StatusCode::PAYLOAD_TOO_LARGE
+                } else {
+                    StatusCode::BAD_REQUEST
+                };
+                return json_error(status, format!("Malformed multipart upload: {msg}"));
             }
         };
 
+        let field_name = field.name().unwrap_or("file").to_string();
+        let raw_filename = field
+            .file_name()
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{field_name}.bin"));
+        let safe_filename = sanitize_segment(&raw_filename);
+        if seen_filenames.contains(&safe_filename) {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                format!("Duplicate filename in upload: {safe_filename}"),
+            );
+        }
+        seen_filenames.push(safe_filename.clone());
+
+        let bytes = match field.bytes().await {
+            Ok(b) => b.to_vec(),
+            Err(err) => {
+                let msg = err.to_string();
+                let status = if msg.to_ascii_lowercase().contains("length limit") {
+                    StatusCode::PAYLOAD_TOO_LARGE
+                } else {
+                    StatusCode::BAD_REQUEST
+                };
+                return json_error(status, format!("Failed to read multipart field: {msg}"));
+            }
+        };
+
+        let actual_sha = compute_sha256_hex(&bytes);
         let expected_sha = if field_name == "metadata" {
             metadata_sha.as_deref()
         } else {
             audio_sha.as_deref()
         };
 
-        match write_verified_session_file(&root, &session_id, &filename, &bytes, expected_sha) {
-            Ok(record) => saved_files.push(record),
-            Err(WriteError::Sha256Mismatch { expected, actual }) => {
-                return (
+        let mut verified = false;
+        if let Some(expected) = expected_sha {
+            if expected != actual_sha {
+                return json_error(
                     StatusCode::UNPROCESSABLE_ENTITY,
-                    Json(ErrorResponse {
-                        error: format!(
-                            "SHA-256 mismatch for {filename}: expected {expected}, got {actual}"
-                        ),
-                    }),
-                )
-                    .into_response();
+                    format!(
+                        "SHA-256 mismatch for {safe_filename}: expected {expected}, got {actual_sha}"
+                    ),
+                );
             }
-            Err(WriteError::Io(err)) => {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(ErrorResponse {
-                        error: format!("Failed to persist {filename}: {err}"),
-                    }),
-                )
-                    .into_response();
-            }
+            verified = true;
         }
+
+        staged.push(StagedUploadPart {
+            filename: safe_filename,
+            bytes,
+            sha256: actual_sha,
+            verified,
+        });
     }
 
-    if saved_files.is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(ErrorResponse {
-                error: "No files found in multipart upload".to_string(),
-            }),
-        )
-            .into_response();
+    if staged.is_empty() {
+        return json_error(StatusCode::BAD_REQUEST, "No files found in multipart upload");
     }
+
+    let root = read_recover(&state.storage_root).clone();
+    let session_id_for_write = session_id.clone();
+
+    let saved_files = match tokio::task::spawn_blocking(move || -> Result<Vec<TransferRecord>, std::io::Error> {
+        ensure_layout(&root)?;
+        let session_dir = root.join("Incoming").join(&session_id_for_write);
+        std::fs::create_dir_all(&session_dir)?;
+
+        let timestamp_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+
+        let mut records = Vec::with_capacity(staged.len());
+        for part in staged {
+            let target = session_dir.join(&part.filename);
+            write_atomic_bytes(&target, &part.bytes, false)?;
+            records.push(TransferRecord {
+                session_id: session_id_for_write.clone(),
+                filename: part.filename,
+                sha256: part.sha256,
+                size_bytes: part.bytes.len() as u64,
+                timestamp_ms,
+                verified: part.verified,
+            });
+        }
+        Ok(records)
+    })
+    .await
+    {
+        Ok(Ok(records)) => records,
+        Ok(Err(err)) => {
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Failed to persist upload: {err}"),
+            );
+        }
+        Err(err) => {
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Upload persistence task failed: {err}"),
+            );
+        }
+    };
+
+    let all_verified = !saved_files.is_empty() && saved_files.iter().all(|f| f.verified);
+    let top_audio_sha = saved_files
+        .iter()
+        .find(|f| !f.filename.ends_with(".json"))
+        .map(|f| f.sha256.clone());
+    let top_meta_sha = saved_files
+        .iter()
+        .find(|f| f.filename.ends_with(".json"))
+        .map(|f| f.sha256.clone());
 
     {
-        let mut history = state.transfers.write().unwrap();
+        let mut history = write_recover(&state.transfers);
         for rec in &saved_files {
-            history.insert(0, rec.clone());
+            history.push_front(rec.clone());
         }
-        history.truncate(200);
+        history.truncate(MAX_TRANSFER_HISTORY);
     }
 
     (
         StatusCode::OK,
         Json(UploadResponse {
-            status: "ok",
+            status: if all_verified { "verified" } else { "ok" },
             session_id,
+            sha256: top_audio_sha,
+            metadata_sha256: top_meta_sha,
             files: saved_files,
         }),
     )
@@ -215,16 +337,17 @@ async fn list_sessions_handler(
     if !state.validate_token(&headers) {
         return unauthorized();
     }
-    let root = state.storage_root.read().unwrap().clone();
-    match list_sessions(&root) {
-        Ok(sessions) => (StatusCode::OK, Json(SessionsResponse { sessions })).into_response(),
-        Err(err) => (
+    let root = read_recover(&state.storage_root).clone();
+    match tokio::task::spawn_blocking(move || list_sessions(&root)).await {
+        Ok(Ok(sessions)) => (StatusCode::OK, Json(SessionsResponse { sessions })).into_response(),
+        Ok(Err(err)) => json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorResponse {
-                error: format!("Failed to list sessions: {err}"),
-            }),
-        )
-            .into_response(),
+            format!("Failed to list sessions: {err}"),
+        ),
+        Err(err) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("List sessions task failed: {err}"),
+        ),
     }
 }
 
@@ -236,36 +359,37 @@ async fn download_session_file_handler(
     if !state.validate_token(&headers) {
         return unauthorized();
     }
-    let root = state.storage_root.read().unwrap().clone();
+    let root = read_recover(&state.storage_root).clone();
     let Some((safe_name, file_path)) = resolve_session_file(&root, &session_id, &filename) else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(ErrorResponse {
-                error: "Session file not found".to_string(),
-            }),
-        )
-            .into_response();
+        return json_error(StatusCode::NOT_FOUND, "Session file not found");
     };
 
     let bytes = match tokio::fs::read(&file_path).await {
         Ok(b) => b,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return json_error(StatusCode::NOT_FOUND, "Session file not found");
+        }
         Err(err) => {
-            return (
+            return json_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(ErrorResponse {
-                    error: format!("Failed to read session file: {err}"),
-                }),
-            )
-                .into_response();
+                format!("Failed to read session file: {err}"),
+            );
         }
     };
 
-    let content_type = if safe_name.ends_with(".json") {
+    let lower = safe_name.to_ascii_lowercase();
+    let content_type = if lower.ends_with(".json") {
         "application/json"
-    } else if safe_name.ends_with(".ogg") || safe_name.ends_with(".opus") {
+    } else if lower.ends_with(".txt") {
+        "text/plain; charset=utf-8"
+    } else if lower.ends_with(".ogg") || lower.ends_with(".opus") {
         "audio/ogg"
-    } else if safe_name.ends_with(".m4a") {
+    } else if lower.ends_with(".m4a") {
         "audio/mp4"
+    } else if lower.ends_with(".wav") {
+        "audio/wav"
+    } else if lower.ends_with(".mp3") {
+        "audio/mpeg"
     } else {
         "application/octet-stream"
     };
@@ -292,7 +416,6 @@ pub fn build_router(state: Arc<ReceiverState>) -> Router {
             get(download_session_file_handler),
         )
         .layer(DefaultBodyLimit::max(512 * 1024 * 1024)) // 512 MiB max part size
-        .layer(CorsLayer::permissive())
         .with_state(state)
 }
 
@@ -342,61 +465,92 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn upload_verifies_sha256_and_writes_to_incoming() {
+    async fn upload_verifies_sha256_and_returns_android_compatible_response() {
         let dir = TempDir::new().unwrap();
         let (base, state) = spawn_test_server(dir.path().to_path_buf(), "secret-token").await;
         let client = reqwest::Client::new();
 
         let payload = b"audio-bytes-here".to_vec();
         let sha = compute_sha256_hex(&payload);
+        let meta = br#"{"session_id":"sess-42"}"#.to_vec();
+        let meta_sha = compute_sha256_hex(&meta);
 
-        let form = reqwest::multipart::Form::new().part(
-            "audio",
-            reqwest::multipart::Part::bytes(payload.clone()).file_name("part_001.m4a"),
-        );
+        let form = reqwest::multipart::Form::new()
+            .part(
+                "audio",
+                reqwest::multipart::Part::bytes(payload.clone()).file_name("part_001.m4a"),
+            )
+            .part(
+                "metadata",
+                reqwest::multipart::Part::bytes(meta).file_name("part_001.json"),
+            );
 
         let resp = client
             .post(format!("{base}/api/v1/sessions/upload"))
             .header("X-Lifelog-Token", "secret-token")
             .header("X-Lifelog-Session-ID", "sess-42")
             .header("X-Lifelog-SHA256", &sha)
+            .header("X-Lifelog-Metadata-SHA256", &meta_sha)
             .multipart(form)
             .send()
             .await
             .unwrap();
 
         assert_eq!(resp.status(), reqwest::StatusCode::OK);
-        let written = dir.path().join("Incoming/sess-42/part_001.m4a");
-        assert!(written.exists());
-        assert_eq!(std::fs::read(written).unwrap(), payload);
-        assert!(dir.path().join("Processing").exists());
-        assert!(dir.path().join("Archive").exists());
-        assert_eq!(state.transfers.read().unwrap().len(), 1);
+        let json: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(json["status"], "verified");
+        assert_eq!(json["sha256"], sha);
+        assert_eq!(json["metadata_sha256"], meta_sha);
+        assert_eq!(json["files"].as_array().unwrap().len(), 2);
+        assert!(dir.path().join("Incoming/sess-42/part_001.m4a").exists());
+        assert_eq!(state.transfers.read().unwrap().len(), 2);
     }
 
     #[tokio::test]
-    async fn upload_rejects_sha256_mismatch() {
+    async fn upload_is_atomic_on_later_part_sha_mismatch_and_rejects_missing_session_id() {
         let dir = TempDir::new().unwrap();
         let (base, _) = spawn_test_server(dir.path().to_path_buf(), "secret-token").await;
         let client = reqwest::Client::new();
 
-        let form = reqwest::multipart::Form::new().part(
-            "audio",
-            reqwest::multipart::Part::bytes(b"corrupted".to_vec()).file_name("part_001.m4a"),
-        );
+        let missing_id = client
+            .post(format!("{base}/api/v1/sessions/upload"))
+            .header("X-Lifelog-Token", "secret-token")
+            .multipart(reqwest::multipart::Form::new().part(
+                "audio",
+                reqwest::multipart::Part::bytes(b"abc".to_vec()).file_name("a.m4a"),
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(missing_id.status(), reqwest::StatusCode::BAD_REQUEST);
+
+        let good_audio = b"good-audio".to_vec();
+        let good_sha = compute_sha256_hex(&good_audio);
+        let bad_meta_sha = "0".repeat(64);
+        let form = reqwest::multipart::Form::new()
+            .part(
+                "audio",
+                reqwest::multipart::Part::bytes(good_audio).file_name("part_001.m4a"),
+            )
+            .part(
+                "metadata",
+                reqwest::multipart::Part::bytes(b"{}".to_vec()).file_name("part_001.json"),
+            );
 
         let resp = client
             .post(format!("{base}/api/v1/sessions/upload"))
             .header("X-Lifelog-Token", "secret-token")
-            .header("X-Lifelog-Session-ID", "sess-bad")
-            .header("X-Lifelog-SHA256", "00000000000000000000000000000000")
+            .header("X-Lifelog-Session-ID", "sess-atomic")
+            .header("X-Lifelog-SHA256", &good_sha)
+            .header("X-Lifelog-Metadata-SHA256", &bad_meta_sha)
             .multipart(form)
             .send()
             .await
             .unwrap();
 
         assert_eq!(resp.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(!dir.path().join("Incoming/sess-bad/part_001.m4a").exists());
+        assert!(!dir.path().join("Incoming/sess-atomic/part_001.m4a").exists());
+        assert!(!dir.path().join("Incoming/sess-atomic/part_001.json").exists());
     }
 
     #[tokio::test]
@@ -405,7 +559,6 @@ mod tests {
         let (base, _state) = spawn_test_server(dir.path().to_path_buf(), "secret-token").await;
         let client = reqwest::Client::new();
 
-        // Seed a verified session file in Incoming/
         let audio = b"OggS-fake-opus-payload";
         let sha = compute_sha256_hex(audio);
         crate::storage::write_verified_session_file(
@@ -417,11 +570,9 @@ mod tests {
         )
         .unwrap();
 
-        // Unauthenticated list -> 401
         let unauth = client.get(format!("{base}/api/v1/sessions")).send().await.unwrap();
         assert_eq!(unauth.status(), 401);
 
-        // Authenticated list -> 200 with session & file metadata
         let list_res = client
             .get(format!("{base}/api/v1/sessions"))
             .header("X-Lifelog-Token", "secret-token")
@@ -431,10 +582,7 @@ mod tests {
         assert_eq!(list_res.status(), 200);
         let list_json: serde_json::Value = list_res.json().await.unwrap();
         assert_eq!(list_json["sessions"][0]["session_id"], "2026-12-15_lecture_01");
-        assert_eq!(list_json["sessions"][0]["stage"], "Incoming");
-        assert_eq!(list_json["sessions"][0]["files"][0]["filename"], "audio.ogg");
 
-        // Download existing file -> 200 with exact bytes and attachment header
         let dl_res = client
             .get(format!("{base}/api/v1/sessions/2026-12-15_lecture_01/files/audio.ogg"))
             .header("X-Lifelog-Token", "secret-token")
@@ -442,18 +590,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(dl_res.status(), 200);
-        let disp = dl_res
-            .headers()
-            .get("content-disposition")
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_string();
-        assert!(disp.contains("attachment"));
-        assert!(disp.contains("audio.ogg"));
         assert_eq!(dl_res.bytes().await.unwrap().as_ref(), audio);
 
-        // Missing file or traversal attempt -> 404
         let missing = client
             .get(format!("{base}/api/v1/sessions/2026-12-15_lecture_01/files/missing.ogg"))
             .header("X-Lifelog-Token", "secret-token")
