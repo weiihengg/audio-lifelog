@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const STAGES: [&str; 3] = ["Incoming", "Processing", "Archive"];
+pub const ALLOWED_AUDIO_EXTS: [&str; 5] = ["ogg", "opus", "m4a", "wav", "mp3"];
+pub const MAX_AUDIO_BYTES: u64 = 64 * 1024 * 1024;
 const STORAGE_ROOT_SETTINGS_FILE: &str = "storage_root.txt";
 const MAX_SEGMENT_LEN: usize = 128;
 
@@ -379,6 +381,59 @@ pub fn resolve_session_file(root: &Path, session_id: &str, filename: &str) -> Op
     None
 }
 
+pub fn is_allowed_audio_filename(filename: &str) -> bool {
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    ALLOWED_AUDIO_EXTS.contains(&ext.as_str())
+}
+
+pub fn audio_mime_type(filename: &str) -> &'static str {
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "ogg" | "opus" => "audio/ogg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "mp3" => "audio/mpeg",
+        _ => "application/octet-stream",
+    }
+}
+
+pub fn read_session_audio_bytes(
+    root: &Path,
+    session_id: &str,
+    filename: &str,
+) -> Result<Vec<u8>, String> {
+    read_session_audio_bytes_with_limit(root, session_id, filename, MAX_AUDIO_BYTES)
+}
+
+pub fn read_session_audio_bytes_with_limit(
+    root: &Path,
+    session_id: &str,
+    filename: &str,
+    max_bytes: u64,
+) -> Result<Vec<u8>, String> {
+    if !is_allowed_audio_filename(filename) {
+        return Err("Unsupported audio file type".to_string());
+    }
+    let (_, path) = resolve_session_file(root, session_id, filename)
+        .ok_or_else(|| "Audio file not found".to_string())?;
+    let meta = fs::metadata(&path).map_err(|e| format!("Failed to inspect audio file: {e}"))?;
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "Audio file exceeds inline playback limit ({} MB)",
+            (max_bytes / (1024 * 1024)).max(1)
+        ));
+    }
+    fs::read(&path).map_err(|e| format!("Failed to read audio file: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,5 +478,33 @@ mod tests {
         fs::create_dir_all(&session_dir).unwrap();
         std::os::unix::fs::symlink(&outside, session_dir.join("link.txt")).unwrap();
         assert!(resolve_session_file(dir.path(), "sess-1", "link.txt").is_none());
+    }
+
+    #[test]
+    fn audio_helpers_validate_extensions_mime_and_size_limit() {
+        assert!(is_allowed_audio_filename("part_001.OGG"));
+        assert!(is_allowed_audio_filename("clip.opus"));
+        assert!(!is_allowed_audio_filename("summary.txt"));
+        assert_eq!(audio_mime_type("part.opus"), "audio/ogg");
+        assert_eq!(audio_mime_type("part.m4a"), "audio/mp4");
+        assert_eq!(audio_mime_type("part.wav"), "audio/wav");
+        assert_eq!(audio_mime_type("part.mp3"), "audio/mpeg");
+
+        let dir = TempDir::new().unwrap();
+        let session_dir = dir.path().join("Archive/sess-audio");
+        fs::create_dir_all(&session_dir).unwrap();
+        fs::write(session_dir.join("part_001.ogg"), b"OggS123456").unwrap();
+        fs::write(session_dir.join("summary.txt"), b"notes").unwrap();
+
+        let bytes = read_session_audio_bytes_with_limit(dir.path(), "sess-audio", "part_001.ogg", 64)
+            .unwrap();
+        assert_eq!(bytes, b"OggS123456");
+
+        assert!(read_session_audio_bytes_with_limit(dir.path(), "sess-audio", "summary.txt", 64)
+            .is_err());
+        assert!(read_session_audio_bytes_with_limit(dir.path(), "sess-audio", "part_001.ogg", 4)
+            .is_err());
+        assert!(read_session_audio_bytes_with_limit(dir.path(), "../sess-audio", "part_001.ogg", 64)
+            .is_err());
     }
 }

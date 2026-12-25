@@ -17,14 +17,13 @@ use workstation_core::processor::{
 use workstation_core::receiver::{build_router, ReceiverState, DEFAULT_PORT};
 use workstation_core::storage::{
     ensure_layout, is_safe_segment, list_sessions, load_or_create_token, load_storage_root,
-    regenerate_token, resolve_session_file, sanitize_segment, save_storage_root, SessionSummary,
-    TransferRecord,
+    read_session_audio_bytes, regenerate_token, resolve_session_file, sanitize_segment,
+    save_storage_root, SessionSummary, TransferRecord, ALLOWED_AUDIO_EXTS,
 };
 use workstation_core::tls::{load_or_create_tls_identity, rustls_server_config, serve_tls};
 
 const ALLOWED_EXTERNAL_PREFIX: &str = "https://github.com/weiihengg/audio-lifelog";
 const MAX_INSPECTOR_TEXT_BYTES: usize = 512 * 1024;
-const ALLOWED_IMPORT_EXTS: [&str; 5] = ["ogg", "opus", "m4a", "wav", "mp3"];
 
 pub struct AppState {
     pub receiver: Arc<ReceiverState>,
@@ -176,6 +175,17 @@ fn get_session_file_text(
 }
 
 #[tauri::command]
+fn get_session_audio_bytes(
+    session_id: String,
+    filename: String,
+    state: State<'_, AppState>,
+) -> Result<tauri::ipc::Response, String> {
+    let root = read_lock(&state.receiver.storage_root, "storage_root")?.clone();
+    let bytes = read_session_audio_bytes(&root, &session_id, &filename)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
 fn save_session_file_as(
     session_id: String,
     filename: String,
@@ -205,10 +215,10 @@ fn import_audio_file(
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
-    if !ALLOWED_IMPORT_EXTS.contains(&ext.as_str()) {
+    if !ALLOWED_AUDIO_EXTS.contains(&ext.as_str()) {
         return Err(format!(
             "Unsupported audio format '.{ext}' (allowed: {})",
-            ALLOWED_IMPORT_EXTS.join(", ")
+            ALLOWED_AUDIO_EXTS.join(", ")
         ));
     }
     let raw_name = src
@@ -548,6 +558,7 @@ pub fn run() {
             get_transfers,
             get_sessions,
             get_session_file_text,
+            get_session_audio_bytes,
             save_session_file_as,
             import_audio_file,
             process_session_command,
