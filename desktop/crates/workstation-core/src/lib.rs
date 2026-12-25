@@ -1,3 +1,4 @@
+pub mod llm;
 pub mod network;
 pub mod processor;
 pub mod receiver;

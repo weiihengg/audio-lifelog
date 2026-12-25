@@ -156,6 +156,7 @@ pub struct SessionSummary {
     pub stage: String,
     pub files: Vec<SessionFileInfo>,
     pub has_transcript: bool,
+    pub has_summary_txt: bool,
 }
 
 pub fn list_sessions(root: &Path) -> std::io::Result<Vec<SessionSummary>> {
@@ -180,6 +181,7 @@ pub fn list_sessions(root: &Path) -> std::io::Result<Vec<SessionSummary>> {
             }
             let mut files = Vec::new();
             let mut has_transcript = false;
+            let mut has_summary_txt = false;
             if let Ok(file_entries) = fs::read_dir(&path) {
                 for f in file_entries.flatten() {
                     let f_path = f.path();
@@ -195,6 +197,9 @@ pub fn list_sessions(root: &Path) -> std::io::Result<Vec<SessionSummary>> {
                     if filename == "transcript.json" {
                         has_transcript = true;
                     }
+                    if filename == "summary.txt" {
+                        has_summary_txt = true;
+                    }
                     let size_bytes = f.metadata().map(|m| m.len()).unwrap_or(0);
                     files.push(SessionFileInfo {
                         filename,
@@ -208,6 +213,7 @@ pub fn list_sessions(root: &Path) -> std::io::Result<Vec<SessionSummary>> {
                 stage: stage.to_string(),
                 files,
                 has_transcript,
+                has_summary_txt,
             });
         }
     }

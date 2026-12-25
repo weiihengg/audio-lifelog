@@ -1,6 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { checkLatestDesktopRelease, detectDesktopPlatform } from "./updater.js";
+import {
+  formatExtractionButtonLabel,
+  formatProbeStatus,
+  formatSessionLabel,
+} from "./llm_ui.js";
 import QRCode from "qrcode";
 
 let currentStatus = null;
@@ -53,9 +58,7 @@ async function refreshSessions() {
     row.className = "transfer-item";
     const info = document.createElement("div");
     const title = document.createElement("strong");
-    title.textContent = session.has_transcript
-      ? `${session.session_id} (${session.stage} · Transcribed)`
-      : `${session.session_id} (${session.stage})`;
+    title.textContent = formatSessionLabel(session);
     info.appendChild(title);
 
     const actions = document.createElement("div");
@@ -81,6 +84,30 @@ async function refreshSessions() {
         }
       });
       actions.appendChild(procBtn);
+    }
+    if (session.stage === "Archive" && session.has_transcript) {
+      const extractBtn = document.createElement("button");
+      extractBtn.className = "btn small secondary";
+      extractBtn.textContent = formatExtractionButtonLabel(session);
+      extractBtn.addEventListener("click", async () => {
+        const errEl = document.getElementById("session-error");
+        errEl.hidden = true;
+        errEl.textContent = "";
+        extractBtn.disabled = true;
+        extractBtn.textContent = "Extracting…";
+        try {
+          await invoke("extract_session_summary_command", {
+            sessionId: session.session_id,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          errEl.textContent = `Summary extraction failed for ${session.session_id}: ${msg}`;
+          errEl.hidden = false;
+        } finally {
+          await refreshSessions();
+        }
+      });
+      actions.appendChild(extractBtn);
     }
     for (const file of session.files) {
       const btn = document.createElement("button");
@@ -185,7 +212,94 @@ checkUpdateBtn.addEventListener("click", async () => {
   }
 });
 
+async function refreshLlmConfig() {
+  const errEl = document.getElementById("llm-error");
+  try {
+    const cfg = await invoke("get_llm_config");
+    document.getElementById("llm-base-url").value = cfg.base_url || "";
+    document.getElementById("llm-model").value = cfg.model || "";
+    document.getElementById("llm-auto-extract").checked = Boolean(cfg.auto_extract);
+    const keyInput = document.getElementById("llm-api-key");
+    keyInput.placeholder = cfg.has_api_key
+      ? "Saved (leave blank to keep)"
+      : "Leave blank if not required";
+  } catch (err) {
+    errEl.textContent = `Failed to load model config: ${err}`;
+    errEl.hidden = false;
+  }
+}
+
+document.getElementById("llm-test-btn").addEventListener("click", async () => {
+  const btn = document.getElementById("llm-test-btn");
+  const statusEl = document.getElementById("llm-probe-status");
+  const errEl = document.getElementById("llm-error");
+  const datalist = document.getElementById("llm-model-list");
+  errEl.hidden = true;
+  errEl.textContent = "";
+  statusEl.textContent = "Probing…";
+  btn.disabled = true;
+  try {
+    const result = await invoke("probe_llm_connection", {
+      baseUrl: document.getElementById("llm-base-url").value,
+      model: document.getElementById("llm-model").value,
+      apiKey: document.getElementById("llm-api-key").value || null,
+    });
+    statusEl.textContent = formatProbeStatus(result);
+    statusEl.style.color = "var(--ok)";
+    datalist.innerHTML = "";
+    for (const modelId of result.models || []) {
+      const opt = document.createElement("option");
+      opt.value = modelId;
+      datalist.appendChild(opt);
+    }
+    const modelInput = document.getElementById("llm-model");
+    if (!modelInput.value && result.models && result.models.length > 0) {
+      modelInput.value = result.models[0];
+    }
+  } catch (err) {
+    statusEl.textContent = "Unreachable";
+    statusEl.style.color = "#B91C1C";
+    errEl.textContent = String(err);
+    errEl.hidden = false;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("llm-save-btn").addEventListener("click", async () => {
+  const btn = document.getElementById("llm-save-btn");
+  const statusEl = document.getElementById("llm-probe-status");
+  const errEl = document.getElementById("llm-error");
+  errEl.hidden = true;
+  errEl.textContent = "";
+  btn.disabled = true;
+  try {
+    const saved = await invoke("save_llm_config_command", {
+      baseUrl: document.getElementById("llm-base-url").value,
+      model: document.getElementById("llm-model").value,
+      apiKey: document.getElementById("llm-api-key").value || null,
+      clearApiKey: false,
+      autoExtract: document.getElementById("llm-auto-extract").checked,
+      timeoutSecs: null,
+    });
+    document.getElementById("llm-base-url").value = saved.base_url;
+    document.getElementById("llm-model").value = saved.model;
+    document.getElementById("llm-api-key").value = "";
+    document.getElementById("llm-api-key").placeholder = saved.has_api_key
+      ? "Saved (leave blank to keep)"
+      : "Leave blank if not required";
+    statusEl.textContent = "Saved";
+    statusEl.style.color = "var(--ok)";
+  } catch (err) {
+    errEl.textContent = String(err);
+    errEl.hidden = false;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 refreshStatus();
+refreshLlmConfig();
 refreshTransfers();
 refreshSessions();
 setInterval(() => {

@@ -59,6 +59,40 @@
 
       <section class="card">
         <div class="card-header">
+          <h2>Local Model (OpenAI-Compatible /v1)</h2>
+          <span id="llm-probe-status" class="badge">Not tested</span>
+        </div>
+        <p class="muted">Connect Ollama, LM Studio, vLLM, or any OpenAI-compatible <code>/v1</code> server to extract plain-text notes (<code>summary.txt</code>).</p>
+        <div class="llm-grid">
+          <div class="field">
+            <label class="label" for="llm-base-url">Base URL</label>
+            <input id="llm-base-url" type="url" placeholder="http://127.0.0.1:11434/v1" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label class="label" for="llm-model">Model</label>
+            <input id="llm-model" type="text" list="llm-model-list" placeholder="e.g. qwen2.5:7b" autocomplete="off" />
+            <datalist id="llm-model-list"></datalist>
+          </div>
+          <div class="field">
+            <label class="label" for="llm-api-key">API Key (optional)</label>
+            <input id="llm-api-key" type="password" placeholder="Leave blank if not required" autocomplete="off" />
+          </div>
+        </div>
+        <div class="llm-actions">
+          <label class="checkbox-row">
+            <input id="llm-auto-extract" type="checkbox" />
+            <span>Auto-extract <code>summary.txt</code> after Process</span>
+          </label>
+          <div class="btn-row">
+            <button id="llm-test-btn" class="btn secondary">Test Connection</button>
+            <button id="llm-save-btn" class="btn">Save Model</button>
+          </div>
+        </div>
+        <div id="llm-error" class="muted" role="alert" hidden style="color:#B91C1C;margin-top:8px;margin-bottom:0;"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
           <h2>Sessions &amp; Downloads</h2>
           <span id="session-count" class="muted">0 sessions</span>
         </div>
