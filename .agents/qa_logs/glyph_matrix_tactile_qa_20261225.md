@@ -21,3 +21,19 @@
 - `cd android && ./gradlew testDebugUnitTest --tests "com.audio.lifelog.glyph.*"` → **BUILD SUCCESSFUL** (exact `137` & `489` LED masks, `DISARMED` all-zeros invariant, AOD PWM cap, rear-button routing)
 - Previously passed `com.audio.lifelog.ui.*` & `com.audio.lifelog.haptics.*` (39/39)
 - Physical Nothing Phone (3) / (4a) Pro LED brightness (`0..2047` PWM) & `EVENT_AOD` hardware verification → **NOT EXECUTED (OS/hardware gap)**
+
+
+## TDD UI/UX & QA Gate Enforcement Pass (2026-12-25)
+- Added Section 6 to `.docs/DESIGN.md` and created `.docs/standards/UI_QA_CHECKLIST.md` tracking ease of use, intuitiveness, **audio playback state indicator**, **voice waveform visualization**, live progress feedback, accessibility, WCAG AA contrast, anti-slop hygiene, and honest `MISSING` / `PARTIAL` gaps.
+- Wired `UI/UX design system, contrast & anti-slop QA gate` (`tests/unit/test_ui_qa_gate.py`) and `Desktop UI/UX, Glyph Matrix & updater QA tests` (`npm run test:qa`) into `.github/workflows/test-gate.yml` and `desktop/package.json`.
+- **Real bugs caught RED → fixed GREEN:**
+  1. `desktop/src/core/store.js`: `selectActiveSession` returned a stale hidden session when `search` filtered it out → scoped lookup to `visible`.
+  2. `desktop/src/views/inspector.js` & `settings_modal.js`: missing `role="tablist"`/`role="tab"`/`aria-selected`, missing `aria-label` on tablists & QR canvas, missing `htmlFor`/`id` bindings, missing `role="status"`/`aria-live="polite"`, and unhandled clipboard/IPC errors on `Copy`, `Reset Key`, `Choose Folder…`, `Show in Folder`, `Download Update` → fixed and covered in `desktop/tests/views_a11y_ux.test.mjs`.
+  3. `desktop/src/styles/tokens.css`: WCAG AA contrast on `--selected` (`#e8e8ed`) failed for `--live` (`#d70015` 4.41:1), `--amber` (`#b25000` 4.26:1), and `--ok` (`#1d7a36` 4.42:1) → refined to `#c40014` (5.12:1), `#9a4500` (5.33:1), and `#1a6e30` (5.18:1); synced `.docs/DESIGN.md`.
+  4. `android/.../GlyphMatrixView.java`: constructor unconditionally called `setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES)`, overwriting XML `android:importantForAccessibility="no"` and causing double TalkBack announcements → guarded behind `IMPORTANT_FOR_ACCESSIBILITY_AUTO` check and skipped `setContentDescription` when `NO`.
+- **Verified results:**
+  - `cd desktop && npm run build && npm run test:qa` → **PASS (Vite 1.91s; 26/26 JS tests across 8 suites)**.
+  - `python3 -m unittest tests/unit/test_ui_qa_gate.py tests/unit/test_packaging_sanity.py tests/unit/test_ci_release_contract.py -v` → **PASS (31/31)**.
+  - `ruff check --no-cache tests/unit/test_ui_qa_gate.py` → **All checks passed!**.
+  - `cd android && ./gradlew testDebugUnitTest --tests "com.audio.lifelog.ui.*" --tests "com.audio.lifelog.glyph.*" --tests "com.audio.lifelog.haptics.*"` → **BUILD SUCCESSFUL (46/46 passed, 0 failures, 0 errors, 0 skipped)**.
+  - **Known gaps tracked honestly (not claimed passing):** Desktop inline audio playback & voice waveform (`MISSING`), Android voice waveform scrubber (`MISSING`), Android calm playing-state header (`PARTIAL`), native macOS/Windows WebView & physical Nothing Phone (3)/(4a) Pro hardware (`NOT EXECUTED (OS/hardware gap)`).

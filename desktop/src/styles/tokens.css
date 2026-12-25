@@ -12,11 +12,11 @@
   --ink-2: #5e5e63; /* ~6.5:1 on white, ~5.9:1 on #f5f5f7 */
   --ink-3: #86868b;
 
-  /* Semantic accents: micro-dots, live recording, and real errors ONLY */
-  --live: #d70015;
+  /* Semantic accents: micro-dots, live recording, and real errors ONLY (>= 5:1 WCAG AA on all surfaces) */
+  --live: #c40014;
   --live-bg: #fff1f2;
-  --amber: #b25000;
-  --ok: #1d7a36;
+  --amber: #9a4500;
+  --ok: #1a6e30;
 
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;

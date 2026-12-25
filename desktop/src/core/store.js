@@ -92,7 +92,7 @@ export function selectVisibleSessions(state) {
 export function selectActiveSession(state) {
   const visible = selectVisibleSessions(state);
   if (state.selectedId) {
-    const exact = state.sessions.find((s) => s.session_id === state.selectedId);
+    const exact = visible.find((s) => s.session_id === state.selectedId);
     if (exact) return exact;
   }
   return visible[0] ?? null;

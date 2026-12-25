@@ -57,7 +57,9 @@ public final class GlyphMatrixView extends View {
         wellPaint.setStyle(Paint.Style.FILL);
         wellPaint.setColor(0xFFECEEF1);
         ledPaint.setStyle(Paint.Style.FILL);
-        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        if (getImportantForAccessibility() == IMPORTANT_FOR_ACCESSIBILITY_AUTO) {
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        }
         updateContentDescription();
     }
 
@@ -81,6 +83,9 @@ public final class GlyphMatrixView extends View {
     }
 
     private void updateContentDescription() {
+        if (getImportantForAccessibility() == IMPORTANT_FOR_ACCESSIBILITY_NO) {
+            return;
+        }
         switch (currentState) {
             case RECORDING:
                 setContentDescription("Glyph matrix: recording active");

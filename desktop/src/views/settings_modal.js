@@ -27,6 +27,8 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
   header.className = "sheet-header";
   const seg = document.createElement("div");
   seg.className = "segmented";
+  seg.setAttribute("role", "tablist");
+  seg.setAttribute("aria-label", "Settings sections");
   const tabs = [
     { id: "phone", label: "Phone & Sync" },
     { id: "transcription", label: "Transcription" },
@@ -38,6 +40,8 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "seg-btn";
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", "false");
     b.textContent = t.label;
     b.addEventListener("click", () => {
       activeTab = t.id;
@@ -78,6 +82,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     canvas.className = "qr-canvas";
     canvas.width = 160;
     canvas.height = 160;
+    canvas.setAttribute("aria-label", "Pairing QR code");
 
     const right = document.createElement("div");
     right.className = "setting-row";
@@ -86,8 +91,10 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
 
     const addrLabel = document.createElement("label");
     addrLabel.className = "setting-label";
+    addrLabel.setAttribute("for", "settings-address-select");
     addrLabel.textContent = "Address";
     const addrSelect = document.createElement("select");
+    addrSelect.id = "settings-address-select";
     addrSelect.className = "select";
     const hasReal = status.addresses?.length > 0;
     const addrs = hasReal ? status.addresses : [{ kind: "this computer only", ip: "127.0.0.1" }];
@@ -144,9 +151,13 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     copyBtn.className = "btn";
     copyBtn.textContent = "Copy";
     copyBtn.addEventListener("click", async () => {
-      await navigator.clipboard.writeText(status.token);
-      copyBtn.textContent = "Copied";
-      setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
+      try {
+        await navigator.clipboard.writeText(status.token);
+        copyBtn.textContent = "Copied";
+        setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
+      } catch (err) {
+        store.setState({ globalError: `Could not copy pairing key: ${err}` });
+      }
     });
     const resetBtn = document.createElement("button");
     resetBtn.type = "button";
@@ -162,9 +173,14 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
         return;
       }
       rotateArmedUntil = 0;
-      await ipc.rotateToken();
-      await onRefreshAll();
-      render();
+      try {
+        await ipc.rotateToken();
+        await onRefreshAll();
+        render();
+      } catch (err) {
+        resetBtn.textContent = "Reset Key";
+        store.setState({ globalError: `Could not reset pairing key: ${err}` });
+      }
     });
     kInline.append(kVal, copyBtn, resetBtn);
     keyRow.append(kLabel, kInline);
@@ -184,8 +200,10 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     qRow.className = "setting-row";
     const qLbl = document.createElement("label");
     qLbl.className = "setting-label";
+    qLbl.setAttribute("for", "settings-whisper-select");
     qLbl.textContent = "Accuracy";
     const qSel = document.createElement("select");
+    qSel.id = "settings-whisper-select";
     qSel.className = "select";
     for (const p of WHISPER_PROFILES) {
       const opt = document.createElement("option");
@@ -215,17 +233,25 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     changeBtn.className = "btn";
     changeBtn.textContent = "Choose Folder…";
     changeBtn.addEventListener("click", async () => {
-      const picked = await ipc.chooseStorageRoot();
-      if (picked) {
-        await onRefreshAll();
-        render();
+      try {
+        const picked = await ipc.chooseStorageRoot();
+        if (picked) {
+          await onRefreshAll();
+          render();
+        }
+      } catch (err) {
+        store.setState({ globalError: `Could not change folder: ${err}` });
       }
     });
     const openBtn = document.createElement("button");
     openBtn.type = "button";
     openBtn.className = "btn";
     openBtn.textContent = "Show in Folder";
-    openBtn.addEventListener("click", () => ipc.revealFolder(null));
+    openBtn.addEventListener("click", () => {
+      ipc.revealFolder(null).catch((err) => {
+        store.setState({ globalError: `Could not open folder: ${err}` });
+      });
+    });
     fBtns.append(changeBtn, openBtn);
     fRow.append(fLbl, fPath, fBtns);
 
@@ -250,12 +276,14 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     pSeg.className = "segmented";
 
     const urlInput = document.createElement("input");
+    urlInput.id = "settings-ai-url";
     urlInput.type = "url";
     urlInput.className = "input mono";
     urlInput.value = cfg.base_url;
     urlInput.placeholder = "http://127.0.0.1:11434/v1";
 
     const modelInput = document.createElement("input");
+    modelInput.id = "settings-ai-model";
     modelInput.type = "text";
     modelInput.className = "input";
     modelInput.setAttribute("list", "settings-model-list");
@@ -270,6 +298,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     }
 
     const keyInput = document.createElement("input");
+    keyInput.id = "settings-ai-key";
     keyInput.type = "password";
     keyInput.className = "input";
     const updateKeyHint = () => {
@@ -311,6 +340,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     mRow.className = "setting-row";
     const mLbl = document.createElement("label");
     mLbl.className = "setting-label";
+    mLbl.setAttribute("for", "settings-ai-model");
     mLbl.textContent = "Model name";
     mRow.append(mLbl, modelInput, datalist);
 
@@ -332,9 +362,11 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     advSum.textContent = "Server address & key";
     const uLbl = document.createElement("label");
     uLbl.className = "setting-label";
+    uLbl.setAttribute("for", "settings-ai-url");
     uLbl.textContent = "Address";
     const kLbl = document.createElement("label");
     kLbl.className = "setting-label";
+    kLbl.setAttribute("for", "settings-ai-key");
     kLbl.style.marginTop = "8px";
     kLbl.textContent = "API key (optional)";
     const kRow = document.createElement("div");
@@ -350,6 +382,8 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
 
     const feedback = document.createElement("p");
     feedback.className = probeTone === "ok" ? "feedback-ok" : probeTone === "err" ? "feedback-err" : "setting-hint";
+    feedback.setAttribute("role", "status");
+    feedback.setAttribute("aria-live", "polite");
     feedback.textContent = probeMsg;
 
     const btnRow = document.createElement("div");
@@ -476,11 +510,17 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
       dlBtn.type = "button";
       dlBtn.className = "btn primary";
       dlBtn.textContent = "Download Update";
-      dlBtn.addEventListener("click", () => ipc.openExternalUrl(pendingUpdateUrl));
+      dlBtn.addEventListener("click", () => {
+        ipc.openExternalUrl(pendingUpdateUrl).catch((err) => {
+          store.setState({ globalError: `Could not open update link: ${err}` });
+        });
+      });
       updRow.appendChild(dlBtn);
     }
     const updStatus = document.createElement("p");
     updStatus.className = updateTone === "err" ? "feedback-err" : "setting-hint";
+    updStatus.setAttribute("role", "status");
+    updStatus.setAttribute("aria-live", "polite");
     updStatus.textContent = updateMsg || `Version ${state.status?.version ?? "—"}`;
 
     const soundRow = document.createElement("label");
@@ -512,7 +552,9 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
 
   function render() {
     for (const [id, btn] of tabBtns.entries()) {
-      btn.classList.toggle("active", id === activeTab);
+      const active = id === activeTab;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
     }
     const state = store.getState();
     if (activeTab === "phone") renderPhoneTab(state);

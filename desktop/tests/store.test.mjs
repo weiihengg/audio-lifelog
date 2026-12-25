@@ -51,6 +51,23 @@ describe("core/store", () => {
     assert.equal(selectVisibleSessions(store.getState()).length, 1);
   });
 
+  it("never keeps a hidden recording open when search or nav filters it out", () => {
+    const store = createStore({
+      sessions: sample,
+      nav: "inbox",
+      selectedId: "import_1700_team_sync",
+    });
+    assert.equal(selectActiveSession(store.getState())?.session_id, "import_1700_team_sync");
+
+    // Typing a query that matches nothing must clear the active inspector selection.
+    store.setState({ search: "no-such-recording" });
+    assert.equal(selectActiveSession(store.getState()), null);
+
+    // Switching nav while a stale selectedId from another folder is set falls back to visible[0].
+    store.setState({ search: "", nav: "notes" });
+    assert.equal(selectActiveSession(store.getState())?.session_id, "lecture_01");
+  });
+
   it("tracks per-session in-flight jobs without mutating prior snapshot", () => {
     const store = createStore();
     const before = store.getState();

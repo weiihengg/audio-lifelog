@@ -17,11 +17,11 @@ A single-page contract for humans and AI agents. Our standard is **Apple Human I
 | `--hover` | `#ECECEF` | Subtle pointer hover state |
 | `--line` | `#E5E5EA` | Crisp 1px hairlines & dividers |
 | `--ink` | `#1D1D1F` | Primary text & solid primary action |
-| `--ink-2` | `#6E6E73` | Secondary text, metadata (WCAG AA on white/sidebar) |
-| `--ink-3` | `#8E8E93` | Subtle placeholders & disabled labels |
-| `--live` | `#D70015` | Active recording LED & blocking error ONLY |
-| `--amber` | `#B25000` | Waiting / paused / active transcription ONLY |
-| `--ok` | `#248A3D` | Ready / synced micro-dot ONLY |
+| `--ink-2` | `#5E5E63` | Secondary text, metadata (≥ 5.2:1 WCAG AA on white/sidebar/selected) |
+| `--ink-3` | `#86868B` | Subtle placeholders & disabled labels |
+| `--live` | `#C40014` | Active recording LED & blocking error ONLY (≥ 5.1:1 WCAG AA on all surfaces) |
+| `--amber` | `#9A4500` | Waiting / paused / active transcription ONLY (≥ 5.3:1 WCAG AA on all surfaces) |
+| `--ok` | `#1A6E30` | Ready / synced micro-dot ONLY (≥ 5.1:1 WCAG AA on all surfaces) |
 
 ## 3. Typography & Spacing
 - **Sans-serif for all UI and prose.** System font stack (`-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif`).
@@ -49,3 +49,11 @@ A single-page contract for humans and AI agents. Our standard is **Apple Human I
 - [ ] No >300-line monolithic UI scripts (`main.js` stays thin orchestration).
 - [ ] Every interactive element has a clear `:focus-visible` ring and accessible label.
 - [ ] Motion respects `prefers-reduced-motion` / `ANIMATOR_DURATION_SCALE`.
+
+## 6. Ease-of-Use, Live Feedback & Visual Craft QA
+A calm monochrome UI is only high quality if a first-time user can **immediately tell what the app is doing** without reading logs or guessing:
+- **Audio Playback State Visibility:** When audio is playing, the UI must unmistakably show *playing* vs. *paused* vs. *idle* (active play/pause state swap, moving playhead, tabular elapsed/total time, and screen-reader state announcement — never a static button or silently overwritten header).
+- **Voice Waveform Scrubber:** Recordings playable in the app should render a calm monochrome voice waveform with a clear played/unplayed split and tactile/keyboard scrubbing so users can spot speech vs. silence at a glance (no fake random bars pretending to be real audio).
+- **Long-Running Action Feedback:** Transcribing, summarizing, importing, checking updates, and syncing must disable duplicate clicks, show active verbs (`Transcribing…`, `Summarizing…`, `Checking…`), and surface actionable errors without losing context.
+- **Zero Stale Selection:** Filtering or searching must never keep an unrelated hidden recording open in the reading pane as if it matched the query.
+- **Live QA Scorecard:** Track every check's honest status (`PASS`, `PARTIAL`, `MISSING`, or `NOT EXECUTED (OS/hardware gap)`) in [UI_QA_CHECKLIST.md](standards/UI_QA_CHECKLIST.md). Automated checks run in `test-gate.yml` via `desktop/tests/*.test.mjs`, `tests/unit/test_ui_qa_gate.py`, and Android `ui.*` / `glyph.*` / `haptics.*` tests.

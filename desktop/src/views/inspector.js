@@ -72,6 +72,7 @@ export function mountInspector(
   const seg = document.createElement("div");
   seg.className = "segmented";
   seg.setAttribute("role", "tablist");
+  seg.setAttribute("aria-label", "Recording views");
   const tabDefs = [
     { id: "summary", label: "Notes" },
     { id: "transcript", label: "Transcript" },

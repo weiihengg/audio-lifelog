@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+import re
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DESIGN_MD = REPO_ROOT / ".docs" / "DESIGN.md"
+QA_CHECKLIST_MD = REPO_ROOT / ".docs" / "standards" / "UI_QA_CHECKLIST.md"
+TOKENS_CSS = REPO_ROOT / "desktop" / "src" / "styles" / "tokens.css"
+LAYOUT_CSS = REPO_ROOT / "desktop" / "src" / "styles" / "layout.css"
+COMPONENTS_CSS = REPO_ROOT / "desktop" / "src" / "styles" / "components.css"
+INDEX_HTML = REPO_ROOT / "desktop" / "index.html"
+MAIN_JS = REPO_ROOT / "desktop" / "src" / "main.js"
+ACTIVITY_MAIN_XML = (
+    REPO_ROOT / "android" / "app" / "src" / "main" / "res" / "layout" / "activity_main.xml"
+)
+ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+
+
+def _parse_hex_tokens(css: str) -> dict[str, str]:
+    return {
+        name: value.lower()
+        for name, value in re.findall(r"(--[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;", css)
+    }
+
+
+def _relative_luminance(hex_color: str) -> float:
+    h = hex_color.lstrip("#")
+    channels = [int(h[i : i + 2], 16) / 255.0 for i in (0, 2, 4)]
+    linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _contrast_ratio(fg: str, bg: str) -> float:
+    l1 = _relative_luminance(fg)
+    l2 = _relative_luminance(bg)
+    lighter, darker = max(l1, l2), min(l1, l2)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+class UiQaGateTest(unittest.TestCase):
+    def test_design_and_qa_checklist_track_playback_waveform_and_gaps(self) -> None:
+        self.assertTrue(DESIGN_MD.is_file(), "Missing .docs/DESIGN.md")
+        self.assertTrue(QA_CHECKLIST_MD.is_file(), "Missing .docs/standards/UI_QA_CHECKLIST.md")
+
+        design = DESIGN_MD.read_text(encoding="utf-8")
+        checklist = QA_CHECKLIST_MD.read_text(encoding="utf-8")
+
+        self.assertIn("UI_QA_CHECKLIST.md", design)
+        for keyword in (
+            "Audio Playback",
+            "Voice Waveform",
+            "UX-AUD-01",
+            "UX-AUD-02",
+            "UX-FLO-02",
+            "UX-VIS-01",
+            "UX-A11Y-01",
+            "NOT EXECUTED (OS/hardware gap)",
+        ):
+            self.assertIn(keyword, checklist, f"UI QA checklist missing {keyword}")
+
+    def test_desktop_color_tokens_meet_wcag_aa_contrast(self) -> None:
+        tokens = _parse_hex_tokens(TOKENS_CSS.read_text(encoding="utf-8"))
+        for bg_key in ("--canvas", "--sidebar", "--selected"):
+            self.assertIn(bg_key, tokens)
+            for fg_key in ("--ink", "--ink-2", "--live", "--amber", "--ok"):
+                self.assertIn(fg_key, tokens)
+                ratio = _contrast_ratio(tokens[fg_key], tokens[bg_key])
+                self.assertGreaterEqual(
+                    ratio,
+                    4.5,
+                    f"Contrast {fg_key} ({tokens[fg_key]}) on {bg_key} ({tokens[bg_key]}) "
+                    f"is {ratio:.2f}:1 (< 4.5:1 WCAG AA)",
+                )
+
+    def test_desktop_anti_slop_and_accessibility_css_contract(self) -> None:
+        all_css = "\n".join(p.read_text(encoding="utf-8") for p in (TOKENS_CSS, LAYOUT_CSS, COMPONENTS_CSS))
+        self.assertNotIn("backdrop-filter", all_css, "Glassmorphism backdrop-filter violates DESIGN.md")
+        self.assertNotIn("radial-gradient", all_css, "Dot-grid/glow radial-gradient violates DESIGN.md")
+        self.assertIn(":focus-visible", all_css, "Missing :focus-visible keyboard ring")
+        self.assertIn("prefers-reduced-motion", all_css, "Missing prefers-reduced-motion guard")
+        self.assertIn("68ch", all_css, "Reading measure must stay capped at 68ch")
+
+        self.assertLessEqual(
+            len(MAIN_JS.read_text(encoding="utf-8").splitlines()),
+            300,
+            "main.js must stay thin orchestration (<= 300 lines)",
+        )
+        self.assertLessEqual(
+            len(INDEX_HTML.read_text(encoding="utf-8").splitlines()),
+            300,
+            "index.html must stay minimal shell (<= 300 lines)",
+        )
+
+    def test_desktop_index_shell_has_semantic_landmarks(self) -> None:
+        html = INDEX_HTML.read_text(encoding="utf-8")
+        for marker in (
+            'role="alert"',
+            "<aside",
+            "<section",
+            "<main",
+            "<dialog",
+            'aria-label="Primary navigation"',
+            'aria-label="Recordings"',
+            'aria-label="Notes and transcript"',
+            'aria-label="Settings"',
+        ):
+            self.assertIn(marker, html, f"index.html missing semantic landmark {marker}")
+
+    def test_android_main_layout_preserves_ids_plain_labels_and_a11y(self) -> None:
+        root = ET.parse(ACTIVITY_MAIN_XML).getroot()
+        ids = {
+            el.attrib[f"{ANDROID_NS}id"].split("/")[-1]
+            for el in root.iter()
+            if f"{ANDROID_NS}id" in el.attrib
+        }
+        required_ids = {
+            "privacy_trust_badge",
+            "state_disc",
+            "glyph_matrix",
+            "status_dot",
+            "status_text",
+            "mode_caption",
+            "condition_checklist_card",
+            "glyph_bar",
+            "check_wifi_status",
+            "check_motion_status",
+            "check_posture_status",
+            "check_stillness_status",
+            "arm_button",
+            "stop_button",
+            "dashboard_button",
+            "event_log_button",
+            "settings_button",
+        }
+        missing = required_ids - ids
+        self.assertFalse(missing, f"activity_main.xml dropped required IDs: {sorted(missing)}")
+
+        texts = [
+            el.attrib[f"{ANDROID_NS}text"]
+            for el in root.iter()
+            if f"{ANDROID_NS}text" in el.attrib
+        ]
+        for label in ("Wi-Fi", "Motion", "Desk", "Still", "Private", "Mic"):
+            self.assertIn(label, texts, f"Missing plain-English Glyph Bar label: {label}")
+        for jargon in ("WF", "MO", "PO", "ST", "PR"):
+            self.assertNotIn(jargon, texts, f"Cryptic abbreviation leaked into activity_main.xml: {jargon}")
+
+        glyph_matrix = next(
+            el
+            for el in root.iter()
+            if el.attrib.get(f"{ANDROID_NS}id", "").endswith("/glyph_matrix")
+        )
+        self.assertEqual(
+            glyph_matrix.attrib.get(f"{ANDROID_NS}importantForAccessibility"),
+            "no",
+            "Decorative glyph_matrix canvas must be hidden from TalkBack",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
