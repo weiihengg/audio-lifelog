@@ -127,7 +127,7 @@ def detect_dropped_frames(
     """
     ordered = sorted(packets, key=lambda p: p.pts)
     gaps: list[DroppedGap] = []
-    for previous, current in zip(ordered, ordered[1:]):
+    for previous, current in zip(ordered, ordered[1:], strict=False):
         previous_end = previous.pts + previous.duration
         missing = current.pts - previous_end
         if missing > tolerance_seconds:

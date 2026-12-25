@@ -32,7 +32,7 @@ jobs:
           fetch-depth: 0
       - id: filter
         run: |
-          if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qE '^(desktop/|\.github/workflows/)'; then
+          if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qE '^(desktop/|\.github/workflows/|backend/verify_audio\.py$)'; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"

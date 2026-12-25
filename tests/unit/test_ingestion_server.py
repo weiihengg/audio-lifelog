@@ -32,9 +32,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from fastapi.testclient import TestClient  # noqa: E402
-
 import backend.ingestion_server as ing  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
 
 TOKEN = "local-shared-secret"
 AUDIO = b"opaque-opus-bytes-for-the-test"

@@ -28,7 +28,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from release import notes, release_contract as rc, set_version  # noqa: E402
+from release import notes, set_version  # noqa: E402
+from release import release_contract as rc  # noqa: E402
 
 RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
@@ -263,7 +264,6 @@ class ContractTests(unittest.TestCase):
 
 class VersionInjectionTests(unittest.TestCase):
     def setUp(self):
-        from release import set_version
         self.set_version = set_version
 
     def test_cargo_version_replacement_is_scoped_to_package(self):
@@ -299,10 +299,30 @@ class VersionInjectionTests(unittest.TestCase):
                 (root / "desktop" / "src-tauri" / "Cargo.toml").read_text(),
             )
 
+    def test_apply_accepts_beta_prerelease_versions_and_rejects_invalid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "desktop" / "src-tauri").mkdir(parents=True)
+            (root / "desktop" / "src-tauri" / "tauri.conf.json").write_text(
+                json.dumps({"version": "0.0.8"}), encoding="utf-8"
+            )
+            (root / "desktop" / "package.json").write_text(
+                json.dumps({"version": "0.0.8"}), encoding="utf-8"
+            )
+            (root / "desktop" / "src-tauri" / "Cargo.toml").write_text(
+                '[package]\nname = "x"\nversion = "0.0.8"\n', encoding="utf-8"
+            )
+            self.set_version.apply("0.0.42-beta.1", root)
+            self.assertEqual(
+                json.loads((root / "desktop" / "src-tauri" / "tauri.conf.json").read_text())["version"],
+                "0.0.42-beta.1",
+            )
+            with self.assertRaises(ValueError):
+                self.set_version.apply("bad-version", root)
+
 
 class NotesTests(unittest.TestCase):
     def test_download_table_maps_platforms_and_links(self):
-        from release import notes
         section = notes.downloads_section(
             ["lifelog-release.apk", "Audio-Lifelog Workstation_0.0.42_aarch64.dmg",
              "App_0.0.42_x64-setup.exe", "version.json"],
@@ -320,7 +340,6 @@ class NotesTests(unittest.TestCase):
         self.assertNotIn("version.json", section)
 
     def test_invalid_inputs_fail_loudly(self):
-        from release import notes
         with self.assertRaises(ValueError):
             notes.downloads_section(["a.apk"], "", "v0.0.1")
         with self.assertRaises(ValueError):

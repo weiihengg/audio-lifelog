@@ -32,7 +32,6 @@ sys.path.insert(0, str(ROOT))
 
 import backend.verify_audio as va  # noqa: E402
 
-
 # ---------------------------------------------------------------------------
 # Test doubles -- they implement the same public seams as the production ones.
 # ---------------------------------------------------------------------------
