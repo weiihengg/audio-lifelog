@@ -54,3 +54,22 @@
 - **Still honestly tracked (out of UI-only PR #106 scope or OS/hardware-gated):**
   - Desktop inline audio playback & real voice waveform (`UX-AUD-01..04`): `MISSING` (requires a local audio-stream IPC command in `desktop/src-tauri/src/lib.rs`, kept for a separate functional PR).
   - Native macOS/Windows WebView rendering & physical Nothing Phone (3)/(4a) Pro Glyph hardware (`UX-HW-01`, `UX-HW-02`): `NOT EXECUTED (OS/hardware gap)`.
+
+## Desktop Inline Audio Playback, Real Waveform & Hardware Runbook Pass (2026-12-25)
+- **PR #105 (`2fe888b` on `feat/v0.0.8-local-llm-txt-pipeline`) — Functionality / IPC only:**
+  - Added `ALLOWED_AUDIO_EXTS`, `MAX_AUDIO_BYTES` (64 MB), `is_allowed_audio_filename`, `audio_mime_type`, `read_session_audio_bytes`, and `read_session_audio_bytes_with_limit` in `desktop/crates/workstation-core/src/storage.rs` (enforcing extension allowlist, traversal/symlink rejection, and pre-read size limit).
+  - Registered `get_session_audio_bytes` returning raw `tauri::ipc::Response` bytes in `desktop/src-tauri/src/lib.rs`.
+  - Added `media-src 'self' blob:;` to `desktop/src-tauri/tauri.conf.json` CSP so `<audio src="blob:...">` is allowed under Tauri WebKit/WebView2.
+  - Verified: `cargo test -p workstation-core` (**28/28 PASS**), `cargo clippy -p workstation-core --all-targets -- -D warnings` (clean), `cargo check -p audio-lifelog-workstation --tests` (clean).
+- **PR #106 (`feat/ui-glyph-matrix-tactile`, rebased cleanly onto `2fe888b`) — UI/UX & QA gates:**
+  - Added `desktop/src/core/waveform.js`, `desktop/src/components/audio_player.js`, `getSessionAudioBytes` in `desktop/src/core/ipc.js`, inspector integration preserving active playback across `Notes / Transcript / Files` tabs, calm monochrome CSS in `components.css`, and reduced-motion playhead pulse guard.
+  - Added `desktop/tests/waveform.test.mjs`, extended `desktop/tests/views_a11y_ux.test.mjs` and `desktop/tests/helpers/fake_dom.mjs`, and added `test_desktop_audio_playback_csp_and_a11y_contract` in `tests/unit/test_ui_qa_gate.py`.
+  - Added Section 6 **Native OS & Nothing Phone Hardware Sign-Off Runbook** in `.docs/standards/UI_QA_CHECKLIST.md` and flipped Desktop `UX-AUD-01..04` to `PASS`.
+- **Real bug caught RED → fixed GREEN:**
+  - `desktop/src/core/waveform.js`: `mergeChannelPeaks` originally normalized each stereo channel independently before merging, distorting quiet-vs-loud channel ratios → refactored to `rawWaveformBins` + merge + single global `normalizeBins` (caught by `waveform.test.mjs`).
+  - `desktop/src/components/audio_player.js`: cleared `barsWrap` before re-rendering bars and returned the async `togglePlay()` promise from the click listener so callers/tests observe true async completion.
+- **Verified results:**
+  - `cd desktop && npm run build && npm run test:qa` → **PASS (Vite 649ms; 32/32 JS tests across 9 suites)**.
+  - `ruff check --no-cache tests/unit/test_ui_qa_gate.py && python3 -m unittest tests/unit/test_ui_qa_gate.py tests/unit/test_packaging_sanity.py tests/unit/test_ci_release_contract.py -v` → **PASS (34/34; ruff clean)**.
+  - **Playwright Chromium smoke check:** **NOT EXECUTED** (`playwright` CLI is installed, but Chromium browser executable is not present in `/home/ubuntu/.cache/ms-playwright/`).
+  - **Native macOS `.dmg` WebKit, Windows `.exe` WebView2, and physical Nothing Phone (3)/(4a) Pro Glyph hardware (`UX-HW-01`, `UX-HW-02`):** **NOT EXECUTED (OS/hardware gap)** — headless aarch64 Linux container has no macOS/Windows runner, no connected `adb` device, and no `GlyphMatrixSDK.aar`.

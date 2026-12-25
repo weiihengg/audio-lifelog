@@ -1,4 +1,5 @@
 import QRCode from "qrcode";
+import { createAudioPlayer } from "../components/audio_player.js";
 import {
   formatBytes,
   formatTranscript,
@@ -8,6 +9,7 @@ import {
 } from "../core/copy.js";
 import { ipc } from "../core/ipc.js";
 import { selectActiveSession } from "../core/store.js";
+import { findPrimaryAudioFile } from "../core/waveform.js";
 
 export function mountOnboarding(status, { onImport, onOpenSettings }) {
   const wrap = document.createElement("div");
@@ -62,10 +64,20 @@ export function mountOnboarding(status, { onImport, onOpenSettings }) {
 export function mountInspector(
   container,
   store,
-  { onTranscribe, onSummarize, onImport, onOpenSettings }
+  { onTranscribe, onSummarize, onImport, onOpenSettings, audioPlayerOptions = {} }
 ) {
   let loadedKey = "";
   let loadedText = "";
+  let activePlayerKey = "";
+  let activePlayer = null;
+
+  function disposeActivePlayer() {
+    if (activePlayer) {
+      activePlayer.dispose();
+      activePlayer = null;
+      activePlayerKey = "";
+    }
+  }
 
   const topbar = document.createElement("div");
   topbar.className = "inspector-topbar";
@@ -133,6 +145,7 @@ export function mountInspector(
   return function render(state) {
     const session = selectActiveSession(state);
     if (!session) {
+      disposeActivePlayer();
       topbar.style.display = "none";
       footerRight.textContent = "";
       if (!state.sessions.length) {
@@ -231,6 +244,22 @@ export function mountInspector(
     meta.className = "doc-meta tabular";
     meta.textContent = `${stageLabel(session)} · ${pluralize(session.files.length, "file")}`;
     article.append(h, meta);
+
+    const primaryAudio = findPrimaryAudioFile(session.files);
+    if (primaryAudio) {
+      const nextKey = `${session.session_id}:${primaryAudio.filename}`;
+      if (nextKey !== activePlayerKey) {
+        disposeActivePlayer();
+        activePlayerKey = nextKey;
+        activePlayer = createAudioPlayer(session.session_id, primaryAudio, {
+          loadAudioBytes: (sid, fname) => ipc.getSessionAudioBytes(sid, fname),
+          ...audioPlayerOptions,
+        });
+      }
+      article.appendChild(activePlayer.element);
+    } else {
+      disposeActivePlayer();
+    }
 
     if (session.error_preview) {
       const callout = document.createElement("div");

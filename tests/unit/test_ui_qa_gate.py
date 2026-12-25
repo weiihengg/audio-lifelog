@@ -13,6 +13,9 @@ LAYOUT_CSS = REPO_ROOT / "desktop" / "src" / "styles" / "layout.css"
 COMPONENTS_CSS = REPO_ROOT / "desktop" / "src" / "styles" / "components.css"
 INDEX_HTML = REPO_ROOT / "desktop" / "index.html"
 MAIN_JS = REPO_ROOT / "desktop" / "src" / "main.js"
+TAURI_CONF_JSON = REPO_ROOT / "desktop" / "src-tauri" / "tauri.conf.json"
+AUDIO_PLAYER_JS = REPO_ROOT / "desktop" / "src" / "components" / "audio_player.js"
+WAVEFORM_JS = REPO_ROOT / "desktop" / "src" / "core" / "waveform.js"
 ACTIVITY_MAIN_XML = (
     REPO_ROOT / "android" / "app" / "src" / "main" / "res" / "layout" / "activity_main.xml"
 )
@@ -127,6 +130,26 @@ class UiQaGateTest(unittest.TestCase):
             'aria-label="Settings"',
         ):
             self.assertIn(marker, html, f"index.html missing semantic landmark {marker}")
+
+    def test_desktop_audio_playback_csp_and_a11y_contract(self) -> None:
+        tauri_conf = TAURI_CONF_JSON.read_text(encoding="utf-8")
+        self.assertIn(
+            "media-src 'self' blob:;",
+            tauri_conf,
+            "tauri.conf.json CSP must allow media-src 'self' blob: for inline audio playback",
+        )
+        self.assertTrue(AUDIO_PLAYER_JS.is_file(), "Missing desktop/src/components/audio_player.js")
+        self.assertTrue(WAVEFORM_JS.is_file(), "Missing desktop/src/core/waveform.js")
+        player_src = AUDIO_PLAYER_JS.read_text(encoding="utf-8")
+        for marker in (
+            'role", "slider"',
+            'role", "status"',
+            'aria-live", "polite"',
+            'role", "alert"',
+            "aria-pressed",
+            "revokeObjectURL",
+        ):
+            self.assertIn(marker, player_src, f"audio_player.js missing {marker}")
 
     def test_android_main_layout_preserves_ids_plain_labels_and_a11y(self) -> None:
         root = ET.parse(ACTIVITY_MAIN_XML).getroot()

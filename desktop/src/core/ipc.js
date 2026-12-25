@@ -14,6 +14,8 @@ export const ipc = {
     invoke("extract_session_summary_command", { sessionId }),
   getFileText: (sessionId, filename) =>
     invoke("get_session_file_text", { sessionId, filename }),
+  getSessionAudioBytes: (sessionId, filename) =>
+    invoke("get_session_audio_bytes", { sessionId, filename }),
   saveFileAs: async (sessionId, filename) => {
     const dest = await save({ defaultPath: filename });
     if (!dest) return null;

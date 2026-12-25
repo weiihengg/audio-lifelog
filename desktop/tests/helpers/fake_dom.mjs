@@ -116,10 +116,10 @@ export class FakeElement {
     list.push(fn);
     this.listeners.set(type, list);
   }
-  async dispatchEvent(type) {
+  async dispatchEvent(type, extra = {}) {
     const list = this.listeners.get(type) ?? [];
     for (const fn of list) {
-      await fn({ type, target: this, preventDefault() {} });
+      await fn({ type, target: this, preventDefault() {}, ...extra });
     }
   }
   click() {

@@ -195,4 +195,145 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       restore();
     }
   });
+
+  it("inspector audio player shows playing state, real waveform, keyboard scrub, and preserves playback across tabs", async () => {
+    const restore = installFakeDom();
+    try {
+      const { mountInspector } = await import("../src/views/inspector.js");
+      const store = createStore({
+        nav: "notes",
+        sessions: [
+          {
+            session_id: "lecture_01",
+            stage: "Archive",
+            has_transcript: true,
+            has_summary_txt: false,
+            files: [
+              { filename: "part_001.ogg", size_bytes: 4096 },
+              { filename: "transcript.json", size_bytes: 256 },
+            ],
+          },
+        ],
+      });
+
+      let fakeAudio;
+      let revokedCount = 0;
+      let loadCalls = 0;
+      const el = new FakeElement("main");
+      const render = mountInspector(el, store, {
+        onTranscribe() {},
+        onSummarize() {},
+        onImport() {},
+        onOpenSettings() {},
+        audioPlayerOptions: {
+          loadAudioBytes: async () => {
+            loadCalls += 1;
+            return new Uint8Array([79, 103, 103, 83]);
+          },
+          decodePeaks: async () => ({
+            peaks: [0.1, 0.9, 0.5, 0.0, 0.7, 0.2],
+            duration: 90,
+          }),
+          createObjectUrl: () => "blob:mock-audio-1",
+          revokeObjectUrl: () => {
+            revokedCount += 1;
+          },
+          createAudioElement: () => {
+            const listeners = new Map();
+            fakeAudio = {
+              preload: "",
+              src: "",
+              duration: 90,
+              currentTime: 0,
+              ended: false,
+              addEventListener(t, fn) {
+                const list = listeners.get(t) ?? [];
+                list.push(fn);
+                listeners.set(t, list);
+              },
+              async play() {
+                for (const fn of listeners.get("play") ?? []) fn();
+              },
+              pause() {
+                for (const fn of listeners.get("pause") ?? []) fn();
+              },
+              emit(t) {
+                for (const fn of listeners.get(t) ?? []) fn();
+              },
+            };
+            return fakeAudio;
+          },
+        },
+      });
+      render(store.getState());
+
+      const deck = el.querySelector(".audio-deck");
+      assert.ok(deck, "playable session renders inline audio deck");
+      const playBtn = deck.querySelector(".play-toggle");
+      const slider = deck.querySelector('[role="slider"]');
+      assert.equal(playBtn.getAttribute("aria-pressed"), "false");
+      assert.equal(deck.querySelector('[role="status"]').textContent, "Ready");
+
+      await playBtn.click();
+      assert.equal(loadCalls, 1);
+      assert.equal(deck.classList.contains("is-playing"), true);
+      assert.equal(playBtn.getAttribute("aria-pressed"), "true");
+      assert.equal(playBtn.textContent, "Pause");
+      assert.equal(deck.querySelector('[role="status"]').textContent, "Playing");
+      assert.equal(deck.querySelectorAll(".waveform-bar").length, 6);
+      assert.equal(deck.querySelector(".audio-time").textContent, "0:00 / 1:30");
+
+      // Keyboard scrub moves playhead and played bars honestly
+      await slider.dispatchEvent("keydown", { key: "ArrowRight" });
+      assert.equal(fakeAudio.currentTime, 5);
+      assert.equal(deck.querySelector(".audio-time").textContent, "0:05 / 1:30");
+
+      // Switching Notes -> Transcript keeps the exact same active player alive
+      const tabs = el.querySelectorAll('[role="tab"]');
+      await tabs[1].click();
+      render(store.getState());
+      assert.equal(el.querySelector(".audio-deck"), deck);
+      assert.equal(revokedCount, 0);
+
+      await playBtn.click();
+      assert.equal(deck.classList.contains("is-paused"), true);
+      assert.equal(playBtn.getAttribute("aria-pressed"), "false");
+      assert.equal(deck.querySelector('[role="status"]').textContent, "Paused");
+
+      // Filtering session out cleanly disposes & revokes blob URL
+      store.setState({ search: "no-match" });
+      render(store.getState());
+      assert.equal(revokedCount, 1);
+    } finally {
+      restore();
+    }
+  });
+
+  it("audio player keeps empty baseline on decode failure and surfaces playback errors", async () => {
+    const restore = installFakeDom();
+    try {
+      const { createAudioPlayer } = await import("../src/components/audio_player.js");
+      const player = createAudioPlayer(
+        "s_err",
+        { filename: "broken.ogg", size_bytes: 12 },
+        {
+          loadAudioBytes: async () => {
+            throw new Error("Audio file not found");
+          },
+          createObjectUrl: () => "blob:never",
+          revokeObjectUrl: () => {},
+        }
+      );
+      await player.togglePlay();
+      const state = player.getState();
+      assert.equal(state.mode, "error");
+      assert.equal(state.peakCount, 0);
+      assert.equal(player.element.querySelectorAll(".waveform-bar").length, 0);
+      assert.match(player.element.querySelector('[role="alert"]').textContent, /Audio file not found/i);
+      assert.equal(player.element.querySelector(".play-toggle").disabled, false);
+      player.dispose();
+    } finally {
+      restore();
+    }
+  });
 });

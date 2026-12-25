@@ -14,10 +14,10 @@ Persistent single-source scorecard for agents and reviewers verifying **ease of 
 
 | ID | User-Facing Expectation | Desktop | Android | Automated Seam / Next Action |
 |---|---|---|---|---|
-| UX-AUD-01 | **Playing vs. paused visual cue** — clearly shows when audio is actively playing (active indicator, play/pause toggle state, calm status copy, no jargon header overwrite). | `MISSING` | `PASS` | Android uses dedicated `playback_state_dot`, live `playback_state_label` (`Ready`/`Playing`/`Paused`/`Unavailable`), muted `playback_codec_label`, and `play_button` (`Play`/`Playing`) without overwriting `dashboard_status` (`AuditDashboardUiQaTest`, `DashboardControllerTest`). Desktop needs inline audio playback component (requires local audio-stream IPC command in a separate functional PR). |
-| UX-AUD-02 | **Voice waveform visualization** — shows real amplitude waveform from the recording (distinguishing speech vs. silence) with played vs. remaining progress fill. | `MISSING` | `PASS` | Android replaces raw `SeekBar` with `WaveformScrubView` (extends `SeekBar`) backed by pure-JVM `WaveformEnvelope` + off-thread `MediaCodecWaveformDecoder` (renders an honest hairline baseline when empty/unsupported — never fake random bars; `WaveformEnvelopeTest`, `AuditDashboardUiQaTest`). Desktop blocked on audio-stream IPC in a separate functional PR. |
-| UX-AUD-03 | **Interactive scrubbing & tabular time** — drag/keyboard scrub updates `m:ss / m:ss` smoothly in `tabular-nums` with crisp tactile ticks on mobile. | `MISSING` | `PASS` | Android formats `m:ss / m:ss` (and `h:mm:ss` ≥ 1h) with `fontFeatureSettings="tnum"`, native `SeekBar` drag/keyboard/TalkBack semantics, and 5s tactile ticks (`AuditDashboardUiQaTest`, `AuditDashboardActivityTest`, `AuditDashboardRedesignTest`). |
-| UX-AUD-04 | **Safe playback errors** — missing/corrupt audio surfaces an actionable plain-English message without crashing or leaving controls stuck. | `MISSING` | `PASS` | Android `DashboardUi.showError(...)` styles `dashboard_status` in `#C40014` WCAG AA error ink, sets `playback_state_label` to `"Audio pruned"`/`"Unavailable"`, disables `pause_button`, and clears stale errors when valid playback resumes (`AuditDashboardUiQaTest`, `DashboardControllerTest`). Desktop blocked on audio-stream IPC. |
+| UX-AUD-01 | **Playing vs. paused visual cue** — clearly shows when audio is actively playing (active indicator, play/pause toggle state, calm status copy, no jargon header overwrite). | `PASS` | `PASS` | Desktop uses `createAudioPlayer` (`Play`/`Pause` toggle with `aria-pressed`, live `role="status"` dot + `Ready`/`Playing`/`Paused`/`Finished`/`Unavailable`, pulsing playhead; persists across tab switches). Android uses dedicated `playback_state_dot`, live `playback_state_label`, muted `playback_codec_label`, and calm `dashboard_status` (`AuditDashboardUiQaTest`, `DashboardControllerTest`, `desktop/tests/views_a11y_ux.test.mjs`). |
+| UX-AUD-02 | **Voice waveform visualization** — shows real amplitude waveform from the recording (distinguishing speech vs. silence) with played vs. remaining progress fill. | `PASS` | `PASS` | Desktop uses pure `desktop/src/core/waveform.js` (`computeWaveformPeaks` + global-normalized `mergeChannelPeaks`) fed by `AudioContext.decodeAudioData` over PR #105's `get_session_audio_bytes` IPC (`media-src 'self' blob:;` CSP), with honest flat baseline when decoding is unavailable. Android uses `WaveformScrubView` + `WaveformEnvelope` + `MediaCodecWaveformDecoder` (`WaveformEnvelopeTest`, `AuditDashboardUiQaTest`, `desktop/tests/waveform.test.mjs`). Never draws fake random bars. |
+| UX-AUD-03 | **Interactive scrubbing & tabular time** — drag/keyboard scrub updates `m:ss / m:ss` smoothly in `tabular-nums` with crisp tactile ticks on mobile. | `PASS` | `PASS` | Desktop provides `role="slider"` (`ArrowLeft`/`ArrowRight` ±5s, `Home`/`End`, `Space`/`Enter`, pointer click) and `.tabular` `m:ss / m:ss` (`h:mm:ss` ≥ 1h). Android formats `m:ss / m:ss` with `fontFeatureSettings="tnum"`, native `SeekBar` semantics, and 5s tactile ticks. |
+| UX-AUD-04 | **Safe playback errors** — missing/corrupt audio surfaces an actionable plain-English message without crashing or leaving controls stuck. | `PASS` | `PASS` | Desktop surfaces `role="alert"` errors in `--live` ink with retryable Play control and clean `URL.revokeObjectURL` disposal; backend enforces extension allowlist, traversal/symlink rejection, and 64 MB cap (`storage.rs`). Android `DashboardUi.showError(...)` renders `#C40014` WCAG AA error ink, sets `playback_state_label` to `"Audio pruned"`/`"Unavailable"`, disables `pause_button`, and clears stale errors when playback resumes. |
 
 ## 2. Ease of Use, Intuitiveness & State Honesty
 
@@ -39,8 +39,8 @@ Persistent single-source scorecard for agents and reviewers verifying **ease of 
 | UX-VIS-02 | **Anti-slop layout hygiene** — no dot-grid wallpaper, no `backdrop-filter` glassmorphism, no monolithic `main.js`/`index.html` (> 300 lines), `68ch` reading measure, 4px spacing grid tokens. | `PASS` | `tests/unit/test_ui_qa_gate.py`. |
 | UX-A11Y-01 | **ARIA semantics & keyboard navigation** — `role="tablist"`/`role="tab"`/`aria-selected` on segmented tabs, `htmlFor`/`id` label bindings, QR canvas `aria-label`, `role="status"`/`aria-live="polite"` feedback, `:focus-visible` ring, `⌘,` / `⌘F` / `↑/↓`. | `PASS` | `desktop/tests/views_a11y_ux.test.mjs`, `tests/unit/test_ui_qa_gate.py`. |
 | UX-A11Y-02 | **Android TalkBack & reduced motion** — `glyph_matrix` marked `importantForAccessibility="no"`, `state_disc` has live `contentDescription`, `glyph_bar` has plain-English summary, animations pause when hidden and respect `prefers-reduced-motion` / `ANIMATOR_DURATION_SCALE`. | `PASS` | `MainActivityUiQaTest`, `tests/unit/test_ui_qa_gate.py`. |
-| UX-HW-01 | **Visual pixel/typography polish on native macOS & Windows WebViews** | `NOT EXECUTED (OS/hardware gap)` | Manual inspection on macOS `.dmg` and Windows `.exe` before `beta` → `main`. |
-| UX-HW-02 | **Physical Nothing Phone (3) / (4a) Pro Glyph Matrix brightness, PWM, and `EVENT_AOD`** | `NOT EXECUTED (OS/hardware gap)` | Drop `GlyphMatrixSDK.aar` into `android/app/libs/` and test with `nt_glyph_interface_debug_enable=1`. |
+| UX-HW-01 | **Visual pixel/typography polish & codec playback on native macOS & Windows WebViews** | `NOT EXECUTED (OS/hardware gap)` | Manual inspection on macOS `.dmg` (WebKit) and Windows `.exe` (WebView2) before `beta` → `main`. See **Section 6** runbook below. |
+| UX-HW-02 | **Physical Nothing Phone (3) / (4a) Pro Glyph Matrix brightness, PWM, and `EVENT_AOD`** | `NOT EXECUTED (OS/hardware gap)` | Drop `GlyphMatrixSDK.aar` into `android/app/libs/` and test on hardware. See **Section 6** runbook below. |
 
 ## 4. CI QA Gate Enforcement
 
@@ -52,4 +52,29 @@ All automated rows above execute automatically in [test-gate.yml](../../.github/
 ## 5. How Agents Update This File
 - Never flip `MISSING` or `PARTIAL` to `PASS` without adding a **real failing-first (TDD)** test at the public seam and recording the exact command output in `.agents/qa_logs/`.
 - Never fake waveforms, playback progress, or hardware passes.
-- Keep `DESIGN.md` and this file in sync whenever a new user-facing surface is added (e.g. inline Desktop audio waveform player, Android `WaveformScrubView`, Hindsight memory view).
+- Keep `DESIGN.md` and this file in sync whenever a new user-facing surface is added (e.g. Hindsight memory view).
+
+## 6. Native OS & Nothing Phone Hardware Sign-Off Runbook
+
+Run these checks on real hardware before promoting `beta` → `main` (cannot be executed on headless Linux CI):
+
+### macOS (`.dmg` WebKit) & Windows (`.exe` WebView2) — `UX-HW-01`
+1. Download the `.dmg` / `.exe` artifact produced by the **Desktop package dry-run** CI job on PR #105 / #106.
+2. Verify 3-pane layout at both default (`880×640`) and minimum (`720×520`) window sizes — zero horizontal overflow, clean `1px` dividers, crisp system sans-serif typography, `⌘,` / `Ctrl+,` Settings sheet focus trap and ESC close.
+3. Import a real `.m4a`, `.wav`, and `.ogg`/`.opus` recording: confirm **Play** loads the waveform bars, **Playing** pulses the playhead, switching `Notes → Transcript → Files` keeps audio playing, keyboard arrows scrub ±5s, and any unsupported codec (e.g. Ogg Opus on older macOS WebKit) shows the honest plain-English alert instead of silent failure.
+4. Record OS version, WebView engine, pass/fail, and screenshot notes in `.agents/qa_logs/`.
+
+### Physical Nothing Phone (3) / (4a) Pro — `UX-HW-02`
+1. Download `GlyphMatrixSDK.aar` from Nothing's official `GlyphMatrix-Developer-Kit` and place it at `android/app/libs/GlyphMatrixSDK.aar` (gitignored — do not commit the binary).
+2. Enable developer glyph mode on the connected device:
+   ```bash
+   adb shell settings put global nt_glyph_interface_debug_enable 1
+   ```
+3. Build and install debug APK (`cd android && ./gradlew installDebug`), enable **Audio Lifelog** in *Settings → Glyph Interface → Glyph Toys*.
+4. Verify physically:
+   - `DISARMED`: all rear LEDs strictly off (`0` PWM, zero faint glow in a dark room).
+   - `IDLE` (armed, watching desk): calm corner reticle, discreet lecture-hall brightness (`≤ 512/2047` PWM).
+   - `RECORDING`: crisp REC square + outer ring; `EVENT_AOD` (Flip-to-Glyph Always-On) stays dim (`≤ 240/2047` PWM).
+   - `SUSPENDED`: twin pause bars.
+   - Rear Glyph Button long-press arms/disarms through `LifelogCommands` and matches on-screen status + linear haptic feel.
+   - On-screen `WaveformScrubView` renders real speech vs. silence bars for a recorded `.ogg`/`.m4a` session with smooth 5s haptic ticks.
