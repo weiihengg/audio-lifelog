@@ -353,6 +353,25 @@ class ProbeSourceTest(unittest.TestCase):
         with self.assertRaises(va.AudioProbeError):
             va.probe_audio(self.path, source)
 
+    def test_probe_rejects_non_positive_channel_count(self):
+        for bad_channels in (0, -1, None):
+            doc = self._opus_stream(opus_head_hexdump())
+            doc["streams"][0]["channels"] = bad_channels
+            with self.assertRaises(va.AudioProbeError):
+                va.probe_audio(self.path, self._source(doc, {"packets": []}))
+
+    def test_probe_handles_na_sample_rate_and_rejects_non_numeric(self):
+        na_doc = self._opus_stream(opus_head_hexdump())
+        na_doc["streams"][0]["sample_rate"] = "N/A"
+        probe = va.probe_audio(self.path, self._source(na_doc, {"packets": []}))
+        self.assertEqual(probe.media.stream_rate_hz, 0)
+        self.assertEqual(probe.media.input_rate_hz, 16000)
+
+        bad_doc = self._opus_stream(opus_head_hexdump())
+        bad_doc["streams"][0]["sample_rate"] = "invalid"
+        with self.assertRaises(va.AudioProbeError):
+            va.probe_audio(self.path, self._source(bad_doc, {"packets": []}))
+
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),
                      "ffmpeg/ffprobe not installed")
