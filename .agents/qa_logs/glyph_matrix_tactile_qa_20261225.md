@@ -52,7 +52,7 @@
   - `ruff check --no-cache tests/unit/test_ui_qa_gate.py && python3 -m unittest tests/unit/test_ui_qa_gate.py tests/unit/test_packaging_sanity.py tests/unit/test_ci_release_contract.py -v` → **PASS (33/33; ruff clean)**.
   - `cd desktop && npm run build && npm run test:qa` → **PASS (Vite 780ms; 26/26 JS tests across 8 suites)**.
 - **Still honestly tracked (out of UI-only PR #106 scope or OS/hardware-gated):**
-  - Desktop inline audio playback & real voice waveform (`UX-AUD-01..04`): `MISSING` (requires a local audio-stream IPC command in `desktop/src-tauri/src/lib.rs`, kept for a separate functional PR).
+  - Desktop inline audio playback & real voice waveform (`UX-AUD-01..04`): `MISSING` *(historical snapshot — superseded by the Desktop Inline Audio pass below, which flips `UX-AUD-01..04` to `PASS`)* (requires a local audio-stream IPC command in `desktop/src-tauri/src/lib.rs`, kept for a separate functional PR).
   - Native macOS/Windows WebView rendering & physical Nothing Phone (3)/(4a) Pro Glyph hardware (`UX-HW-01`, `UX-HW-02`): `NOT EXECUTED (OS/hardware gap)`.
 
 ## Desktop Inline Audio Playback, Real Waveform & Hardware Runbook Pass (2026-12-25)
