@@ -27,7 +27,7 @@ public class SettingsConnectionProbeTest {
     public void testConnectionButtonDisplaysConnectedBadgeWithVersionAndLatency() {
         SettingsActivity activity = Robolectric.buildActivity(SettingsActivity.class)
                 .create().start().resume().get();
-        activity.setConnectionProberForTest((target, token, callback) ->
+        activity.setConnectionProberForTest((target, token, certSha256, callback) ->
                 callback.onResult(ProbeResult.connected("0.0.7", 18L)));
 
         ((CompoundButton) activity.findViewById(R.id.workstation_auto_toggle)).setChecked(false);
@@ -49,7 +49,7 @@ public class SettingsConnectionProbeTest {
     public void testConnectionButtonDisplaysUnauthorizedWhenTokenRejected() {
         SettingsActivity activity = Robolectric.buildActivity(SettingsActivity.class)
                 .create().start().resume().get();
-        activity.setConnectionProberForTest((target, token, callback) ->
+        activity.setConnectionProberForTest((target, token, certSha256, callback) ->
                 callback.onResult(ProbeResult.unauthorized()));
 
         ((CompoundButton) activity.findViewById(R.id.workstation_auto_toggle)).setChecked(false);

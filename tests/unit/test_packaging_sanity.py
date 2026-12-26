@@ -53,7 +53,9 @@ class TestDesktopPackagingSanity(unittest.TestCase):
         self.assertIn("verify_audio.py", resources.values())
         self.assertTrue((ROOT / "backend" / "verify_audio.py").is_file())
 
-        for rs_file in TAURI_SRC.glob("*.rs"):
+        for rs_file in list(TAURI_SRC.glob("*.rs")) + list(
+            (ROOT / "desktop" / "crates" / "workstation-core" / "src").glob("*.rs")
+        ):
             prod = _strip_test_modules(rs_file.read_text(encoding="utf-8"))
             self.assertNotIn("CARGO_MANIFEST_DIR", prod, rs_file.name)
             self.assertNotIn("../../", prod, rs_file.name)

@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-main
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -81,6 +81,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: 'gradle'
 
       - name: Verify required release secrets are configured
         env:
@@ -207,7 +208,41 @@ jobs:
 
       - name: Build unsigned desktop installer
         working-directory: desktop
-        run: npm run tauri -- build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+        shell: bash
+        run: |
+          set -o pipefail
+          if [ "$(uname -s)" = "Darwin" ]; then
+            # Prevent Spotlight from locking temporary interstitial DMG volumes.
+            sudo mdutil -a -i off >/dev/null 2>&1 || true
+          fi
+          detach_stale_dmg_mounts() {
+            [ "$(uname -s)" = "Darwin" ] || return 0
+            hdiutil info | awk '
+              /^image-path[[:space:]]*:/ { match_img = ($0 ~ /release\/bundle\/dmg\//) }
+              match_img && /^\/dev\/disk[0-9]+[[:space:]]/ { print $1; match_img = 0 }
+            ' | while read -r dev; do
+              hdiutil detach "$dev" -force || true
+            done
+            rm -f target/*/release/bundle/dmg/rw.*.dmg
+          }
+          build_log=$(mktemp)
+          trap 'rm -f "$build_log"' EXIT
+          max_attempts=3
+          for attempt in $(seq 1 "$max_attempts"); do
+            if npm run tauri -- build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} 2>&1 | tee "$build_log"; then
+              exit 0
+            fi
+            if [ "$(uname -s)" != "Darwin" ] || [ "$attempt" -eq "$max_attempts" ]; then
+              exit 1
+            fi
+            if ! grep -qE "Resource busy|couldn't eject|already mounted|hdiutil:.*failed|Resource temporarily unavailable" "$build_log"; then
+              echo "::error::Non-retryable macOS desktop build failure; failing fast without retry."
+              exit 1
+            fi
+            echo "::warning::Transient macOS DMG bundling failure on attempt $attempt; detaching stale DMG mounts and retrying..."
+            detach_stale_dmg_mounts
+            sleep $((attempt * 5))
+          done
 
       - name: Smoke-test macOS .dmg bundle
         if: matrix.platform == 'macos-15-intel'

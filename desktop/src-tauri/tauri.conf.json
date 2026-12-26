@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://api.github.com ipc: http://ipc.localhost; img-src 'self' data: blob:; media-src 'self' blob:;"
     }
   },
   "bundle": {

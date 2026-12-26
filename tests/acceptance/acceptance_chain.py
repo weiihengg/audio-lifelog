@@ -22,9 +22,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from fastapi.testclient import TestClient  # noqa: E402
-
 import backend.ingestion_server as ing  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
 
 DEFAULT_ARTIFACTS = ROOT / ".scratch" / "audio-lifelog-v002" / "evidence" / "acceptance"
 ARTIFACTS = Path(os.environ.get("LIFELOG_ACCEPTANCE_DIR", str(DEFAULT_ARTIFACTS)))

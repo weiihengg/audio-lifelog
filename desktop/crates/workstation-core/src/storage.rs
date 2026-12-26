@@ -7,6 +7,10 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const STAGES: [&str; 3] = ["Incoming", "Processing", "Archive"];
+pub const ALLOWED_AUDIO_EXTS: [&str; 5] = ["ogg", "opus", "m4a", "wav", "mp3"];
+pub const MAX_AUDIO_BYTES: u64 = 64 * 1024 * 1024;
+const STORAGE_ROOT_SETTINGS_FILE: &str = "storage_root.txt";
+const MAX_SEGMENT_LEN: usize = 128;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransferRecord {
@@ -22,6 +26,75 @@ pub fn default_storage_root() -> PathBuf {
     dirs::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("Lifelog")
+}
+
+pub fn write_atomic_bytes(path: &Path, bytes: &[u8], secret_mode: bool) -> std::io::Result<()> {
+    let parent = path.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no parent dir")
+    })?;
+    fs::create_dir_all(parent)?;
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    let mut nonce = [0u8; 6];
+    rand::thread_rng().fill_bytes(&mut nonce);
+    let tmp_path = parent.join(format!(".{file_name}.{}.tmp", hex::encode(nonce)));
+
+    let write_result = (|| -> std::io::Result<()> {
+        #[cfg(unix)]
+        let mut file = {
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            if secret_mode {
+                opts.mode(0o600);
+            }
+            opts.open(&tmp_path)?
+        };
+        #[cfg(not(unix))]
+        let mut file = {
+            let _ = secret_mode;
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_path)?
+        };
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        #[cfg(unix)]
+        if secret_mode {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))?;
+        }
+        fs::rename(&tmp_path, path)?;
+        Ok(())
+    })();
+
+    if write_result.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    write_result
+}
+
+pub fn load_storage_root(config_dir: &Path) -> PathBuf {
+    let path = config_dir.join(STORAGE_ROOT_SETTINGS_FILE);
+    if let Ok(raw) = fs::read_to_string(&path) {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    default_storage_root()
+}
+
+pub fn save_storage_root(config_dir: &Path, root: &Path) -> std::io::Result<()> {
+    write_atomic_bytes(
+        &config_dir.join(STORAGE_ROOT_SETTINGS_FILE),
+        root.to_string_lossy().as_bytes(),
+        false,
+    )
 }
 
 pub fn ensure_layout(root: &Path) -> std::io::Result<()> {
@@ -42,20 +115,25 @@ pub fn load_or_create_token(config_dir: &Path) -> std::io::Result<String> {
     fs::create_dir_all(config_dir)?;
     let token_path = config_dir.join("ingestion_token");
     if token_path.exists() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&token_path, fs::Permissions::from_mode(0o600));
+        }
         let existing = fs::read_to_string(&token_path)?.trim().to_string();
         if !existing.is_empty() {
             return Ok(existing);
         }
     }
     let token = generate_token();
-    fs::write(&token_path, &token)?;
+    write_atomic_bytes(&token_path, token.as_bytes(), true)?;
     Ok(token)
 }
 
 pub fn regenerate_token(config_dir: &Path) -> std::io::Result<String> {
     fs::create_dir_all(config_dir)?;
     let token = generate_token();
-    fs::write(config_dir.join("ingestion_token"), &token)?;
+    write_atomic_bytes(&config_dir.join("ingestion_token"), token.as_bytes(), true)?;
     Ok(token)
 }
 
@@ -65,9 +143,14 @@ pub fn compute_sha256_hex(bytes: &[u8]) -> String {
     hex::encode(hasher.finalize())
 }
 
+pub fn is_valid_sha256_hex(raw: &str) -> bool {
+    raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 #[derive(Debug)]
 pub enum WriteError {
     Sha256Mismatch { expected: String, actual: String },
+    InvalidDigest(String),
     Io(std::io::Error),
 }
 
@@ -75,6 +158,16 @@ impl From<std::io::Error> for WriteError {
     fn from(err: std::io::Error) -> Self {
         WriteError::Io(err)
     }
+}
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL"
+            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
+            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+    )
 }
 
 pub fn sanitize_segment(input: &str) -> String {
@@ -88,12 +181,23 @@ pub fn sanitize_segment(input: &str) -> String {
             }
         })
         .collect();
-    let trimmed = cleaned.trim_matches('.');
-    if trimmed.is_empty() {
+    let trimmed = cleaned.trim_matches('.').replace("..", "_");
+    let capped: String = trimmed.chars().take(MAX_SEGMENT_LEN).collect();
+    let trimmed_capped = capped.trim_matches('.');
+    if trimmed_capped.is_empty() {
         "session".to_string()
+    } else if is_windows_reserved_name(trimmed_capped) {
+        format!("_{trimmed_capped}")
     } else {
-        trimmed.to_string()
+        trimmed_capped.to_string()
     }
+}
+
+pub fn is_safe_segment(input: &str) -> bool {
+    !input.is_empty()
+        && !input.contains("..")
+        && !input.starts_with('.')
+        && sanitize_segment(input) == input
 }
 
 pub fn write_verified_session_file(
@@ -105,13 +209,20 @@ pub fn write_verified_session_file(
 ) -> Result<TransferRecord, WriteError> {
     ensure_layout(root)?;
     let actual_sha = compute_sha256_hex(bytes);
+    let mut verified = false;
     if let Some(expected) = expected_sha256 {
         let expected_norm = expected.trim().to_ascii_lowercase();
-        if !expected_norm.is_empty() && expected_norm != actual_sha {
-            return Err(WriteError::Sha256Mismatch {
-                expected: expected_norm,
-                actual: actual_sha,
-            });
+        if !expected_norm.is_empty() {
+            if !is_valid_sha256_hex(&expected_norm) {
+                return Err(WriteError::InvalidDigest(expected_norm));
+            }
+            if expected_norm != actual_sha {
+                return Err(WriteError::Sha256Mismatch {
+                    expected: expected_norm,
+                    actual: actual_sha,
+                });
+            }
+            verified = true;
         }
     }
 
@@ -119,15 +230,8 @@ pub fn write_verified_session_file(
     let safe_file = sanitize_segment(filename);
     let session_dir = root.join("Incoming").join(&safe_session);
     fs::create_dir_all(&session_dir)?;
-
     let target_path = session_dir.join(&safe_file);
-    let tmp_path = session_dir.join(format!(".{}.tmp", safe_file));
-    {
-        let mut file = fs::File::create(&tmp_path)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-    }
-    fs::rename(&tmp_path, &target_path)?;
+    write_atomic_bytes(&target_path, bytes, false)?;
 
     let timestamp_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -140,7 +244,7 @@ pub fn write_verified_session_file(
         sha256: actual_sha,
         size_bytes: bytes.len() as u64,
         timestamp_ms,
-        verified: true,
+        verified,
     })
 }
 
@@ -156,6 +260,20 @@ pub struct SessionSummary {
     pub stage: String,
     pub files: Vec<SessionFileInfo>,
     pub has_transcript: bool,
+    pub has_summary_txt: bool,
+    pub has_processing_error: bool,
+    pub has_extraction_error: bool,
+    pub error_preview: Option<String>,
+}
+
+fn read_error_preview(path: &Path) -> Option<String> {
+    let raw = fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let preview: String = trimmed.chars().take(240).collect();
+    Some(preview)
 }
 
 pub fn list_sessions(root: &Path) -> std::io::Result<Vec<SessionSummary>> {
@@ -168,10 +286,13 @@ pub fn list_sessions(root: &Path) -> std::io::Result<Vec<SessionSummary>> {
             continue;
         };
         for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if !ft.is_dir() || ft.is_symlink() {
                 continue;
             }
+            let path = entry.path();
             let Some(session_id) = entry.file_name().to_str().map(str::to_string) else {
                 continue;
             };
@@ -180,10 +301,16 @@ pub fn list_sessions(root: &Path) -> std::io::Result<Vec<SessionSummary>> {
             }
             let mut files = Vec::new();
             let mut has_transcript = false;
+            let mut has_summary_txt = false;
+            let mut has_processing_error = false;
+            let mut has_extraction_error = false;
+            let mut error_preview = None;
             if let Ok(file_entries) = fs::read_dir(&path) {
                 for f in file_entries.flatten() {
-                    let f_path = f.path();
-                    if !f_path.is_file() {
+                    let Ok(fft) = f.file_type() else {
+                        continue;
+                    };
+                    if !fft.is_file() || fft.is_symlink() {
                         continue;
                     }
                     let Some(filename) = f.file_name().to_str().map(str::to_string) else {
@@ -192,8 +319,18 @@ pub fn list_sessions(root: &Path) -> std::io::Result<Vec<SessionSummary>> {
                     if filename.starts_with('.') {
                         continue;
                     }
-                    if filename == "transcript.json" {
-                        has_transcript = true;
+                    match filename.as_str() {
+                        "transcript.json" => has_transcript = true,
+                        "summary.txt" => has_summary_txt = true,
+                        "processing_error.txt" => {
+                            has_processing_error = true;
+                            error_preview = read_error_preview(&f.path()).or(error_preview);
+                        }
+                        "extraction_error.txt" => {
+                            has_extraction_error = true;
+                            error_preview = read_error_preview(&f.path()).or(error_preview);
+                        }
+                        _ => {}
                     }
                     let size_bytes = f.metadata().map(|m| m.len()).unwrap_or(0);
                     files.push(SessionFileInfo {
@@ -208,28 +345,166 @@ pub fn list_sessions(root: &Path) -> std::io::Result<Vec<SessionSummary>> {
                 stage: stage.to_string(),
                 files,
                 has_transcript,
+                has_summary_txt,
+                has_processing_error,
+                has_extraction_error,
+                error_preview,
             });
         }
     }
 
-    sessions.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+    // Newest-first by session ID (timestamped prefixes)
+    sessions.sort_by(|a, b| b.session_id.cmp(&a.session_id));
     Ok(sessions)
 }
 
 pub fn resolve_session_file(root: &Path, session_id: &str, filename: &str) -> Option<(String, PathBuf)> {
-    if session_id.contains("..") || filename.contains("..") || filename.starts_with('.') {
+    if !is_safe_segment(session_id) || !is_safe_segment(filename) {
         return None;
     }
-    let safe_session = sanitize_segment(session_id);
-    let safe_file = sanitize_segment(filename);
-    if safe_session != session_id || safe_file != filename {
-        return None;
-    }
-    for stage in STAGES {
-        let candidate = root.join(stage).join(&safe_session).join(&safe_file);
-        if candidate.is_file() {
-            return Some((safe_file, candidate));
+    let canonical_root = fs::canonicalize(root).ok()?;
+    for stage in ["Archive", "Processing", "Incoming"] {
+        let candidate = root.join(stage).join(session_id).join(filename);
+        let Ok(meta) = fs::symlink_metadata(&candidate) else {
+            continue;
+        };
+        if !meta.file_type().is_file() || meta.file_type().is_symlink() {
+            continue;
+        }
+        let Ok(canonical_candidate) = fs::canonicalize(&candidate) else {
+            continue;
+        };
+        if canonical_candidate.starts_with(&canonical_root) {
+            return Some((filename.to_string(), canonical_candidate));
         }
     }
     None
+}
+
+pub fn is_allowed_audio_filename(filename: &str) -> bool {
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    ALLOWED_AUDIO_EXTS.contains(&ext.as_str())
+}
+
+pub fn audio_mime_type(filename: &str) -> &'static str {
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "ogg" | "opus" => "audio/ogg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "mp3" => "audio/mpeg",
+        _ => "application/octet-stream",
+    }
+}
+
+pub fn read_session_audio_bytes(
+    root: &Path,
+    session_id: &str,
+    filename: &str,
+) -> Result<Vec<u8>, String> {
+    read_session_audio_bytes_with_limit(root, session_id, filename, MAX_AUDIO_BYTES)
+}
+
+pub fn read_session_audio_bytes_with_limit(
+    root: &Path,
+    session_id: &str,
+    filename: &str,
+    max_bytes: u64,
+) -> Result<Vec<u8>, String> {
+    if !is_allowed_audio_filename(filename) {
+        return Err("Unsupported audio file type".to_string());
+    }
+    let (_, path) = resolve_session_file(root, session_id, filename)
+        .ok_or_else(|| "Audio file not found".to_string())?;
+    let meta = fs::metadata(&path).map_err(|e| format!("Failed to inspect audio file: {e}"))?;
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "Audio file exceeds inline playback limit ({} MB)",
+            (max_bytes / (1024 * 1024)).max(1)
+        ));
+    }
+    fs::read(&path).map_err(|e| format!("Failed to read audio file: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn storage_root_persists_across_reloads() {
+        let cfg = TempDir::new().unwrap();
+        let custom = cfg.path().join("my-lifelog");
+        save_storage_root(cfg.path(), &custom).unwrap();
+        assert_eq!(load_storage_root(cfg.path()), custom);
+    }
+
+    #[test]
+    fn write_verified_sets_verified_false_when_digest_omitted_and_rejects_invalid_digest() {
+        let dir = TempDir::new().unwrap();
+        let rec = write_verified_session_file(dir.path(), "s1", "a.m4a", b"bytes", None).unwrap();
+        assert!(!rec.verified);
+
+        let err =
+            write_verified_session_file(dir.path(), "s1", "b.m4a", b"bytes", Some("not-hex"))
+                .unwrap_err();
+        assert!(matches!(err, WriteError::InvalidDigest(_)));
+    }
+
+    #[test]
+    fn sanitize_segment_handles_windows_reserved_and_length_cap() {
+        assert!(sanitize_segment("CON").starts_with('_'));
+        assert!(sanitize_segment("nul.txt").starts_with('_'));
+        assert_eq!(sanitize_segment(&"a".repeat(200)).len(), MAX_SEGMENT_LEN);
+        assert!(!is_safe_segment("../etc"));
+        assert!(!is_safe_segment(".hidden"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_session_file_rejects_symlinks() {
+        let dir = TempDir::new().unwrap();
+        let outside = dir.path().join("secret.txt");
+        fs::write(&outside, b"nope").unwrap();
+        let session_dir = dir.path().join("Archive/sess-1");
+        fs::create_dir_all(&session_dir).unwrap();
+        std::os::unix::fs::symlink(&outside, session_dir.join("link.txt")).unwrap();
+        assert!(resolve_session_file(dir.path(), "sess-1", "link.txt").is_none());
+    }
+
+    #[test]
+    fn audio_helpers_validate_extensions_mime_and_size_limit() {
+        assert!(is_allowed_audio_filename("part_001.OGG"));
+        assert!(is_allowed_audio_filename("clip.opus"));
+        assert!(!is_allowed_audio_filename("summary.txt"));
+        assert_eq!(audio_mime_type("part.opus"), "audio/ogg");
+        assert_eq!(audio_mime_type("part.m4a"), "audio/mp4");
+        assert_eq!(audio_mime_type("part.wav"), "audio/wav");
+        assert_eq!(audio_mime_type("part.mp3"), "audio/mpeg");
+
+        let dir = TempDir::new().unwrap();
+        let session_dir = dir.path().join("Archive/sess-audio");
+        fs::create_dir_all(&session_dir).unwrap();
+        fs::write(session_dir.join("part_001.ogg"), b"OggS123456").unwrap();
+        fs::write(session_dir.join("summary.txt"), b"notes").unwrap();
+
+        let bytes = read_session_audio_bytes_with_limit(dir.path(), "sess-audio", "part_001.ogg", 64)
+            .unwrap();
+        assert_eq!(bytes, b"OggS123456");
+
+        assert!(read_session_audio_bytes_with_limit(dir.path(), "sess-audio", "summary.txt", 64)
+            .is_err());
+        assert!(read_session_audio_bytes_with_limit(dir.path(), "sess-audio", "part_001.ogg", 4)
+            .is_err());
+        assert!(read_session_audio_bytes_with_limit(dir.path(), "../sess-audio", "part_001.ogg", 64)
+            .is_err());
+    }
 }
