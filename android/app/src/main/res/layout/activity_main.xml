@@ -7,25 +7,25 @@
     android:gravity="center_horizontal"
     android:orientation="vertical"
     android:paddingHorizontal="24dp"
-    android:paddingVertical="28dp">
+    android:paddingVertical="24dp">
 
     <!-- Minimal Header -->
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:fontFamily="sans-serif-medium"
-        android:letterSpacing="0.06"
+        android:fontFamily="monospace"
+        android:letterSpacing="0.12"
         android:text="@string/main_header_title"
         android:textAllCaps="true"
         android:textColor="@color/lifelog_ink_secondary"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
 
     <!-- Permanent Privacy Trust Badge -->
     <TextView
         android:id="@+id/privacy_trust_badge"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="10dp"
         android:background="@drawable/bg_pill_outline"
         android:fontFamily="monospace"
         android:gravity="center"
@@ -33,64 +33,74 @@
         android:paddingVertical="6dp"
         android:text="@string/privacy_trust_badge"
         android:textColor="@color/lifelog_ink_secondary"
-        android:textSize="11sp" />
+        android:textSize="10sp" />
 
-    <!-- Central State Disc Centerpiece -->
-    <FrameLayout
+    <!-- Nothing Phone (4a) Pro Inspired 137-LED Glyph Matrix Centerpiece -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:gravity="center"
+        android:orientation="vertical">
 
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/state_disc"
             style="@style/Widget.Lifelog.Card"
-            android:layout_width="240dp"
-            android:layout_height="240dp"
-            android:layout_gravity="center"
+            android:layout_width="256dp"
+            android:layout_height="256dp"
+            android:clickable="true"
+            android:focusable="true"
             app:cardBackgroundColor="@color/lifelog_canvas"
-            app:cardCornerRadius="120dp"
+            app:cardCornerRadius="128dp"
             app:strokeColor="@color/lifelog_outline_strong"
             app:strokeWidth="1.5dp">
 
-            <LinearLayout
+            <com.audio.lifelog.ui.GlyphMatrixView
+                android:id="@+id/glyph_matrix"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:gravity="center"
-                android:orientation="vertical"
-                android:padding="24dp">
-
-                <View
-                    android:id="@+id/status_dot"
-                    android:layout_width="12dp"
-                    android:layout_height="12dp"
-                    android:background="@drawable/bg_status_dot" />
-
-                <TextView
-                    android:id="@+id/status_text"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
-                    android:fontFamily="monospace"
-                    android:gravity="center"
-                    android:text="@string/status_disarmed"
-                    android:textColor="@color/lifelog_ink_primary"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/mode_caption"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:gravity="center"
-                    android:text="@string/mic_standby_caption"
-                    android:textColor="@color/lifelog_ink_tertiary"
-                    android:textSize="11sp" />
-            </LinearLayout>
+                android:importantForAccessibility="no"
+                android:padding="18dp" />
         </com.google.android.material.card.MaterialCardView>
-    </FrameLayout>
 
-    <!-- Live Condition Checklist -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <View
+                android:id="@+id/status_dot"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:background="@drawable/bg_status_dot" />
+
+            <TextView
+                android:id="@+id/status_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.06"
+                android:text="@string/status_disarmed"
+                android:textColor="@color/lifelog_ink_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/mode_caption"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center"
+            android:text="@string/mic_standby_caption"
+            android:textColor="@color/lifelog_ink_secondary"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- 6-Square Glyph Bar + Live Condition Checklist -->
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/condition_checklist_card"
         style="@style/Widget.Lifelog.Card"
@@ -104,11 +114,31 @@
             android:layout_height="wrap_content"
             android:orientation="vertical"
             android:paddingHorizontal="14dp"
-            android:paddingVertical="10dp">
+            android:paddingVertical="12dp">
+
+            <com.audio.lifelog.ui.GlyphBarView
+                android:id="@+id/glyph_bar"
+                android:layout_width="match_parent"
+                android:layout_height="16dp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
+
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="sans-serif" android:gravity="center" android:text="Wi-Fi" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="sans-serif" android:gravity="center" android:text="Motion" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="sans-serif" android:gravity="center" android:text="Desk" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="sans-serif" android:gravity="center" android:text="Still" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="sans-serif" android:gravity="center" android:text="Private" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="sans-serif" android:gravity="center" android:text="Mic" android:textColor="@color/lifelog_ink_secondary" android:textSize="10sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
                 android:orientation="horizontal">
 
                 <TextView
@@ -181,7 +211,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="20dp"
+        android:layout_marginTop="16dp"
         android:orientation="horizontal">
 
         <com.google.android.material.button.MaterialButton

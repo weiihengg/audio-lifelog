@@ -1,0 +1,59 @@
+# Audio-Lifelog Design System
+
+A single-page contract for humans and AI agents. Our standard is **Apple Human Interface Guidelines × Braun physical restraint × Nothing monochrome hardware honesty**.
+
+## 1. Core Principles
+- **Clarity:** Plain English first. If a teacher, journalist, or parent wouldn't recognize a word, move it into *Settings → Advanced* or rewrite it.
+- **Deference:** Content wins over chrome. On Desktop, users open straight into **their recordings and notes** — never into a wall of setup controls.
+- **Depth:** Use subtle surface shifts (`#F5F5F7` sidebar vs `#FFFFFF` canvas), crisp `1px` dividers, and native sheets (`⌘,`) instead of nested bordered cards.
+- **Progressive Disclosure:** Configure once in Settings (`⌘,`), inspect technical details only when explicitly expanded (*Connection details*).
+- **Physical Honesty:** The **Glyph Matrix** (`13×13` = 137 LEDs on Phone (4a) Pro; `25×25` = 489 LEDs on Phone (3)) belongs where hardware calm matters: full faceplate on the phone, refined **32px** live status mark in the Desktop sidebar.
+
+## 2. Color Tokens (Light Monochrome Baseline)
+| Token | Hex | Purpose |
+|---|---|---|
+| `--canvas` | `#FFFFFF` | Primary reading & recording surface |
+| `--sidebar` | `#F5F5F7` | Quiet navigation rail & subtle controls |
+| `--hover` | `#ECECEF` | Subtle pointer hover state |
+| `--line` | `#E5E5EA` | Crisp 1px hairlines & dividers |
+| `--ink` | `#1D1D1F` | Primary text & solid primary action |
+| `--ink-2` | `#5E5E63` | Secondary text, metadata (≥ 5.2:1 WCAG AA on white/sidebar/selected) |
+| `--ink-3` | `#86868B` | Subtle placeholders & disabled labels |
+| `--live` | `#C40014` | Active recording LED & blocking error ONLY (≥ 5.1:1 WCAG AA on all surfaces) |
+| `--amber` | `#9A4500` | Waiting / paused / active transcription ONLY (≥ 5.3:1 WCAG AA on all surfaces) |
+| `--ok` | `#1A6E30` | Ready / synced micro-dot ONLY (≥ 5.1:1 WCAG AA on all surfaces) |
+
+## 3. Typography & Spacing
+- **Sans-serif for all UI and prose.** System font stack (`-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif`).
+- **Reading measure:** Summary & transcript prose capped at `68ch`, `14px`, `line-height: 1.62`.
+- **`tabular-nums` strictly for numeric timestamps, durations, byte sizes, and counters.**
+- **Monospace strictly for cryptographic keys, URLs, and file paths** inside *Connection details* / *Settings*.
+- **Spacing scale:** `4 · 8 · 12 · 16 · 20 · 24 · 32`.
+
+## 4. Plain-English Copy Map
+| Avoid (Engineer Jargon) | Use Instead |
+|---|---|
+| `Incoming / Processing / Archive` | **Inbox / Working / Notes** |
+| `Process / Retry Process` | **Transcribe / Try Again** |
+| `Extract .txt / Re-extract .txt` | **Summarize / Regenerate** |
+| `OpenAI-Compatible /v1` | **AI Notes** (presets: Ollama, LM Studio, Custom) |
+| `Ingestion Token / Rotate` | **Pairing Key / Reset Key** *(Connection details)* |
+| `cert_sha256` | **Security fingerprint** *(Connection details)* |
+| `WF · MO · PO · ST · PR · MIC` | **Wi-Fi · Motion · Desk · Still · Private · Mic** |
+
+## 5. Explicit Anti-Slop Checklist (Fail PR Review If Violated)
+- [ ] No decorative dot-grid, gradient glow, or glassmorphism wallpaper.
+- [ ] No stacked card-in-card dashboard grid on the primary workspace.
+- [ ] No pill-badge soup (`999px` capsules only for true segmented controls or micro-status).
+- [ ] No giant hero widget pushing user recordings/notes below the fold.
+- [ ] No >300-line monolithic UI scripts (`main.js` stays thin orchestration).
+- [ ] Every interactive element has a clear `:focus-visible` ring and accessible label.
+- [ ] Motion respects `prefers-reduced-motion` / `ANIMATOR_DURATION_SCALE`.
+
+## 6. Ease-of-Use, Live Feedback & Visual Craft QA
+A calm monochrome UI is only high quality if a first-time user can **immediately tell what the app is doing** without reading logs or guessing:
+- **Audio Playback State Visibility:** When audio is playing, the UI must unmistakably show *playing* vs. *paused* vs. *idle* (active play/pause state swap, moving playhead, tabular elapsed/total time, and screen-reader state announcement — never a static button or silently overwritten header).
+- **Voice Waveform Scrubber:** Recordings playable in the app should render a calm monochrome voice waveform with a clear played/unplayed split and tactile/keyboard scrubbing so users can spot speech vs. silence at a glance (no fake random bars pretending to be real audio).
+- **Long-Running Action Feedback:** Transcribing, summarizing, importing, checking updates, and syncing must disable duplicate clicks, show active verbs (`Transcribing…`, `Summarizing…`, `Checking…`), and surface actionable errors without losing context.
+- **Zero Stale Selection:** Filtering or searching must never keep an unrelated hidden recording open in the reading pane as if it matched the query.
+- **Live QA Scorecard:** Track every check's honest status (`PASS`, `PARTIAL`, `MISSING`, or `NOT EXECUTED (OS/hardware gap)`) in [UI_QA_CHECKLIST.md](standards/UI_QA_CHECKLIST.md). Automated checks run in `test-gate.yml` via `desktop/tests/*.test.mjs`, `tests/unit/test_ui_qa_gate.py`, and Android `ui.*` / `glyph.*` / `haptics.*` tests.

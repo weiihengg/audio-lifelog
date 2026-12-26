@@ -47,7 +47,7 @@ public class ThemeFoundationTest {
                 resolveColor(app, com.google.android.material.R.attr.colorSurfaceVariant));
         assertEquals(Color.parseColor("#E5E7EB"),
                 resolveColor(app, com.google.android.material.R.attr.colorOutline));
-        assertEquals(Color.parseColor("#DC2626"),
+        assertEquals(Color.parseColor("#C40014"),
                 resolveColor(app, android.R.attr.colorError));
     }
 
