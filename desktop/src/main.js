@@ -81,7 +81,8 @@ async function handleSummarize(sessionId) {
 }
 
 const bannerEl = document.getElementById("global-error");
-const settingsModal = mountSettingsModal(document.getElementById("settings-dialog"), store, {
+const settingsDialog = document.getElementById("settings-dialog");
+const settingsModal = mountSettingsModal(settingsDialog, store, {
   onRefreshAll: refreshAll,
 });
 const renderSidebar = mountSidebar(document.getElementById("sidebar"), store, {
@@ -119,6 +120,7 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     sessionList.focusSearch();
   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (settingsDialog?.open) return;
     const tag = document.activeElement?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     const list = selectVisibleSessions(store.getState());

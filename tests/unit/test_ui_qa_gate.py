@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import unittest
 import xml.etree.ElementTree as ET
@@ -105,15 +106,32 @@ class UiQaGateTest(unittest.TestCase):
         self.assertIn("prefers-reduced-motion", all_css, "Missing prefers-reduced-motion guard")
         self.assertIn("68ch", all_css, "Reading measure must stay capped at 68ch")
 
-        self.assertLessEqual(
-            len(MAIN_JS.read_text(encoding="utf-8").splitlines()),
-            300,
-            "main.js must stay thin orchestration (<= 300 lines)",
+        max_shell_lines = int(os.environ.get("UI_QA_MAX_SHELL_LINES", "300"))
+        if max_shell_lines <= 0:
+            raise ValueError(f"UI_QA_MAX_SHELL_LINES must be positive, got {max_shell_lines}")
+        for label, path in (("main.js", MAIN_JS), ("index.html", INDEX_HTML)):
+            line_count = len(path.read_text(encoding="utf-8").splitlines())
+            self.assertLessEqual(
+                line_count,
+                max_shell_lines,
+                f"{label} has {line_count} lines (limit {max_shell_lines}; "
+                "split logic into modules or override via UI_QA_MAX_SHELL_LINES)",
+            )
+
+        max_bundle_bytes = int(os.environ.get("UI_QA_MAX_DESKTOP_SRC_BYTES", str(256 * 1024)))
+        if max_bundle_bytes <= 0:
+            raise ValueError(
+                f"UI_QA_MAX_DESKTOP_SRC_BYTES must be positive, got {max_bundle_bytes}"
+            )
+        src_files = [INDEX_HTML, *sorted((REPO_ROOT / "desktop" / "src").rglob("*"))]
+        total_bytes = sum(
+            p.stat().st_size for p in src_files if p.is_file() and p.suffix in {".html", ".js", ".css"}
         )
         self.assertLessEqual(
-            len(INDEX_HTML.read_text(encoding="utf-8").splitlines()),
-            300,
-            "index.html must stay minimal shell (<= 300 lines)",
+            total_bytes,
+            max_bundle_bytes,
+            f"Desktop source bundle is {total_bytes} bytes (budget {max_bundle_bytes}; "
+            "trim bloat or override via UI_QA_MAX_DESKTOP_SRC_BYTES)",
         )
 
     def test_desktop_index_shell_has_semantic_landmarks(self) -> None:

@@ -2,6 +2,7 @@ package com.audio.lifelog.glyph;
 
 import android.content.Context;
 import android.os.Build;
+import android.util.Log;
 
 import java.lang.reflect.Method;
 import java.util.Locale;
@@ -12,6 +13,7 @@ import java.util.Locale;
  * and Pixel/Samsung devices experience zero startup overhead or crashes.
  */
 public final class GlyphHardwareFactory {
+    private static final String TAG = "GlyphHardwareFactory";
     private static final String MANAGER_CLASS = "com.nothing.ketchum.GlyphMatrixManager";
 
     private GlyphHardwareFactory() {
@@ -31,6 +33,15 @@ public final class GlyphHardwareFactory {
         }
     }
 
+    static int resolveMatrixSize(String model) {
+        String normalized = model == null ? "" : model.toLowerCase(Locale.ROOT);
+        // Phone (3) ships the 25x25 matrix; Phone (4a) Pro ships 13x13 (137 LEDs).
+        if (normalized.contains("phone (3)") || normalized.contains("a024")) {
+            return GlyphMatrixRenderer.SIZE_PHONE_3;
+        }
+        return GlyphMatrixRenderer.SIZE_PHONE_4A_PRO;
+    }
+
     public static GlyphHardwareSink create(Context context) {
         if (context == null || !isNothingDevice() || !isSdkPresent()) {
             return NoOpGlyphHardwareSink.INSTANCE;
@@ -40,10 +51,12 @@ public final class GlyphHardwareFactory {
             Method getInstance = cls.getMethod("getInstance", Context.class);
             Object manager = getInstance.invoke(null, context.getApplicationContext());
             if (manager == null) {
+                Log.w(TAG, "GlyphMatrixManager.getInstance returned null; falling back to NoOp");
                 return NoOpGlyphHardwareSink.INSTANCE;
             }
             return new ReflectiveGlyphHardwareSink(manager);
-        } catch (ReflectiveOperationException | SecurityException ignored) {
+        } catch (ReflectiveOperationException | SecurityException err) {
+            Log.w(TAG, "Failed to initialize GlyphMatrixManager; falling back to NoOp", err);
             return NoOpGlyphHardwareSink.INSTANCE;
         }
     }
@@ -75,19 +88,15 @@ public final class GlyphHardwareFactory {
 
         @Override
         public int matrixSize() {
-            String model = Build.MODEL == null ? "" : Build.MODEL.toLowerCase(Locale.ROOT);
-            // Phone (3) ships the 25x25 matrix; Phone (4a) Pro ships 13x13 (137 LEDs).
-            return model.contains("phone (3)") || model.contains("a024")
-                    ? GlyphMatrixRenderer.SIZE_PHONE_3
-                    : GlyphMatrixRenderer.SIZE_PHONE_4A_PRO;
+            return resolveMatrixSize(Build.MODEL);
         }
 
         @Override
         public void showFrame(int[] pwmFrame, int size) {
             try {
                 setFrame.invoke(manager, (Object) pwmFrame);
-            } catch (ReflectiveOperationException | SecurityException ignored) {
-                // Fail quiet on hardware proxy disconnection.
+            } catch (ReflectiveOperationException | SecurityException err) {
+                Log.w(TAG, "Failed to push Glyph matrix frame (size=" + size + ")", err);
             }
         }
 
@@ -103,8 +112,8 @@ public final class GlyphHardwareFactory {
             if (closeAppMatrix != null) {
                 try {
                     closeAppMatrix.invoke(manager);
-                } catch (ReflectiveOperationException | SecurityException ignored) {
-                    // Best-effort cleanup.
+                } catch (ReflectiveOperationException | SecurityException err) {
+                    Log.w(TAG, "Failed to close Glyph app matrix", err);
                 }
             }
         }
