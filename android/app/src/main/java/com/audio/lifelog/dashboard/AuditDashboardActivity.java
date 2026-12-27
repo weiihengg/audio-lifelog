@@ -2,6 +2,7 @@ package com.audio.lifelog.dashboard;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -23,10 +24,16 @@ import com.audio.lifelog.offload.WorkManagerWorkCompletionWatcher;
 import com.audio.lifelog.retention.RetentionPruner;
 import com.audio.lifelog.settings.SharedPreferencesSettingsRepository;
 import com.audio.lifelog.sync.SharedPreferencesSyncStateStore;
+import com.audio.lifelog.ui.WaveformScrubView;
 
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * In-app audit screen. It renders the controller's read model and forwards user gestures to it;
@@ -35,13 +42,25 @@ import java.util.List;
 public class AuditDashboardActivity extends Activity implements DashboardUi {
     private DashboardController controller;
     private ArrayAdapter<FinalizedSession> adapter;
+    private TextView dashboardStatus;
     private TextView emptyState;
     private TextView selectedLabel;
     private TextView selectedContext;
     private TextView positionLabel;
-    private SeekBar scrub;
+    private View playbackStateDot;
+    private TextView playbackStateLabel;
+    private TextView playbackCodecLabel;
+    private WaveformScrubView scrub;
+    private Button playButton;
     private Button pauseButton;
     private UiHapticFeedback haptics;
+    private AudioWaveformDecoder waveformDecoder;
+    private Executor waveformExecutor;
+    private ExecutorService ownedWaveformExecutor;
+    private final AtomicInteger waveformRequestId = new AtomicInteger();
+    private PlaybackState currentPlaybackState = PlaybackState.IDLE;
+    private boolean statusIsError;
+    private boolean destroyed;
     private int lastScrubTickStep = -1;
     private final Handler progressHandler = new Handler(Looper.getMainLooper());
     private final Runnable progressTick = new Runnable() {
@@ -63,12 +82,19 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
         haptics = UiHapticFeedback.from(this);
         setContentView(R.layout.activity_dashboard);
 
+        dashboardStatus = findViewById(R.id.dashboard_status);
         emptyState = findViewById(R.id.empty_state);
         selectedLabel = findViewById(R.id.selected_label);
         selectedContext = findViewById(R.id.selected_context);
         positionLabel = findViewById(R.id.position_label);
+        playbackStateDot = findViewById(R.id.playback_state_dot);
+        playbackStateLabel = findViewById(R.id.playback_state_label);
+        playbackCodecLabel = findViewById(R.id.playback_codec_label);
         scrub = findViewById(R.id.scrub_seek);
+        playButton = findViewById(R.id.play_button);
         pauseButton = findViewById(R.id.pause_button);
+        waveformDecoder = createWaveformDecoder();
+        waveformExecutor = createWaveformExecutor();
         scrub.setEnabled(false);
         pauseButton.setEnabled(false);
 
@@ -185,6 +211,17 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
         return new RetentionPruner(Clock.systemUTC(), store);
     }
 
+    /** Protected seam so tests can supply deterministic decoded peaks without MediaCodec hardware. */
+    protected AudioWaveformDecoder createWaveformDecoder() {
+        return new MediaCodecWaveformDecoder();
+    }
+
+    /** Protected seam so JVM tests can execute waveform decoding synchronously without flakiness. */
+    protected Executor createWaveformExecutor() {
+        ownedWaveformExecutor = Executors.newSingleThreadExecutor();
+        return ownedWaveformExecutor;
+    }
+
     /** Public seam for a user scrub; the SeekBar listener is the only production caller. */
     public void onUserScrub(int progressMs) {
         if (!scrub.isEnabled()) {
@@ -211,20 +248,52 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
         emptyState.setVisibility(View.VISIBLE);
         selectedLabel.setText(R.string.select_prompt);
         selectedContext.setText("");
+        waveformRequestId.incrementAndGet();
         scrub.setEnabled(false);
-        pauseButton.setEnabled(false);
+        scrub.setPlaying(false);
+        scrub.setWaveform(WaveformEnvelope.empty());
         scrub.setProgress(0);
+        pauseButton.setEnabled(false);
+        playButton.setText(R.string.play);
         positionLabel.setText(R.string.position_zero);
+        playbackCodecLabel.setText("");
+        applyPlaybackIndicator(PlaybackState.IDLE, null);
     }
 
     @Override
     public void showSelected(FinalizedSession session) {
-        selectedLabel.setText(session.identityLabel() + "  •  " + session.codec());
+        selectedLabel.setText(session.identityLabel());
         selectedContext.setText(contextLine(R.string.context_network, session.networkName())
                 + "  •  " + contextLine(R.string.context_orientation, session.orientationMode())
                 + "  •  " + contextLine(R.string.context_battery, session.batteryImpact()));
+        playbackCodecLabel.setText(formatCodecSummary(session.codec()));
         scrub.setEnabled(false); // enabled only once play() prepares this part
+        scrub.setPlaying(false);
+        scrub.setProgress(0);
+        scrub.setWaveform(WaveformEnvelope.empty());
         pauseButton.setEnabled(false);
+        playButton.setText(R.string.play);
+        positionLabel.setText(formatPosition(0, (int) Math.min(Integer.MAX_VALUE,
+                Math.max(0L, session.durationSeconds() * 1000L))));
+        loadWaveformAsync(session);
+    }
+
+    private void loadWaveformAsync(FinalizedSession session) {
+        int requestId = waveformRequestId.incrementAndGet();
+        if (session.audioPruned() || waveformDecoder == null || waveformExecutor == null) {
+            return;
+        }
+        java.io.File partFile = session.partFile();
+        waveformExecutor.execute(() -> {
+            WaveformEnvelope envelope = waveformDecoder.decode(
+                    partFile, WaveformEnvelope.DEFAULT_BAR_COUNT);
+            progressHandler.post(() -> {
+                if (destroyed || waveformRequestId.get() != requestId) {
+                    return;
+                }
+                scrub.setWaveform(envelope);
+            });
+        });
     }
 
     private String contextLine(int labelRes, String value) {
@@ -241,17 +310,78 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
         positionLabel.setText(formatPosition(positionMs, duration));
         boolean prepared = codec != null;
         scrub.setEnabled(prepared);
-        pauseButton.setEnabled(prepared);
+        pauseButton.setEnabled(prepared && currentPlaybackState == PlaybackState.PLAYING);
         if (prepared) {
-            ((TextView) findViewById(R.id.dashboard_status))
-                    .setText(getString(R.string.codec_label) + codec
-                            + "  (" + codec.containerLabel() + " container)");
+            playbackCodecLabel.setText(formatCodecSummary(codec));
+        }
+    }
+
+    @Override
+    public void showPlaybackState(PlaybackState state, String detail) {
+        applyPlaybackIndicator(state, detail);
+    }
+
+    private void applyPlaybackIndicator(PlaybackState state, String detail) {
+        PlaybackState effective = state == null ? PlaybackState.IDLE : state;
+        currentPlaybackState = effective;
+        switch (effective) {
+            case PLAYING:
+                if (statusIsError) {
+                    dashboardStatus.setText(R.string.audit_title);
+                    dashboardStatus.setTextColor(getColor(R.color.lifelog_ink_primary));
+                    statusIsError = false;
+                }
+                playbackStateDot.setBackgroundTintList(
+                        ColorStateList.valueOf(getColor(R.color.lifelog_accent_recording)));
+                playbackStateLabel.setText(detail != null ? detail : getString(R.string.playback_state_playing));
+                playbackStateLabel.setTextColor(getColor(R.color.lifelog_accent_recording));
+                scrub.setPlaying(true);
+                playButton.setText(R.string.playing);
+                pauseButton.setEnabled(true);
+                break;
+            case PAUSED:
+                playbackStateDot.setBackgroundTintList(
+                        ColorStateList.valueOf(getColor(R.color.lifelog_accent_armed)));
+                playbackStateLabel.setText(detail != null ? detail : getString(R.string.playback_state_paused));
+                playbackStateLabel.setTextColor(getColor(R.color.lifelog_accent_armed));
+                scrub.setPlaying(false);
+                playButton.setText(R.string.play);
+                pauseButton.setEnabled(false);
+                break;
+            case ERROR:
+                playbackStateDot.setBackgroundTintList(
+                        ColorStateList.valueOf(getColor(R.color.lifelog_accent_recording)));
+                playbackStateLabel.setText(detail != null ? detail : getString(R.string.playback_state_error));
+                playbackStateLabel.setTextColor(getColor(R.color.lifelog_accent_recording));
+                scrub.setPlaying(false);
+                playButton.setText(R.string.play);
+                pauseButton.setEnabled(false);
+                break;
+            case IDLE:
+            default:
+                playbackStateDot.setBackgroundTintList(
+                        ColorStateList.valueOf(getColor(R.color.lifelog_accent_disarmed)));
+                playbackStateLabel.setText(detail != null ? detail : getString(R.string.playback_state_idle));
+                playbackStateLabel.setTextColor(getColor(R.color.lifelog_ink_secondary));
+                scrub.setPlaying(false);
+                playButton.setText(R.string.play);
+                pauseButton.setEnabled(false);
+                break;
         }
     }
 
     @Override
     public void showStatus(String message) {
-        ((TextView) findViewById(R.id.dashboard_status)).setText(message);
+        statusIsError = false;
+        dashboardStatus.setTextColor(getColor(R.color.lifelog_ink_primary));
+        dashboardStatus.setText(message);
+    }
+
+    @Override
+    public void showError(String message) {
+        statusIsError = true;
+        dashboardStatus.setTextColor(getColor(R.color.lifelog_accent_recording));
+        dashboardStatus.setText(message);
     }
 
     @Override
@@ -266,14 +396,34 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
 
     @Override
     protected void onDestroy() {
+        destroyed = true;
+        waveformRequestId.incrementAndGet();
         progressHandler.removeCallbacks(progressTick);
+        if (ownedWaveformExecutor != null) {
+            ownedWaveformExecutor.shutdownNow();
+        }
         if (controller != null) {
             controller.release();
         }
         super.onDestroy();
     }
 
-    private static String formatPosition(int positionMs, int durationMs) {
-        return (positionMs / 1000) + " s / " + (durationMs / 1000) + " s";
+    private static String formatCodecSummary(RecordingCodec codec) {
+        return codec == null ? "" : codec + " · " + codec.containerLabel();
+    }
+
+    static String formatPosition(int positionMs, int durationMs) {
+        return formatTime(positionMs) + " / " + formatTime(durationMs);
+    }
+
+    private static String formatTime(int ms) {
+        int totalSeconds = Math.max(0, ms / 1000);
+        int hours = totalSeconds / 3600;
+        int minutes = (totalSeconds % 3600) / 60;
+        int seconds = totalSeconds % 60;
+        if (hours > 0) {
+            return String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds);
+        }
+        return String.format(Locale.US, "%d:%02d", minutes, seconds);
     }
 }
