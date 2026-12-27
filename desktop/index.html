@@ -3,81 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Audio-Lifelog Workstation</title>
-    <link rel="stylesheet" href="/src/styles.css" />
+    <title>Audio Lifelog</title>
+    <link rel="stylesheet" href="/src/styles/tokens.css" />
+    <link rel="stylesheet" href="/src/styles/layout.css" />
+    <link rel="stylesheet" href="/src/styles/components.css" />
   </head>
   <body>
-    <main class="shell">
-      <header class="topbar">
-        <div class="brand">
-          <span class="dot" aria-hidden="true"></span>
-          <h1>Audio-Lifelog Workstation</h1>
-          <span id="version-badge" class="badge">v0.0.8</span>
-        </div>
-        <div class="actions">
-          <span id="update-status" class="muted"></span>
-          <button id="check-update-btn" class="btn secondary">Check Updates</button>
-        </div>
-      </header>
-
-      <div class="trust-badge" role="status">
-        <span class="dot" aria-hidden="true"></span>
-        <span>Sandboxed · Local Ingestion Only · Zero Cloud Telemetry</span>
-      </div>
-
-      <section class="grid">
-        <article class="card">
-          <h2>Receiver &amp; Pairing</h2>
-          <p class="muted">Scan this QR code from Android Settings to pair over Tailscale or LAN.</p>
-          <div class="qr-row">
-            <canvas id="qr-canvas" width="148" height="148"></canvas>
-            <div class="meta">
-              <label class="label">Endpoint</label>
-              <select id="address-select"></select>
-              <label class="label">Ingestion Token</label>
-              <div class="token-row">
-                <code id="token-display">••••••••</code>
-                <button id="copy-token-btn" class="btn small secondary">Copy</button>
-                <button id="rotate-token-btn" class="btn small secondary">Rotate</button>
-              </div>
-            </div>
-          </div>
-        </article>
-
-        <article class="card">
-          <h2>Storage Root</h2>
-          <p class="muted">Verified transfers land in <code>Incoming/</code>, then move through <code>Processing/</code> to <code>Archive/</code>.</p>
-          <div class="storage-row">
-            <code id="storage-path" class="path">~/Lifelog</code>
-          </div>
-          <div class="btn-row">
-            <button id="choose-root-btn" class="btn secondary">Change Folder</button>
-            <button id="reveal-root-btn" class="btn secondary">Open Folder</button>
-          </div>
-        </article>
-      </section>
-
-      <section class="card">
-        <div class="card-header">
-          <h2>Sessions &amp; Downloads</h2>
-          <span id="session-count" class="muted">0 sessions</span>
-        </div>
-        <div id="session-error" class="muted" role="alert" hidden style="color:#B91C1C;margin-bottom:8px;"></div>
-        <div id="session-list" class="transfer-list">
-          <p class="muted empty">No sessions stored yet…</p>
-        </div>
-      </section>
-
-      <section class="card">
-        <div class="card-header">
-          <h2>Transfer History</h2>
-          <span id="transfer-count" class="muted">0 files</span>
-        </div>
-        <div id="transfer-list" class="transfer-list">
-          <p class="muted empty">Waiting for incoming sessions…</p>
-        </div>
-      </section>
-    </main>
+    <div id="global-error" class="global-banner" role="alert" hidden></div>
+    <div class="app-shell">
+      <aside id="sidebar" class="sidebar" aria-label="Primary navigation"></aside>
+      <section id="list-pane" class="list-pane" aria-label="Recordings"></section>
+      <main id="inspector-pane" class="inspector-pane" aria-label="Notes and transcript"></main>
+    </div>
+    <dialog id="settings-dialog" class="sheet-dialog" aria-label="Settings"></dialog>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
