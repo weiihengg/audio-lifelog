@@ -6,6 +6,11 @@ use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Semaphore;
+
+const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_CONCURRENT_CONNECTIONS: usize = 64;
 
 #[derive(Debug, Clone)]
 pub struct TlsIdentity {
@@ -47,6 +52,11 @@ pub fn load_or_create_tls_identity(
                         cert_sha256,
                     };
                     if rustls_server_config(&candidate).is_ok() {
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            let _ = fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600));
+                        }
                         return Ok(candidate);
                     }
                 }
@@ -54,16 +64,15 @@ pub fn load_or_create_tls_identity(
         }
     }
 
-    let mut hosts = if san_hosts.is_empty() {
-        vec!["localhost".to_string(), "127.0.0.1".to_string()]
-    } else {
-        san_hosts.to_vec()
-    };
-    if !hosts.iter().any(|h| h == "127.0.0.1") {
-        hosts.push("127.0.0.1".to_string());
-    }
-    if !hosts.iter().any(|h| h == "localhost") {
-        hosts.push("localhost".to_string());
+    let mut hosts: Vec<String> = Vec::new();
+    for h in san_hosts
+        .iter()
+        .map(String::as_str)
+        .chain(["127.0.0.1", "localhost", "::1"])
+    {
+        if !hosts.iter().any(|existing| existing == h) {
+            hosts.push(h.to_string());
+        }
     }
 
     let certified = generate_simple_self_signed(hosts).map_err(|e| {
@@ -73,26 +82,37 @@ pub fn load_or_create_tls_identity(
     let key_pem = certified.key_pair.serialize_pem();
     let cert_sha256 = sha256_der_from_pem(&cert_pem)?;
 
-    fs::write(&cert_path, &cert_pem)?;
+    let cert_tmp = config_dir.join(".tls_cert.pem.tmp");
+    let key_tmp = config_dir.join(".tls_key.pem.tmp");
+    {
+        use std::io::Write;
+        let mut cert_file = fs::File::create(&cert_tmp)?;
+        cert_file.write_all(cert_pem.as_bytes())?;
+        cert_file.sync_all()?;
+    }
     #[cfg(unix)]
     {
         use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         let mut key_file = fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(true)
             .mode(0o600)
-            .open(&key_path)?;
+            .open(&key_tmp)?;
         key_file.write_all(key_pem.as_bytes())?;
         key_file.sync_all()?;
-        fs::set_permissions(
-            &key_path,
-            <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600),
-        )?;
+        fs::set_permissions(&key_tmp, fs::Permissions::from_mode(0o600))?;
     }
     #[cfg(not(unix))]
-    fs::write(&key_path, &key_pem)?;
+    {
+        use std::io::Write;
+        let mut key_file = fs::File::create(&key_tmp)?;
+        key_file.write_all(key_pem.as_bytes())?;
+        key_file.sync_all()?;
+    }
+    fs::rename(&key_tmp, &key_path)?;
+    fs::rename(&cert_tmp, &cert_path)?;
 
     Ok(TlsIdentity {
         cert_pem,
@@ -137,12 +157,27 @@ pub async fn serve_tls(
     tls_config: Arc<rustls::ServerConfig>,
 ) -> std::io::Result<()> {
     let acceptor = tokio_rustls::TlsAcceptor::from(tls_config);
+    let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
     loop {
-        let (stream, _) = listener.accept().await?;
+        let (stream, _) = match listener.accept().await {
+            Ok(pair) => pair,
+            Err(err) => {
+                eprintln!("TLS listener transient accept error: {err}");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+        };
+        let Ok(permit) = semaphore.clone().try_acquire_owned() else {
+            drop(stream);
+            continue;
+        };
         let acceptor = acceptor.clone();
         let service = hyper_util::service::TowerToHyperService::new(router.clone());
         tokio::spawn(async move {
-            let Ok(tls_stream) = acceptor.accept(stream).await else {
+            let _permit = permit;
+            let Ok(Ok(tls_stream)) =
+                tokio::time::timeout(TLS_HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await
+            else {
                 return;
             };
             let io = hyper_util::rt::TokioIo::new(tls_stream);

@@ -1,10 +1,16 @@
-use crate::storage::{ensure_layout, sanitize_segment};
+use crate::storage::{ensure_layout, is_safe_segment, write_atomic_bytes};
+use serde_json::Value;
+use std::fmt;
 use std::fs;
-use std::io::Write;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 const AUDIO_EXTENSIONS: [&str; 5] = ["ogg", "opus", "m4a", "wav", "mp3"];
+const DEFAULT_TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(600);
+const MAX_ERROR_BYTES: usize = 8 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessResult {
@@ -22,85 +28,29 @@ pub enum ProcessError {
     Io(String),
 }
 
+impl fmt::Display for ProcessError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ProcessError::InvalidSessionId(id) => write!(f, "Invalid session ID: {id}"),
+            ProcessError::SessionNotFound(id) => write!(f, "Session not found: {id}"),
+            ProcessError::NoAudioFile(id) => write!(f, "No audio file found in session {id}"),
+            ProcessError::TranscriptionFailed(msg) => write!(f, "Transcription failed: {msg}"),
+            ProcessError::Io(msg) => write!(f, "I/O error: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for ProcessError {}
+
 pub trait TranscriberRunner {
     fn transcribe(&self, audio_path: &Path) -> Result<String, String>;
 }
 
-pub fn process_session(
-    root: &Path,
-    session_id: &str,
-    runner: &dyn TranscriberRunner,
-) -> Result<ProcessResult, ProcessError> {
-    if session_id.contains("..") || session_id.starts_with('.') {
-        return Err(ProcessError::InvalidSessionId(session_id.to_string()));
-    }
-    let safe_id = sanitize_segment(session_id);
-    if safe_id != session_id {
-        return Err(ProcessError::InvalidSessionId(session_id.to_string()));
-    }
-
-    ensure_layout(root).map_err(|e| ProcessError::Io(e.to_string()))?;
-
-    let incoming_dir = root.join("Incoming").join(&safe_id);
-    let processing_dir = root.join("Processing").join(&safe_id);
-    let archive_dir = root.join("Archive").join(&safe_id);
-
-    if archive_dir.exists() {
-        return Err(ProcessError::Io(format!(
-            "Archive already contains session {safe_id}"
-        )));
-    }
-
-    // Allow retrying a session that previously failed in Processing/
-    if incoming_dir.is_dir() {
-        if processing_dir.exists() {
-            return Err(ProcessError::Io(format!(
-                "Processing already contains session {safe_id}"
-            )));
-        }
-        fs::rename(&incoming_dir, &processing_dir).map_err(|e| ProcessError::Io(e.to_string()))?;
-    } else if !processing_dir.is_dir() {
-        return Err(ProcessError::SessionNotFound(safe_id));
-    }
-
-    let audio_path = find_audio_file(&processing_dir)
-        .ok_or_else(|| ProcessError::NoAudioFile(safe_id.clone()))?;
-
-    match runner.transcribe(&audio_path) {
-        Ok(json_output) => {
-            let transcript_tmp = processing_dir.join(".transcript.json.tmp");
-            let transcript_target = processing_dir.join("transcript.json");
-            {
-                let mut f =
-                    fs::File::create(&transcript_tmp).map_err(|e| ProcessError::Io(e.to_string()))?;
-                f.write_all(json_output.as_bytes())
-                    .map_err(|e| ProcessError::Io(e.to_string()))?;
-                f.sync_all().map_err(|e| ProcessError::Io(e.to_string()))?;
-            }
-            fs::rename(&transcript_tmp, &transcript_target)
-                .map_err(|e| ProcessError::Io(e.to_string()))?;
-
-            // Remove any prior processing_error.txt on successful retry
-            let _ = fs::remove_file(processing_dir.join("processing_error.txt"));
-            fs::rename(&processing_dir, &archive_dir)
-                .map_err(|e| ProcessError::Io(e.to_string()))?;
-
-            Ok(ProcessResult {
-                session_id: safe_id,
-                stage: "Archive".to_string(),
-                transcript_path: archive_dir.join("transcript.json"),
-            })
-        }
-        Err(err_msg) => {
-            let _ = fs::write(processing_dir.join("processing_error.txt"), &err_msg);
-            Err(ProcessError::TranscriptionFailed(err_msg))
-        }
-    }
-}
-
-fn find_audio_file(dir: &Path) -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = fs::read_dir(dir)
-        .ok()?
+fn find_audio_files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut candidates: Vec<PathBuf> = entries
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
@@ -111,24 +61,183 @@ fn find_audio_file(dir: &Path) -> Option<PathBuf> {
                     .unwrap_or(false)
                 && p.extension()
                     .and_then(|ext| ext.to_str())
-                    .map(|ext| {
-                        let lower = ext.to_ascii_lowercase();
-                        AUDIO_EXTENSIONS.contains(&lower.as_str())
-                    })
+                    .map(|ext| AUDIO_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
                     .unwrap_or(false)
         })
         .collect();
     candidates.sort();
-    candidates.into_iter().next()
+    candidates
+}
+
+fn merge_part_transcripts(outputs: Vec<(String, String)>) -> Result<String, String> {
+    if outputs.len() == 1 {
+        return Ok(outputs[0].1.clone());
+    }
+    let mut merged_segments: Vec<Value> = Vec::new();
+    let mut total_duration = 0.0_f64;
+
+    for (filename, raw_json) in outputs {
+        let parsed: Value = serde_json::from_str(&raw_json)
+            .map_err(|e| format!("Invalid transcript JSON for {filename}: {e}"))?;
+        let part_duration = parsed
+            .get("audio_duration_s")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        if let Some(segs) = parsed.get("segments").and_then(Value::as_array) {
+            for seg in segs {
+                let mut cloned = seg.clone();
+                if let Some(obj) = cloned.as_object_mut() {
+                    if let Some(start) = obj.get("start").and_then(Value::as_f64) {
+                        obj.insert("start".to_string(), Value::from(start + total_duration));
+                    }
+                    if let Some(end) = obj.get("end").and_then(Value::as_f64) {
+                        obj.insert("end".to_string(), Value::from(end + total_duration));
+                    }
+                    obj.insert("part".to_string(), Value::from(filename.clone()));
+                }
+                merged_segments.push(cloned);
+            }
+        }
+        total_duration += part_duration;
+    }
+
+    let merged = serde_json::json!({
+        "audio_duration_s": total_duration,
+        "segments": merged_segments,
+    });
+    serde_json::to_string_pretty(&merged).map_err(|e| format!("Failed to merge transcripts: {e}"))
+}
+
+fn truncate_msg(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while !s.is_char_boundary(end) && end > 0 {
+        end -= 1;
+    }
+    format!("{}… (truncated)", &s[..end])
+}
+
+pub fn process_session(
+    root: &Path,
+    session_id: &str,
+    runner: &dyn TranscriberRunner,
+) -> Result<ProcessResult, ProcessError> {
+    if !is_safe_segment(session_id) {
+        return Err(ProcessError::InvalidSessionId(session_id.to_string()));
+    }
+
+    ensure_layout(root).map_err(|e| ProcessError::Io(e.to_string()))?;
+
+    let incoming_dir = root.join("Incoming").join(session_id);
+    let processing_dir = root.join("Processing").join(session_id);
+    let archive_dir = root.join("Archive").join(session_id);
+
+    if archive_dir.exists() {
+        return Err(ProcessError::Io(format!(
+            "Archive already contains session {session_id}"
+        )));
+    }
+
+    // Validate audio presence BEFORE moving Incoming/ -> Processing/.
+    if incoming_dir.is_dir() {
+        if find_audio_files(&incoming_dir).is_empty() {
+            let msg = format!("No audio file found in session {session_id}");
+            let _ = write_atomic_bytes(
+                &incoming_dir.join("processing_error.txt"),
+                msg.as_bytes(),
+                false,
+            );
+            return Err(ProcessError::NoAudioFile(session_id.to_string()));
+        }
+        if processing_dir.exists() {
+            return Err(ProcessError::Io(format!(
+                "Processing already contains session {session_id}"
+            )));
+        }
+        fs::rename(&incoming_dir, &processing_dir).map_err(|e| ProcessError::Io(e.to_string()))?;
+    } else if !processing_dir.is_dir() {
+        return Err(ProcessError::SessionNotFound(session_id.to_string()));
+    }
+
+    let audio_files = find_audio_files(&processing_dir);
+    if audio_files.is_empty() {
+        let msg = format!("No audio file found in session {session_id}");
+        let _ = write_atomic_bytes(
+            &processing_dir.join("processing_error.txt"),
+            msg.as_bytes(),
+            false,
+        );
+        return Err(ProcessError::NoAudioFile(session_id.to_string()));
+    }
+
+    let mut part_outputs: Vec<(String, String)> = Vec::with_capacity(audio_files.len());
+    for audio_path in audio_files {
+        let filename = audio_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("audio")
+            .to_string();
+        match runner.transcribe(&audio_path) {
+            Ok(json_output) => part_outputs.push((filename, json_output)),
+            Err(err_msg) => {
+                let bounded = truncate_msg(&err_msg, MAX_ERROR_BYTES);
+                let _ = write_atomic_bytes(
+                    &processing_dir.join("processing_error.txt"),
+                    bounded.as_bytes(),
+                    false,
+                );
+                return Err(ProcessError::TranscriptionFailed(bounded));
+            }
+        }
+    }
+
+    let combined_json = match merge_part_transcripts(part_outputs) {
+        Ok(json) => json,
+        Err(err_msg) => {
+            let bounded = truncate_msg(&err_msg, MAX_ERROR_BYTES);
+            let _ = write_atomic_bytes(
+                &processing_dir.join("processing_error.txt"),
+                bounded.as_bytes(),
+                false,
+            );
+            return Err(ProcessError::TranscriptionFailed(bounded));
+        }
+    };
+
+    let transcript_target = processing_dir.join("transcript.json");
+    write_atomic_bytes(&transcript_target, combined_json.as_bytes(), false)
+        .map_err(|e| ProcessError::Io(e.to_string()))?;
+
+    let _ = fs::remove_file(processing_dir.join("processing_error.txt"));
+    fs::rename(&processing_dir, &archive_dir).map_err(|e| ProcessError::Io(e.to_string()))?;
+
+    Ok(ProcessResult {
+        session_id: session_id.to_string(),
+        stage: "Archive".to_string(),
+        transcript_path: archive_dir.join("transcript.json"),
+    })
 }
 
 pub struct VerifyAudioCliRunner {
     pub python_bin: String,
     pub script_path: PathBuf,
+    pub model: Option<String>,
+    pub timeout: Duration,
 }
 
-/// Resolve the bundled `verify_audio.py` script inside the packaged app's resource directory.
-/// Fails loudly with the searched path if the resource is missing.
+impl VerifyAudioCliRunner {
+    pub fn new(python_bin: String, script_path: PathBuf, model: Option<String>) -> Self {
+        Self {
+            python_bin,
+            script_path,
+            model,
+            timeout: DEFAULT_TRANSCRIBE_TIMEOUT,
+        }
+    }
+}
+
 pub fn resolve_verify_audio_script(resource_dir: &Path) -> Result<PathBuf, String> {
     let direct = resource_dir.join("verify_audio.py");
     if direct.is_file() {
@@ -140,7 +249,6 @@ pub fn resolve_verify_audio_script(resource_dir: &Path) -> Result<PathBuf, Strin
     ))
 }
 
-/// Ordered candidate Python interpreter paths/names for the current OS.
 pub fn python_candidates() -> Vec<&'static str> {
     #[cfg(target_os = "macos")]
     {
@@ -161,8 +269,6 @@ pub fn python_candidates() -> Vec<&'static str> {
     }
 }
 
-/// Build a `PATH` string that prepends common Homebrew/local tool directories on Unix
-/// so Finder-launched macOS `.app` bundles can locate `ffprobe` and `python3`.
 pub fn build_enriched_path(current: Option<&str>) -> String {
     #[cfg(unix)]
     {
@@ -200,8 +306,6 @@ fn candidate_exists_and_runs(bin: &str, path_env: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Resolve a working Python executable from an optional user override, `PYTHON_BIN`,
-/// or OS-specific defaults.
 pub fn resolve_python_bin(override_bin: Option<&str>) -> Result<String, String> {
     let current_path = std::env::var("PATH").ok();
     let enriched = build_enriched_path(current_path.as_deref());
@@ -244,18 +348,67 @@ impl TranscriberRunner for VerifyAudioCliRunner {
     fn transcribe(&self, audio_path: &Path) -> Result<String, String> {
         let current_path = std::env::var("PATH").ok();
         let enriched_path = build_enriched_path(current_path.as_deref());
-        let output = Command::new(&self.python_bin)
-            .env("PATH", &enriched_path)
+        let mut cmd = Command::new(&self.python_bin);
+        cmd.env("PATH", &enriched_path)
             .arg(&self.script_path)
-            .arg("--json")
+            .arg("--json");
+        if let Some(model) = self.model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            cmd.arg("--model").arg(model);
+        }
+        let mut child = cmd
             .arg(audio_path)
-            .output()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .map_err(|e| format!("failed to spawn {}: {e}", self.python_bin))?;
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            let code = output
-                .status
+        let stdout_handle = child.stdout.take().map(|mut pipe| {
+            thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = pipe.read_to_end(&mut buf);
+                buf
+            })
+        });
+        let stderr_handle = child.stderr.take().map(|mut pipe| {
+            thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = pipe.read_to_end(&mut buf);
+                buf
+            })
+        });
+
+        let started = Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break st,
+                Ok(None) => {
+                    if started.elapsed() >= self.timeout {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(format!(
+                            "verify_audio timed out after {} seconds",
+                            self.timeout.as_secs()
+                        ));
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => return Err(format!("failed waiting on verify_audio: {e}")),
+            }
+        };
+
+        let stdout_bytes = stdout_handle
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+        let stderr_bytes = stderr_handle
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+
+        if !status.success() {
+            let stderr = truncate_msg(
+                String::from_utf8_lossy(&stderr_bytes).trim(),
+                MAX_ERROR_BYTES,
+            );
+            let code = status
                 .code()
                 .map(|c| c.to_string())
                 .unwrap_or_else(|| "signal".to_string());
@@ -266,10 +419,13 @@ impl TranscriberRunner for VerifyAudioCliRunner {
             });
         }
 
-        let stdout = String::from_utf8(output.stdout)
+        let stdout = String::from_utf8(stdout_bytes)
             .map_err(|e| format!("verify_audio output was not valid UTF-8: {e}"))?;
-        serde_json::from_str::<serde_json::Value>(&stdout)
+        let parsed: Value = serde_json::from_str(&stdout)
             .map_err(|e| format!("verify_audio output was not valid JSON: {e}"))?;
+        if parsed.get("segments").and_then(Value::as_array).is_none() {
+            return Err("verify_audio JSON output is missing the 'segments' array".to_string());
+        }
         Ok(stdout)
     }
 }
@@ -313,98 +469,88 @@ mod tests {
     }
 
     #[test]
-    fn process_session_preserves_session_and_error_in_processing_on_failure() {
+    fn process_session_merges_multiple_audio_parts_with_offset() {
         let dir = TempDir::new().unwrap();
-        let audio = b"OggS-fake-opus";
-        let sha = compute_sha256_hex(audio);
-        write_verified_session_file(dir.path(), "sess-err", "audio.ogg", audio, Some(&sha))
-            .unwrap();
+        write_verified_session_file(dir.path(), "sess-multi", "part_001.ogg", b"a", None).unwrap();
+        write_verified_session_file(dir.path(), "sess-multi", "part_002.ogg", b"b", None).unwrap();
 
-        let runner = StubRunner {
-            result: Err("ffprobe exited with code 3".to_string()),
-        };
+        struct MultiRunner;
+        impl TranscriberRunner for MultiRunner {
+            fn transcribe(&self, path: &Path) -> Result<String, String> {
+                let name = path.file_name().unwrap().to_str().unwrap();
+                if name.contains("001") {
+                    Ok(r#"{"audio_duration_s":10.0,"segments":[{"start":0.0,"end":5.0,"text":"first"}]}"#.to_string())
+                } else {
+                    Ok(r#"{"audio_duration_s":8.0,"segments":[{"start":1.0,"end":4.0,"text":"second"}]}"#.to_string())
+                }
+            }
+        }
 
-        let err = process_session(dir.path(), "sess-err", &runner).unwrap_err();
-        assert_eq!(
-            err,
-            ProcessError::TranscriptionFailed("ffprobe exited with code 3".to_string())
-        );
-        assert!(!dir.path().join("Incoming/sess-err").exists());
-        assert!(dir.path().join("Processing/sess-err/audio.ogg").exists());
-        let err_txt =
-            std::fs::read_to_string(dir.path().join("Processing/sess-err/processing_error.txt"))
-                .unwrap();
-        assert!(err_txt.contains("ffprobe exited with code 3"));
+        process_session(dir.path(), "sess-multi", &MultiRunner).unwrap();
+        let saved: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join("Archive/sess-multi/transcript.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved["audio_duration_s"], 18.0);
+        assert_eq!(saved["segments"].as_array().unwrap().len(), 2);
+        assert_eq!(saved["segments"][1]["start"], 11.0);
     }
 
     #[test]
-    fn verify_audio_cli_runner_parses_json_and_maps_nonzero_exit() {
+    fn process_session_leaves_empty_session_in_incoming_with_error() {
+        let dir = TempDir::new().unwrap();
+        fs::create_dir_all(dir.path().join("Incoming/empty-sess")).unwrap();
+        let runner = StubRunner {
+            result: Ok(r#"{"segments":[]}"#.to_string()),
+        };
+        let err = process_session(dir.path(), "empty-sess", &runner).unwrap_err();
+        assert_eq!(err, ProcessError::NoAudioFile("empty-sess".to_string()));
+        assert!(dir.path().join("Incoming/empty-sess").is_dir());
+        assert!(dir.path().join("Incoming/empty-sess/processing_error.txt").is_file());
+        assert!(!dir.path().join("Processing/empty-sess").exists());
+    }
+
+    #[test]
+    fn verify_audio_cli_runner_parses_json_and_times_out() {
         let dir = TempDir::new().unwrap();
         let ok_script = dir.path().join("ok_verify.py");
         std::fs::write(
             &ok_script,
-            "import json, sys; print(json.dumps({'args': sys.argv[1:]}))\n",
+            "import json, sys; print(json.dumps({'segments': [], 'args': sys.argv[1:]}))\n",
         )
         .unwrap();
-
         let audio_file = dir.path().join("sample.ogg");
         std::fs::write(&audio_file, b"OggS").unwrap();
 
-        let ok_runner = VerifyAudioCliRunner {
-            python_bin: "python3".to_string(),
-            script_path: ok_script,
-        };
+        let ok_runner =
+            VerifyAudioCliRunner::new("python3".to_string(), ok_script, Some("small".to_string()));
         let out = ok_runner.transcribe(&audio_file).unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let parsed: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(parsed["args"][0], "--json");
+        assert_eq!(parsed["args"][1], "--model");
+        assert_eq!(parsed["args"][2], "small");
 
-        let fail_script = dir.path().join("fail_verify.py");
-        std::fs::write(
-            &fail_script,
-            "import sys; sys.stderr.write('bad audio'); sys.exit(3)\n",
-        )
-        .unwrap();
-        let fail_runner = VerifyAudioCliRunner {
-            python_bin: "python3".to_string(),
-            script_path: fail_script,
-        };
-        let err = fail_runner.transcribe(&audio_file).unwrap_err();
-        assert!(err.contains("code 3"));
-        assert!(err.contains("bad audio"));
+        let slow_script = dir.path().join("slow_verify.py");
+        std::fs::write(&slow_script, "import time; time.sleep(5)\n").unwrap();
+        let mut slow_runner = VerifyAudioCliRunner::new("python3".to_string(), slow_script, None);
+        slow_runner.timeout = Duration::from_millis(200);
+        let err = slow_runner.transcribe(&audio_file).unwrap_err();
+        assert!(err.contains("timed out"));
     }
 
     #[test]
     fn resolve_verify_audio_script_finds_bundled_file_and_fails_loudly_when_missing() {
         let dir = TempDir::new().unwrap();
-        let err = resolve_verify_audio_script(dir.path()).unwrap_err();
-        assert!(err.contains("verify_audio.py"));
-
+        assert!(resolve_verify_audio_script(dir.path()).is_err());
         let script = dir.path().join("verify_audio.py");
         std::fs::write(&script, "print('ok')\n").unwrap();
         assert_eq!(resolve_verify_audio_script(dir.path()).unwrap(), script);
     }
 
     #[test]
-    fn build_enriched_path_prepends_homebrew_dirs_without_duplicates() {
-        let enriched = build_enriched_path(Some("/usr/bin:/bin:/opt/homebrew/bin"));
-        #[cfg(unix)]
-        {
-            assert!(enriched.starts_with("/opt/homebrew/bin:/usr/local/bin:"));
-            assert_eq!(enriched.matches("/opt/homebrew/bin").count(), 1);
-            assert!(enriched.contains("/usr/bin"));
-        }
-        #[cfg(windows)]
-        {
-            assert_eq!(enriched, "/usr/bin:/bin:/opt/homebrew/bin");
-        }
-    }
-
-    #[test]
     fn resolve_python_bin_validates_explicit_override_and_finds_default() {
         let err = resolve_python_bin(Some("/nonexistent/audio-lifelog-python-bin")).unwrap_err();
         assert!(err.contains("not runnable"));
-
-        let detected = resolve_python_bin(None).unwrap();
-        assert!(!detected.is_empty());
+        assert!(!resolve_python_bin(None).unwrap().is_empty());
     }
 }

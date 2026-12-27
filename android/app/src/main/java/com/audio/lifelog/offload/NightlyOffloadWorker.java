@@ -12,6 +12,7 @@ import com.audio.lifelog.retention.RetentionPruner;
 import com.audio.lifelog.settings.Settings;
 import com.audio.lifelog.settings.SharedPreferencesSettingsRepository;
 import com.audio.lifelog.sync.HttpSyncTransport;
+import com.audio.lifelog.sync.JdkHttpConnectionOpener;
 import com.audio.lifelog.sync.RetryPolicy;
 import com.audio.lifelog.sync.SharedPreferencesSyncStateStore;
 import com.audio.lifelog.sync.SyncCoordinator;
@@ -37,7 +38,11 @@ public final class NightlyOffloadWorker extends Worker {
         Clock clock = Clock.systemUTC();
         Settings settings = new SharedPreferencesSettingsRepository(app).load();
         SyncStateStore stateStore = new SharedPreferencesSyncStateStore(app);
-        SyncCoordinator coordinator = new SyncCoordinator(new HttpSyncTransport(), stateStore,
+        String certPin = settings.workstationCertSha256();
+        HttpSyncTransport transport = (certPin != null && !certPin.trim().isEmpty())
+                ? new HttpSyncTransport(new JdkHttpConnectionOpener(certPin), 5_000, 10_000)
+                : new HttpSyncTransport();
+        SyncCoordinator coordinator = new SyncCoordinator(transport, stateStore,
                 RetryPolicy.bounded(3, 100L), new ThreadSleeper(), clock);
         ServiceResolver resolver = new NsdServiceResolver(app);
         RecordingStore recordings = new RecordingStore(app.getFilesDir());

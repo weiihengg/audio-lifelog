@@ -78,6 +78,63 @@ class TestDesktopReleaseWorkflow(unittest.TestCase):
         self.assertIn("hdiutil attach", self.raw_workflow)
         self.assertIn('header == b"MZ"', self.raw_workflow)
 
+    def test_macos_dmg_retry_classifies_transient_errors_only(self):
+        ci_path = os.path.join(REPO_ROOT, ".github", "workflows", "ci.yml")
+        with open(ci_path, "r", encoding="utf-8") as handle:
+            ci_doc = yaml.safe_load(handle)
+
+        for label, step in (
+            (
+                "ci.yml",
+                next(
+                    s
+                    for s in ci_doc["jobs"]["desktop-package-dry-run"]["steps"]
+                    if s.get("name") == "Dry-run desktop bundle"
+                ),
+            ),
+            (
+                "release.yml",
+                next(
+                    s
+                    for s in self.workflow["jobs"]["build-desktop"]["steps"]
+                    if s.get("name") == "Build unsigned desktop installer"
+                ),
+            ),
+        ):
+            self.assertEqual(step.get("shell"), "bash", label)
+            run = str(step.get("run", ""))
+            self.assertIn("set -o pipefail", run, label)
+            self.assertIn("mdutil -a -i off", run, label)
+            self.assertIn("Resource busy", run, label)
+            self.assertIn("couldn't eject", run, label)
+            self.assertIn("Non-retryable macOS desktop build failure", run, label)
+
+    def test_gradle_cache_and_maven_mirror_are_configured(self):
+        gate_path = os.path.join(REPO_ROOT, ".github", "workflows", "test-gate.yml")
+        with open(gate_path, "r", encoding="utf-8") as handle:
+            gate_doc = yaml.safe_load(handle)
+
+        for label, steps in (
+            ("test-gate.yml", gate_doc["jobs"]["test"]["steps"]),
+            ("release.yml", self.workflow["jobs"]["build-android"]["steps"]),
+        ):
+            java_step = next(
+                s for s in steps if str(s.get("uses", "")).startswith("actions/setup-java@")
+            )
+            self.assertEqual((java_step.get("with") or {}).get("cache"), "gradle", label)
+
+        settings_path = os.path.join(REPO_ROOT, "android", "settings.gradle")
+        with open(settings_path, "r", encoding="utf-8") as handle:
+            settings = handle.read()
+        mirror = "https://maven-central.storage-download.googleapis.com/maven2/"
+        self.assertEqual(settings.count(mirror), 2)
+        plugin_section, dep_section = settings.split("dependencyResolutionManagement", 1)
+        for block, section in (
+            ("pluginManagement", plugin_section),
+            ("dependencyResolutionManagement", dep_section),
+        ):
+            self.assertLess(section.index(mirror), section.index("mavenCentral()"), block)
+
 
 if __name__ == "__main__":
     unittest.main()

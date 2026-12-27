@@ -1,23 +1,26 @@
 package com.audio.lifelog.sync;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * The production sync client: local-network multipart POST to the agreed receiver path,
- * per-file SHA-256 headers and a parsed verified response. No cloud, telemetry or SDK.
+ * streaming file bodies in fixed-size chunks, per-file SHA-256 headers, and a parsed verified
+ * response compatible with both legacy flat JSON and Desktop Workstation {@code files[]} JSON.
  */
 public final class HttpSyncTransport implements SyncTransport {
     public static final String UPLOAD_PATH = "/api/v1/sessions/upload";
     public static final String HEALTH_PATH = "/health";
     private static final Pattern VERSION_FIELD = Pattern.compile("\"version\"\\s*:\\s*\"([^\"]+)\"");
+    private static final Pattern FILE_ENTRY_PATTERN = Pattern.compile("\\{[^{}]*\\}");
     public static final String HEADER_TOKEN = "X-Lifelog-Token";
     public static final String HEADER_SHA256 = "X-Lifelog-SHA256";
     public static final String HEADER_METADATA_SHA256 = "X-Lifelog-Metadata-SHA256";
@@ -25,6 +28,7 @@ public final class HttpSyncTransport implements SyncTransport {
 
     private static final String BOUNDARY = "----AudioLifelogSyncBoundary";
     private static final int MAX_RESPONSE_BYTES = 64 * 1024;
+    private static final int STREAM_BUFFER_BYTES = 64 * 1024;
 
     private final HttpConnectionOpener opener;
     private final int connectTimeoutMillis;
@@ -54,12 +58,18 @@ public final class HttpSyncTransport implements SyncTransport {
                             + request.scheme() + "://" + request.host();
             throw new SyncTransportException(reason);
         }
-        byte[] body;
-        try {
-            body = multipartBody(request);
-        } catch (IOException e) {
-            throw new SyncTransportException("cannot read upload files", e);
-        }
+        byte[] audioHeader = partHeader("audio", request.audioFile().getName(),
+                "application/octet-stream");
+        byte[] metaHeader = partHeader("metadata", request.metadataFile().getName(),
+                "application/json");
+        byte[] crlf = "\r\n".getBytes(StandardCharsets.UTF_8);
+        byte[] footer = ("--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.UTF_8);
+        long audioLen = request.audioFile().length();
+        long metaLen = request.metadataFile().length();
+        long totalLen = audioHeader.length + audioLen + crlf.length
+                + metaHeader.length + metaLen + crlf.length
+                + footer.length;
+
         String url = request.scheme() + "://" + authority(request.host()) + ":"
                 + request.port() + UPLOAD_PATH;
         HttpConnection connection = null;
@@ -69,7 +79,7 @@ public final class HttpSyncTransport implements SyncTransport {
             connection.setConnectTimeout(connectTimeoutMillis);
             connection.setReadTimeout(readTimeoutMillis);
             connection.setDoOutput(true);
-            connection.setFixedLengthStreamingMode(body.length);
+            connection.setFixedLengthStreamingMode(totalLen);
             connection.setRequestProperty("Content-Type",
                     "multipart/form-data; boundary=" + BOUNDARY);
             connection.setRequestProperty(HEADER_TOKEN, request.token());
@@ -77,11 +87,18 @@ public final class HttpSyncTransport implements SyncTransport {
             connection.setRequestProperty(HEADER_METADATA_SHA256, request.metadataSha256());
             connection.setRequestProperty(HEADER_SESSION, request.sessionId());
             try (OutputStream out = connection.getOutputStream()) {
-                out.write(body);
+                out.write(audioHeader);
+                streamFile(request.audioFile(), out);
+                out.write(crlf);
+                out.write(metaHeader);
+                streamFile(request.metadataFile(), out);
+                out.write(crlf);
+                out.write(footer);
             }
             int statusCode = connection.getResponseCode();
             if (statusCode >= 200 && statusCode < 300) {
-                return parseResponse(statusCode, readBody(connection.getInputStream()));
+                return parseResponse(statusCode, readBody(connection.getInputStream()),
+                        request.audioFile().getName(), request.metadataFile().getName());
             }
             consume(connection.getErrorStream());
             return UploadResponse.httpError(statusCode);
@@ -153,33 +170,27 @@ public final class HttpSyncTransport implements SyncTransport {
         return "[" + literal + "]";
     }
 
-    private static byte[] multipartBody(UploadRequest request) throws IOException {
-        ByteArrayOutputStream body = new ByteArrayOutputStream();
-        part(body, "audio", request.audioFile().getName(), "application/octet-stream",
-                Files.readAllBytes(request.audioFile().toPath()));
-        part(body, "metadata", request.metadataFile().getName(), "application/json",
-                Files.readAllBytes(request.metadataFile().toPath()));
-        write(body, "--" + BOUNDARY + "--\r\n");
-        return body.toByteArray();
+    private static byte[] partHeader(String name, String filename, String contentType) {
+        String text = "--" + BOUNDARY + "\r\n"
+                + "Content-Disposition: form-data; name=\"" + name + "\"; filename=\""
+                + safeFilename(filename) + "\"\r\n"
+                + "Content-Type: " + contentType + "\r\n\r\n";
+        return text.getBytes(StandardCharsets.UTF_8);
     }
 
-    private static void part(ByteArrayOutputStream body, String name, String filename,
-            String contentType, byte[] bytes) throws IOException {
-        write(body, "--" + BOUNDARY + "\r\n");
-        write(body, "Content-Disposition: form-data; name=\"" + name + "\"; filename=\""
-                + safeFilename(filename) + "\"\r\n");
-        write(body, "Content-Type: " + contentType + "\r\n\r\n");
-        body.write(bytes);
-        write(body, "\r\n");
+    private static void streamFile(File file, OutputStream out) throws IOException {
+        byte[] buffer = new byte[STREAM_BUFFER_BYTES];
+        try (InputStream in = new FileInputStream(file)) {
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                out.write(buffer, 0, read);
+            }
+        }
     }
 
     /** Filenames come from the app-private store; strip header-breaking characters anyway. */
     private static String safeFilename(String filename) {
         return filename.replace("\"", "").replace("\r", "").replace("\n", "");
-    }
-
-    private static void write(ByteArrayOutputStream body, String text) throws IOException {
-        body.write(text.getBytes(StandardCharsets.UTF_8));
     }
 
     private static String readBody(InputStream in) throws IOException {
@@ -210,14 +221,50 @@ public final class HttpSyncTransport implements SyncTransport {
         }
     }
 
-    private static UploadResponse parseResponse(int statusCode, String json) {
-        return UploadResponse.of(statusCode, stringField(json, "status"),
-                stringField(json, "sha256"), stringField(json, "metadata_sha256"));
+    static UploadResponse parseResponse(int statusCode, String json,
+            String audioFilename, String metadataFilename) {
+        String status = stringField(json, "status");
+        String sha256 = stringField(json, "sha256");
+        String metadataSha256 = stringField(json, "metadata_sha256");
+
+        // Also support Desktop Workstation's `files[]` array format.
+        if ((sha256 == null || metadataSha256 == null) && json.contains("\"files\"")) {
+            boolean audioVerified = false;
+            boolean metaVerified = false;
+            Matcher entryMatcher = FILE_ENTRY_PATTERN.matcher(json);
+            while (entryMatcher.find()) {
+                String obj = entryMatcher.group();
+                String entryName = stringField(obj, "filename");
+                String entrySha = stringField(obj, "sha256");
+                boolean entryVerified = booleanField(obj, "verified");
+                if (entryName == null || entrySha == null) {
+                    continue;
+                }
+                if (entryName.equals(audioFilename)) {
+                    sha256 = entrySha;
+                    audioVerified = entryVerified;
+                } else if (entryName.equals(metadataFilename)) {
+                    metadataSha256 = entrySha;
+                    metaVerified = entryVerified;
+                }
+            }
+            if ((status == null || "ok".equalsIgnoreCase(status))
+                    && audioVerified && metaVerified) {
+                status = "verified";
+            }
+        }
+        return UploadResponse.of(statusCode, status, sha256, metadataSha256);
     }
 
     private static String stringField(String json, String key) {
         Matcher matcher = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"([^\"]*)\"")
                 .matcher(json);
         return matcher.find() ? matcher.group(1) : null;
+    }
+
+    private static boolean booleanField(String json, String key) {
+        Matcher matcher = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*(true|false)")
+                .matcher(json);
+        return matcher.find() && "true".equals(matcher.group(1));
     }
 }

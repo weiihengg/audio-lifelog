@@ -56,6 +56,11 @@ public final class JdkHttpConnectionOpener implements HttpConnectionOpener {
         }
 
         @Override
+        public void setFixedLengthStreamingMode(long length) {
+            delegate.setFixedLengthStreamingMode(length);
+        }
+
+        @Override
         public void setDoOutput(boolean value) {
             delegate.setDoOutput(value);
         }

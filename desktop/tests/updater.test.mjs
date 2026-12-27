@@ -4,6 +4,7 @@ import {
   parseVersion,
   isNewerVersion,
   selectInstallerAsset,
+  detectDesktopPlatform,
   checkLatestDesktopRelease,
 } from "../src/updater.js";
 
@@ -126,5 +127,45 @@ describe("checkLatestDesktopRelease", () => {
       fetchFn,
     });
     assert.equal(result.status, "error");
+  });
+
+  it("supports prerelease semver ordering, beta channel, and linux detection", async () => {
+    assert.equal(isNewerVersion("v0.0.42-beta.2", "0.0.42-beta.1"), true);
+    assert.equal(isNewerVersion("v0.0.42", "0.0.42-beta.9"), true);
+    assert.equal(isNewerVersion("v0.0.42-beta.9", "0.0.42"), false);
+    assert.equal(detectDesktopPlatform("Mozilla/5.0 (X11; Linux x86_64)"), "linux");
+
+    const fetchFn = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => [
+        {
+          tag_name: "v0.0.43-beta.1",
+          draft: false,
+          prerelease: true,
+          assets: [
+            { name: "App_0.0.43-beta.1_amd64.AppImage", browser_download_url: "https://example.com/app.AppImage" },
+          ],
+        },
+        ...releasesPayload,
+      ],
+    });
+    const betaRes = await checkLatestDesktopRelease({
+      currentVersion: "0.0.42",
+      platform: "linux",
+      channel: "beta",
+      fetchFn,
+    });
+    assert.equal(betaRes.status, "update-available");
+    assert.equal(betaRes.latestVersion, "v0.0.43-beta.1");
+    assert.equal(betaRes.downloadUrl, "https://example.com/app.AppImage");
+
+    const stableRes = await checkLatestDesktopRelease({
+      currentVersion: "0.0.42",
+      platform: "linux",
+      channel: "stable",
+      fetchFn,
+    });
+    assert.equal(stableRes.status, "up-to-date");
   });
 });

@@ -22,9 +22,15 @@ import java.util.concurrent.TimeUnit;
  */
 public final class WorkManagerOffloadScheduler implements OffloadScheduler, ManualSyncScheduler {
     private final Context context;
+    private final ExistingPeriodicWorkPolicy periodicPolicy;
 
     public WorkManagerOffloadScheduler(Context context) {
+        this(context, ExistingPeriodicWorkPolicy.UPDATE);
+    }
+
+    public WorkManagerOffloadScheduler(Context context, ExistingPeriodicWorkPolicy periodicPolicy) {
         this.context = Objects.requireNonNull(context, "context").getApplicationContext();
+        this.periodicPolicy = Objects.requireNonNull(periodicPolicy, "periodicPolicy");
     }
 
     @Override
@@ -32,7 +38,7 @@ public final class WorkManagerOffloadScheduler implements OffloadScheduler, Manu
         Objects.requireNonNull(schedule, "schedule");
         PeriodicWorkRequest request = requestFor(schedule);
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(schedule.workName(),
-                ExistingPeriodicWorkPolicy.UPDATE, request);
+                periodicPolicy, request);
     }
 
     @Override

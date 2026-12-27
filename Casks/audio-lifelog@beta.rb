@@ -10,6 +10,7 @@ cask "audio-lifelog@beta" do
 
   depends_on arch: :arm64
   depends_on macos: ">= :ventura"
+  conflicts_with cask: "audio-lifelog"
 
   app "Audio-Lifelog Workstation.app"
 
@@ -19,4 +20,9 @@ cask "audio-lifelog@beta" do
                    args: ["-cr", "#{appdir}/Audio-Lifelog Workstation.app"],
                    sudo: false
   end
+
+  zap trash: [
+    "~/Library/Application Support/audio-lifelog-workstation",
+    "~/Lifelog",
+  ]
 end

@@ -40,9 +40,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Iterator, Optional, Protocol, cast
 
+import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from starlette.datastructures import UploadFile
-import uvicorn
 
 SERVICE_TYPE = "_lifelog._tcp.local."
 UPLOAD_PATH = "/api/v1/sessions/upload"

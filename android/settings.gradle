@@ -1,6 +1,8 @@
 pluginManagement {
     repositories {
         google()
+        // High-availability GCS mirror avoids Maven Central HTTP 429 on shared CI runner IPs.
+        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
         mavenCentral()
         gradlePluginPortal()
     }
@@ -10,6 +12,8 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        // High-availability GCS mirror avoids Maven Central HTTP 429 on shared CI runner IPs.
+        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
         mavenCentral()
     }
 }
