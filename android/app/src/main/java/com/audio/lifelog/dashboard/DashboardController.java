@@ -32,6 +32,7 @@ public final class DashboardController {
     private final RetentionPruner pruner;
     private final SettingsRepository settings;
     private FinalizedSession selected;
+    private DashboardUi.PlaybackState playbackState = DashboardUi.PlaybackState.IDLE;
     private boolean syncInFlight;
 
     public DashboardController(RecordingStore store, AuditPlayer player,
@@ -114,15 +115,22 @@ public final class DashboardController {
             // never offer a selection that may point at audio deleted earlier in this pass.
             refresh();
             selected = null;
-            ui.showStatus("Cleanup incomplete — a companion could not be updated; "
+            ui.showError("Cleanup incomplete — a companion could not be updated; "
                     + "the marker will be repaired on the next pass");
+            ui.showPlaybackState(DashboardUi.PlaybackState.IDLE, null);
             return 0;
         }
     }
 
     public synchronized void select(FinalizedSession session) {
-        selected = Objects.requireNonNull(session, "session");
+        FinalizedSession next = Objects.requireNonNull(session, "session");
+        if (selected != null && player.isPlaying()) {
+            player.stop();
+        }
+        selected = next;
+        playbackState = DashboardUi.PlaybackState.IDLE;
         ui.showSelected(selected);
+        ui.showPlaybackState(DashboardUi.PlaybackState.IDLE, null);
     }
 
     public synchronized void playSelected() {
@@ -131,20 +139,28 @@ public final class DashboardController {
             return;
         }
         if (selected.audioPruned()) {
-            ui.showStatus("Audio pruned — the metadata is retained but no local audio remains");
+            playbackState = DashboardUi.PlaybackState.ERROR;
+            ui.showError("Audio pruned — metadata is kept, but no local audio remains on this device.");
+            ui.showPlaybackState(DashboardUi.PlaybackState.ERROR, "Audio pruned");
             return;
         }
         try {
             player.play(selected);
+            playbackState = DashboardUi.PlaybackState.PLAYING;
             publishPlayback();
+            ui.showPlaybackState(DashboardUi.PlaybackState.PLAYING, null);
         } catch (IOException e) {
-            ui.showStatus("Playback failed: " + e.getMessage());
+            playbackState = DashboardUi.PlaybackState.ERROR;
+            ui.showError("Couldn't play this recording: " + e.getMessage());
+            ui.showPlaybackState(DashboardUi.PlaybackState.ERROR, "Unavailable");
         }
     }
 
     public synchronized void pause() {
         player.pause();
+        playbackState = DashboardUi.PlaybackState.PAUSED;
         publishPlayback();
+        ui.showPlaybackState(DashboardUi.PlaybackState.PAUSED, null);
     }
 
     public synchronized int seekTo(int positionMs) {
@@ -160,6 +176,10 @@ public final class DashboardController {
     public synchronized void onProgressTick() {
         if (selected != null) {
             publishPlayback();
+            if (playbackState == DashboardUi.PlaybackState.PLAYING && !player.isPlaying()) {
+                playbackState = DashboardUi.PlaybackState.PAUSED;
+                ui.showPlaybackState(DashboardUi.PlaybackState.PAUSED, null);
+            }
         }
     }
 
@@ -174,6 +194,8 @@ public final class DashboardController {
 
     public synchronized void confirmDelete(FinalizedSession session) {
         player.stop();
+        playbackState = DashboardUi.PlaybackState.IDLE;
+        ui.showPlaybackState(DashboardUi.PlaybackState.IDLE, null);
         SessionDeleter.Deletion result = deleter.delete(session);
         ui.showStatus((result.complete() ? "Deleted " : "Incomplete delete of ")
                 + session.sessionId() + " " + session.identityLabel());

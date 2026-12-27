@@ -45,6 +45,8 @@ public final class MainActivity extends Activity {
     private TextView statusText;
     private TextView modeCaption;
     private View statusDot;
+    private GlyphMatrixView glyphMatrix;
+    private GlyphBarView glyphBar;
     private View conditionChecklistCard;
     private TextView checkWifiStatus;
     private TextView checkMotionStatus;
@@ -64,7 +66,29 @@ public final class MainActivity extends Activity {
         statusText = findViewById(R.id.status_text);
         modeCaption = findViewById(R.id.mode_caption);
         statusDot = findViewById(R.id.status_dot);
+        glyphMatrix = findViewById(R.id.glyph_matrix);
+        glyphBar = findViewById(R.id.glyph_bar);
         conditionChecklistCard = findViewById(R.id.condition_checklist_card);
+        View stateDisc = findViewById(R.id.state_disc);
+        if (stateDisc != null) {
+            stateDisc.setOnClickListener(v -> {
+                if (glyphMatrix != null) {
+                    glyphMatrix.triggerPulse();
+                }
+                if (haptics != null) {
+                    haptics.performGlyphPulse();
+                }
+            });
+            stateDisc.setOnLongClickListener(v -> {
+                if (glyphMatrix != null) {
+                    glyphMatrix.triggerPulse();
+                }
+                if (haptics != null) {
+                    haptics.performGlyphLockIn();
+                }
+                return true;
+            });
+        }
         checkWifiStatus = findViewById(R.id.check_wifi_status);
         checkMotionStatus = findViewById(R.id.check_motion_status);
         checkPostureStatus = findViewById(R.id.check_posture_status);
@@ -279,10 +303,80 @@ public final class MainActivity extends Activity {
             stopButton.setEnabled(armed);
             stopButton.setAlpha(armed ? 1.0f : 0.45f);
         }
+        if (glyphMatrix != null) {
+            glyphMatrix.setState(snapshot.state());
+        }
+        View disc = findViewById(R.id.state_disc);
+        if (disc != null) {
+            String desc;
+            switch (snapshot.state()) {
+                case RECORDING:
+                    desc = "Glyph matrix: recording active. Tap to pulse.";
+                    break;
+                case SUSPENDED:
+                    desc = "Glyph matrix: recording suspended. Tap to pulse.";
+                    break;
+                case IDLE:
+                    desc = "Glyph matrix: armed and watching desk. Tap to pulse.";
+                    break;
+                case DISARMED:
+                default:
+                    desc = "Glyph matrix: disarmed, microphone inactive. Tap to pulse.";
+                    break;
+            }
+            disc.setContentDescription(desc);
+        }
+        if (glyphBar != null) {
+            if (!armed) {
+                for (int i = 0; i < GlyphBarView.SEGMENT_COUNT; i++) {
+                    glyphBar.setSegment(i, i == 4 ? 0.45f : 0.0f,
+                            i == 4 ? R.color.lifelog_accent_synced : R.color.lifelog_accent_disarmed);
+                }
+                glyphBar.setAccessibilitySummary(
+                        "Readiness bar: disarmed, local privacy active, microphone off");
+            } else {
+                float wifiLvl = (!snapshot.wifiFilterEnabled() || snapshot.wifiAllowed()) ? 1.0f : 0.18f;
+                int wifiCol = (!snapshot.wifiFilterEnabled() || snapshot.wifiAllowed())
+                        ? R.color.lifelog_accent_synced : R.color.lifelog_accent_recording;
+                float motionLvl = (!snapshot.transitInhibitEnabled() || !snapshot.inTransit()) ? 1.0f : 0.18f;
+                int motionCol = (!snapshot.transitInhibitEnabled() || !snapshot.inTransit())
+                        ? R.color.lifelog_accent_synced : R.color.lifelog_accent_recording;
+                float postureLvl = snapshot.postureReady() ? 1.0f : 0.25f;
+                int postureCol = snapshot.postureReady()
+                        ? R.color.lifelog_accent_armed : R.color.lifelog_ink_tertiary;
+                float stillReq = Math.max(0.1f, (float) snapshot.stillnessRequiredSeconds());
+                float stillFrac = snapshot.stillnessReady()
+                        ? 1.0f : Math.max(0.12f, Math.min(1.0f, (float) snapshot.stillnessSeconds() / stillReq));
+                int stillCol = snapshot.stillnessReady()
+                        ? R.color.lifelog_accent_synced : R.color.lifelog_accent_armed;
+                boolean recording = snapshot.state() == State.RECORDING;
+
+                glyphBar.setSegment(0, wifiLvl, wifiCol);
+                glyphBar.setSegment(1, motionLvl, motionCol);
+                glyphBar.setSegment(2, postureLvl, postureCol);
+                glyphBar.setSegment(3, stillFrac, stillCol);
+                glyphBar.setSegment(4, 0.9f, R.color.lifelog_accent_synced);
+                glyphBar.setSegment(5, recording ? 1.0f : 0.0f,
+                        recording ? R.color.lifelog_accent_recording : R.color.lifelog_accent_disarmed);
+                glyphBar.setAccessibilitySummary(String.format(Locale.US,
+                        "Readiness bar: Wi-Fi %s, Motion %s, Posture %s, Stillness %s, Privacy local, Mic %s",
+                        (!snapshot.wifiFilterEnabled() || snapshot.wifiAllowed()) ? "ok" : "blocked",
+                        (!snapshot.transitInhibitEnabled() || !snapshot.inTransit()) ? "ok" : "transit",
+                        snapshot.postureReady() ? "ready" : "waiting",
+                        snapshot.stillnessReady() ? "ready" : "settling",
+                        recording ? "recording" : "standby"));
+            }
+        }
         if (modeCaption != null) {
-            modeCaption.setText(armed
-                    ? "Mode: " + modeLabel(snapshot.deskMode())
-                    : getString(R.string.mic_standby_caption));
+            if (!armed) {
+                modeCaption.setText(getString(R.string.mic_standby_caption));
+            } else if (snapshot.state() == State.RECORDING) {
+                modeCaption.setText("Capturing live · " + modeLabel(snapshot.deskMode()));
+            } else if (snapshot.state() == State.SUSPENDED) {
+                modeCaption.setText("Paused — return to desk to resume");
+            } else {
+                modeCaption.setText("Watching desk · " + modeLabel(snapshot.deskMode()));
+            }
         }
         if (conditionChecklistCard != null) {
             conditionChecklistCard.setVisibility(View.VISIBLE);

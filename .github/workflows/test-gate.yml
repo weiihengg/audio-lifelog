@@ -19,6 +19,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: 'gradle'
 
       - name: Set up Python 3.10
         uses: actions/setup-python@v5
@@ -69,5 +70,11 @@ jobs:
       - name: Desktop Tauri compile check
         run: cargo check --manifest-path desktop/Cargo.toml
 
-      - name: Desktop updater tests
+      - name: Desktop Rust clippy
+        run: cargo clippy --manifest-path desktop/Cargo.toml --all-targets -- -D warnings
+
+      - name: UI/UX design system, contrast & anti-slop QA gate
+        run: python3 -m unittest tests/unit/test_ui_qa_gate.py -v
+
+      - name: Desktop UI/UX, Glyph Matrix & updater QA tests
         run: node --test desktop/tests/*.test.mjs

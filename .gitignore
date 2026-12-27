@@ -16,5 +16,15 @@ __pycache__/
 desktop/target/
 desktop/src-tauri/target/
 desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/gen/
+.ruff_cache/
+.pytest_cache/
+*.jks
+*.keystore
+*.p12
+*.pfx
+.env
+.env.*
 .scratch/
 .head-engineer/

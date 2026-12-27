@@ -107,9 +107,13 @@ public final class SettingsActivity extends Activity {
     private Button scanPairingQrButton;
     private Button testConnectionButton;
     private TextView connectionProbeStatus;
-    private ConnectionProber connectionProber = (target, token, callback) -> {
+    private ConnectionProber connectionProber = (target, token, certSha256, callback) -> {
         new Thread(() -> {
-            ProbeResult result = new HttpSyncTransport().probe(target, token);
+            HttpSyncTransport transport = (certSha256 != null && !certSha256.trim().isEmpty())
+                    ? new HttpSyncTransport(new com.audio.lifelog.sync.JdkHttpConnectionOpener(certSha256),
+                            5_000, 10_000)
+                    : new HttpSyncTransport();
+            ProbeResult result = transport.probe(target, token);
             callback.onResult(result);
         }, "lifelog-connection-probe").start();
     };
@@ -175,35 +179,36 @@ public final class SettingsActivity extends Activity {
     }
 
     private void render(Settings settings) {
-        deskMode.setSelection(deskModeIndex(settings.deskTriggerMode()));
-        wifiFilter.setChecked(settings.wifiFilterEnabled());
-        wifiAutoArm.setChecked(settings.wifiAutoArmOnRejoin());
-        allowedSsids.setText(String.join(", ", settings.allowedSsids()));
-        transitInhibit.setChecked(settings.transitInhibitEnabled() && motionAccessGranted());
+        boolean wasSuppressed = suppressToggleSave;
         suppressToggleSave = true;
         try {
+            deskMode.setSelection(deskModeIndex(settings.deskTriggerMode()));
+            wifiFilter.setChecked(settings.wifiFilterEnabled());
+            wifiAutoArm.setChecked(settings.wifiAutoArmOnRejoin());
+            allowedSsids.setText(String.join(", ", settings.allowedSsids()));
+            transitInhibit.setChecked(settings.transitInhibitEnabled() && motionAccessGranted());
             syncTimingControls(debounceGroup, DEBOUNCE_RADIO_IDS, debounceCustom, settings.debounceSeconds());
             syncTimingControls(liftGraceGroup, LIFT_GRACE_RADIO_IDS, liftGraceCustom, settings.liftGraceSeconds());
+            renderQuietSchedules(settings.quietSchedules());
+            chunkGroup.check(CHUNK_RADIO_IDS[settings.chunkDuration().ordinal()]);
+            nightlySync.setChecked(settings.nightlySyncEnabled());
+            syncFrequencyGroup.check(SYNC_FREQ_RADIO_IDS[settings.syncFrequency().ordinal()]);
+            weeklySyncDaySpinner.setSelection(settings.weeklySyncDay().getValue() - 1);
+            weeklySyncDaySpinner.setVisibility(
+                    settings.syncFrequency() == SyncFrequency.WEEKLY ? View.VISIBLE : View.GONE);
+            syncRequireCharging.setChecked(settings.syncRequireCharging());
+            syncRequireUnmetered.setChecked(settings.syncRequireUnmetered());
+            WorkstationAddress workstation = settings.workstation();
+            workstationAuto.setChecked(workstation.autoMdns());
+            workstationHost.setText(workstation.host());
+            workstationPort.setText(workstation.port() == 0 ? "" : Integer.toString(workstation.port()));
+            retention.setSelection(settings.retentionPolicy().ordinal());
+            preSharedToken.setText(settings.preSharedToken());
+            autoUpdate.setChecked(settings.autoCheckUpdatesOnLaunch());
+            applyAutoArmAvailability();
         } finally {
-            suppressToggleSave = false;
+            suppressToggleSave = wasSuppressed;
         }
-        renderQuietSchedules(settings.quietSchedules());
-        chunkGroup.check(CHUNK_RADIO_IDS[settings.chunkDuration().ordinal()]);
-        nightlySync.setChecked(settings.nightlySyncEnabled());
-        syncFrequencyGroup.check(SYNC_FREQ_RADIO_IDS[settings.syncFrequency().ordinal()]);
-        weeklySyncDaySpinner.setSelection(settings.weeklySyncDay().getValue() - 1);
-        weeklySyncDaySpinner.setVisibility(
-                settings.syncFrequency() == SyncFrequency.WEEKLY ? View.VISIBLE : View.GONE);
-        syncRequireCharging.setChecked(settings.syncRequireCharging());
-        syncRequireUnmetered.setChecked(settings.syncRequireUnmetered());
-        WorkstationAddress workstation = settings.workstation();
-        workstationAuto.setChecked(workstation.autoMdns());
-        workstationHost.setText(workstation.host());
-        workstationPort.setText(workstation.port() == 0 ? "" : Integer.toString(workstation.port()));
-        retention.setSelection(settings.retentionPolicy().ordinal());
-        preSharedToken.setText(settings.preSharedToken());
-        autoUpdate.setChecked(settings.autoCheckUpdatesOnLaunch());
-        applyAutoArmAvailability();
     }
 
     private void attachListeners() {
@@ -372,6 +377,9 @@ public final class SettingsActivity extends Activity {
 
             @Override
             public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (suppressToggleSave) {
+                    return;
+                }
                 saveFromViews();
             }
 
@@ -482,6 +490,9 @@ public final class SettingsActivity extends Activity {
 
     /** Commits the whole snapshot in one transaction; the repository is the only owner. */
     private void saveFromViews() {
+        if (suppressToggleSave) {
+            return;
+        }
         Settings current = repository.load();
         Settings.Builder builder = current.toBuilder()
                 .deskTriggerMode(deskModeFrom(deskMode.getSelectedItemPosition()))
@@ -671,6 +682,7 @@ public final class SettingsActivity extends Activity {
             Settings updated = repository.load().toBuilder()
                     .workstation(payload.address())
                     .preSharedToken(payload.token())
+                    .workstationCertSha256(payload.certSha256())
                     .build();
             repository.save(updated);
             suppressToggleSave = true;
@@ -773,7 +785,7 @@ public final class SettingsActivity extends Activity {
     }
 
     interface ConnectionProber {
-        void probe(SyncTarget target, String token, ProbeCallback callback);
+        void probe(SyncTarget target, String token, String certSha256, ProbeCallback callback);
     }
 
     void setConnectionProberForTest(ConnectionProber prober) {
@@ -792,7 +804,7 @@ public final class SettingsActivity extends Activity {
             return;
         }
         showProbeStatus(getString(R.string.settings_testing_connection));
-        connectionProber.probe(target, current.preSharedToken(),
+        connectionProber.probe(target, current.preSharedToken(), current.workstationCertSha256(),
                 result -> runOnUiThread(() -> showProbeStatus(result.formatSummary())));
     }
 
@@ -812,9 +824,15 @@ public final class SettingsActivity extends Activity {
         if (host.isEmpty()) {
             return previous.autoMdns() ? WorkstationAddress.manualUnconfigured() : previous;
         }
+        String preservedScheme = (!previous.autoMdns() && previous.scheme() != null
+                && !previous.scheme().trim().isEmpty())
+                ? previous.scheme() : "http";
         if (portText.isEmpty()) {
             try {
-                return WorkstationAddress.parse(host);
+                if (host.contains("://")) {
+                    return WorkstationAddress.parse(host);
+                }
+                return WorkstationAddress.parse(preservedScheme + "://" + host);
             } catch (IllegalArgumentException invalidInput) {
                 return previous.autoMdns() ? WorkstationAddress.manualUnconfigured() : previous;
             }
@@ -825,7 +843,7 @@ public final class SettingsActivity extends Activity {
                 return WorkstationAddress.manual(parsed.scheme(), parsed.host(),
                         Integer.parseInt(portText));
             }
-            return WorkstationAddress.manual(host, Integer.parseInt(portText));
+            return WorkstationAddress.manual(preservedScheme, host, Integer.parseInt(portText));
         } catch (IllegalArgumentException invalidInput) {
             // Partial typing or a bad port must not erase the last complete override.
             return previous.autoMdns() ? WorkstationAddress.manualUnconfigured() : previous;

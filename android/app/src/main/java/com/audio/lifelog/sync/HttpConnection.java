@@ -12,6 +12,13 @@ public interface HttpConnection {
 
     void setFixedLengthStreamingMode(int length);
 
+    default void setFixedLengthStreamingMode(long length) {
+        if (length > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Content length exceeds 32-bit streaming mode");
+        }
+        setFixedLengthStreamingMode((int) length);
+    }
+
     void setDoOutput(boolean value);
 
     void setConnectTimeout(int millis);

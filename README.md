@@ -10,7 +10,7 @@ Audio-Lifelog/
 ├── release/          # Release contract (release-contract.json, release_contract.py) & APK artifacts
 ├── tests/            # Python unit (tests/unit/) and acceptance (tests/acceptance/) suites
 ├── scripts/          # Acceptance (scripts/acceptance/) and fixture (scripts/fixtures/) shell scripts
-├── docs/             # ADRs (docs/adr/), build plans, specs, project notes & learning resources
+├── .docs/             # ADRs (.docs/adr/), build plans, specs, project notes & learning resources
 └── .github/          # CI & release workflows
 ```
 
@@ -538,7 +538,7 @@ ffprobe seam is at the data source: `probe_audio(path, source=None)` accepts a `
 returning ffprobe JSON, while `SubprocessFfprobe` is the real adapter, so malformed evidence is
 testable without a binary. `packets_from_ffprobe` is co-located with `detect_dropped_frames` and
 upholds the positive-duration invariant. These decisions and the ffprobe dependency are recorded
-in `docs/adr/0001-transcription-verifier-seams.md`. Silero VAD is bundled inside faster-whisper
+in `.docs/adr/0001-transcription-verifier-seams.md`. Silero VAD is bundled inside faster-whisper
 (`silero_vad_v6.onnx`); no separate `silero-vad` package is needed.
 
 Verified on this host (real inference, not a fake backend):
@@ -764,7 +764,7 @@ A transcription backend failure is logged to stderr but does not turn a verified
 upload into a retryable 5xx. Dispatch completes before the response; the spec's
 "asynchronous" wording and the ticket's observable-outcome wording are quoted verbatim in
 `.scratch/audio-lifelog-v002/build-summaries/05-dispatch-timing-decision.md`.
-See `docs/adr/0002-ingestion-receiver-seams.md` for the seams and decisions, and
+See `.docs/adr/0002-ingestion-receiver-seams.md` for the seams and decisions, and
 `.scratch/audio-lifelog-v003/build-summaries/10-receiver-dual-digest-decision.md`
 for the verbatim audio-only-versus-dual-digest conflict.
 
@@ -844,7 +844,7 @@ companion-digest source conflicts are quoted verbatim in
 `.scratch/audio-lifelog-v002/build-summaries/07-service-type-notation-decision.md`,
 `07-offload-scope-decision.md`, `07-sync-state-location-decision.md` and
 `07-companion-digest-decision.md`, and left to a human.
-See `docs/adr/0004-nightly-offload.md` for the seams and decisions.
+See `.docs/adr/0004-nightly-offload.md` for the seams and decisions.
 
 ## Sync Now and dashboard status (AUD-002-08)
 
@@ -872,7 +872,7 @@ the real rows, context panel and button click. No emulator, touch screen, live L
 dispatch or device result is claimed. The context-tag producer belongs to a later backend decision
 and the brief's "US 29–32" pointer conflicts with the spec's stories 25–27; both are quoted in
 `.scratch/audio-lifelog-v002/build-summaries/08-context-tags-producer-decision.md` and
-`08-user-story-numbering-decision.md`. See `docs/adr/0005-sync-now-and-dashboard-status.md`.
+`08-user-story-numbering-decision.md`. See `.docs/adr/0005-sync-now-and-dashboard-status.md`.
 
 ## Retention pruning (AUD-002-09)
 
@@ -901,7 +901,7 @@ failed and already-pruned parts are never re-uploaded; `SyncCoordinatorTest` and
 workstation or wall-clock wait was used. The brief's "Decision 5 / stories 33–35" pointer and the
 changed `SYNCED` semantics are quoted verbatim in
 `.scratch/audio-lifelog-v002/build-summaries/09-spec-pointer-decision.md` and
-`09-synced-transition-decision.md`; see `docs/adr/0006-retention-pruning.md`.
+`09-synced-transition-decision.md`; see `.docs/adr/0006-retention-pruning.md`.
 
 ## End-to-end acceptance run (AUD-002-10)
 

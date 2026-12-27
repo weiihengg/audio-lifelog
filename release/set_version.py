@@ -21,12 +21,12 @@ TAURI_CONF = ROOT / "desktop" / "src-tauri" / "tauri.conf.json"
 TAURI_CARGO = ROOT / "desktop" / "src-tauri" / "Cargo.toml"
 DESKTOP_PACKAGE = ROOT / "desktop" / "package.json"
 
-_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 
 
 def _validate(version: str) -> str:
     if not _VERSION_RE.match(version):
-        raise ValueError("version must look like X.Y.Z, got %r" % version)
+        raise ValueError("version must look like X.Y.Z or X.Y.Z-prerelease, got %r" % version)
     return version
 
 

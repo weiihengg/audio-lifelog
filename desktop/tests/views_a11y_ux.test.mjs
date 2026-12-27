@@ -1,0 +1,339 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { createStore } from "../src/core/store.js";
+import { FakeElement, installFakeDom } from "./helpers/fake_dom.mjs";
+
+const sampleStatus = {
+  version: "0.0.8",
+  port: 8787,
+  token: "abcdef1234567890",
+  cert_sha256: "a".repeat(64),
+  storage_root: "/Users/test/Lifelog",
+  addresses: [{ ip: "100.64.0.10", kind: "Tailscale" }],
+};
+
+describe("Desktop views: ease of use, live feedback & accessibility", () => {
+  it("sidebar shows live working status, counts, and navigates cleanly", async () => {
+    const restore = installFakeDom();
+    try {
+      const { mountSidebar } = await import("../src/views/sidebar.js");
+      const store = createStore({
+        status: sampleStatus,
+        sessions: [
+          { session_id: "s1", stage: "Incoming", files: [] },
+          { session_id: "s2", stage: "Archive", has_transcript: true, files: [] },
+        ],
+      });
+      const el = new FakeElement("aside");
+      const render = mountSidebar(el, store, { onImport() {}, onOpenSettings() {} });
+      render(store.getState());
+
+      const navBtns = el.querySelectorAll(".nav-item");
+      assert.equal(navBtns.length, 3);
+      assert.equal(navBtns[0].getAttribute("aria-current"), "page");
+
+      // Active job updates sidebar live status copy clearly
+      store.setJob("s1", "transcribing");
+      render(store.getState());
+      assert.match(el.querySelector(".sidebar-status-label").textContent, /Transcribing/i);
+
+      await navBtns[1].click();
+      assert.equal(store.getState().nav, "notes");
+      assert.equal(store.getState().selectedId, null);
+    } finally {
+      restore();
+    }
+  });
+
+  it("session list shows clear empty copy when search matches nothing and marks active job", async () => {
+    const restore = installFakeDom();
+    try {
+      const { mountSessionList } = await import("../src/views/session_list.js");
+      const store = createStore({
+        sessions: [{ session_id: "standup_mon", stage: "Incoming", files: [] }],
+      });
+      store.setJob("standup_mon", "transcribing");
+      const el = new FakeElement("section");
+      const list = mountSessionList(el, store);
+      list.render(store.getState());
+
+      const meta = el.querySelector(".session-row-meta");
+      assert.equal(meta.textContent, "Transcribing…");
+      const dot = el.querySelector(".status-dot");
+      assert.equal(dot.getAttribute("aria-hidden"), "true");
+      assert.equal(dot.classList.contains("amber"), true);
+
+      store.setState({ search: "zzz-missing" });
+      list.render(store.getState());
+      assert.match(el.textContent, /No recordings match your search/i);
+    } finally {
+      restore();
+    }
+  });
+
+  it("inspector labels its tablist, disables duplicate actions, and explains empty state", async () => {
+    const restore = installFakeDom();
+    try {
+      const { mountInspector } = await import("../src/views/inspector.js");
+      const store = createStore({
+        sessions: [
+          {
+            session_id: "call_notes",
+            stage: "Incoming",
+            files: [{ filename: "part_001.ogg", size_bytes: 2048 }],
+          },
+        ],
+      });
+      store.setJob("call_notes", "transcribing");
+      const el = new FakeElement("main");
+      const render = mountInspector(el, store, {
+        onTranscribe() {},
+        onSummarize() {},
+        onImport() {},
+        onOpenSettings() {},
+      });
+      render(store.getState());
+
+      const tablist = el.querySelector('[role="tablist"]');
+      assert.ok(tablist, "inspector segmented control needs role=tablist");
+      assert.ok(tablist.getAttribute("aria-label"), "inspector tablist needs an accessible label");
+
+      const primaryBtn = el.querySelectorAll("button").find((b) => b.classList.contains("primary"));
+      assert.equal(primaryBtn.disabled, true);
+      assert.equal(primaryBtn.textContent, "Transcribing…");
+
+      // Clearing search result with no match shows calm empty guidance instead of stale session
+      store.setState({ search: "does-not-exist" });
+      render(store.getState());
+      assert.match(el.textContent, /Select a recording on the left/i);
+    } finally {
+      restore();
+    }
+  });
+
+  it("settings modal exposes proper ARIA tablist, label bindings, QR label, and live feedback", async () => {
+    const restore = installFakeDom();
+    try {
+      const { mountSettingsModal } = await import("../src/views/settings_modal.js");
+      const store = createStore({
+        status: sampleStatus,
+        llmConfig: {
+          base_url: "http://127.0.0.1:11434/v1",
+          model: "qwen2.5:7b",
+          has_api_key: true,
+          auto_extract: false,
+        },
+      });
+      const dialog = new FakeElement("dialog");
+      const modal = mountSettingsModal(dialog, store, { onRefreshAll: async () => {} });
+      modal.open("phone");
+
+      assert.equal(dialog.open, true);
+      const tablist = dialog.querySelector('[role="tablist"]');
+      assert.ok(tablist, "settings tab bar must have role=tablist");
+      assert.ok(tablist.getAttribute("aria-label"), "settings tablist needs aria-label");
+      const tabs = dialog.querySelectorAll('[role="tab"]');
+      assert.equal(tabs.length, 4);
+      assert.equal(tabs[0].getAttribute("aria-selected"), "true");
+      assert.equal(tabs[1].getAttribute("aria-selected"), "false");
+
+      const qr = dialog.querySelector(".qr-canvas");
+      assert.equal(qr.getAttribute("aria-label"), "Pairing QR code");
+
+      const labels = dialog.querySelectorAll("label");
+      for (const lbl of labels) {
+        const targetId = lbl.getAttribute("for");
+        assert.ok(targetId, `label "${lbl.textContent}" must bind htmlFor to its control`);
+        assert.ok(dialog.querySelector(`#${targetId}`), `missing control #${targetId}`);
+      }
+
+      // AI Notes tab: labels bound + feedback region announces politely
+      await tabs[2].click();
+      assert.equal(tabs[2].getAttribute("aria-selected"), "true");
+      const aiLabels = dialog.querySelectorAll("label").filter((l) => l.getAttribute("for") || l.querySelector("input"));
+      assert.ok(aiLabels.length >= 4);
+      const liveRegion = dialog.querySelector('[aria-live="polite"]');
+      assert.ok(liveRegion, "AI probe/save feedback must expose aria-live=polite");
+
+      // Updates tab: feedback region announces politely
+      await tabs[3].click();
+      assert.ok(dialog.querySelector('[aria-live="polite"]'), "update status must expose aria-live=polite");
+    } finally {
+      restore();
+    }
+  });
+
+  it("settings modal surfaces clipboard and token-reset errors instead of failing silently", async () => {
+    const restore = installFakeDom({
+      clipboardWrite: async () => {
+        throw new Error("clipboard blocked");
+      },
+      onInvoke: async (cmd) => {
+        if (cmd === "rotate_token") throw new Error("permission denied");
+        return null;
+      },
+    });
+    try {
+      const { mountSettingsModal } = await import("../src/views/settings_modal.js");
+      const store = createStore({ status: sampleStatus });
+      const dialog = new FakeElement("dialog");
+      const modal = mountSettingsModal(dialog, store, { onRefreshAll: async () => {} });
+      modal.open("phone");
+
+      const copyBtn = dialog.querySelectorAll("button").find((b) => b.textContent === "Copy");
+      await copyBtn.click();
+      assert.match(store.getState().globalError, /clipboard blocked/i);
+
+      const resetBtn = dialog.querySelectorAll("button").find((b) => b.textContent === "Reset Key");
+      // First click only arms confirmation (does not call rotate_token yet)
+      await resetBtn.click();
+      assert.equal(resetBtn.textContent, "Confirm Reset?");
+      // Second click executes and surfaces error cleanly
+      await resetBtn.click();
+      assert.match(store.getState().globalError, /permission denied/i);
+    } finally {
+      restore();
+    }
+  });
+
+  it("inspector audio player shows playing state, real waveform, keyboard scrub, and preserves playback across tabs", async () => {
+    const restore = installFakeDom();
+    try {
+      const { mountInspector } = await import("../src/views/inspector.js");
+      const store = createStore({
+        nav: "notes",
+        sessions: [
+          {
+            session_id: "lecture_01",
+            stage: "Archive",
+            has_transcript: true,
+            has_summary_txt: false,
+            files: [
+              { filename: "part_001.ogg", size_bytes: 4096 },
+              { filename: "transcript.json", size_bytes: 256 },
+            ],
+          },
+        ],
+      });
+
+      let fakeAudio;
+      let revokedCount = 0;
+      let loadCalls = 0;
+      const el = new FakeElement("main");
+      const render = mountInspector(el, store, {
+        onTranscribe() {},
+        onSummarize() {},
+        onImport() {},
+        onOpenSettings() {},
+        audioPlayerOptions: {
+          loadAudioBytes: async () => {
+            loadCalls += 1;
+            return new Uint8Array([79, 103, 103, 83]);
+          },
+          decodePeaks: async () => ({
+            peaks: [0.1, 0.9, 0.5, 0.0, 0.7, 0.2],
+            duration: 90,
+          }),
+          createObjectUrl: () => "blob:mock-audio-1",
+          revokeObjectUrl: () => {
+            revokedCount += 1;
+          },
+          createAudioElement: () => {
+            const listeners = new Map();
+            fakeAudio = {
+              preload: "",
+              src: "",
+              duration: 90,
+              currentTime: 0,
+              ended: false,
+              addEventListener(t, fn) {
+                const list = listeners.get(t) ?? [];
+                list.push(fn);
+                listeners.set(t, list);
+              },
+              async play() {
+                for (const fn of listeners.get("play") ?? []) fn();
+              },
+              pause() {
+                for (const fn of listeners.get("pause") ?? []) fn();
+              },
+              emit(t) {
+                for (const fn of listeners.get(t) ?? []) fn();
+              },
+            };
+            return fakeAudio;
+          },
+        },
+      });
+      render(store.getState());
+
+      const deck = el.querySelector(".audio-deck");
+      assert.ok(deck, "playable session renders inline audio deck");
+      const playBtn = deck.querySelector(".play-toggle");
+      const slider = deck.querySelector('[role="slider"]');
+      assert.equal(playBtn.getAttribute("aria-pressed"), "false");
+      assert.equal(deck.querySelector('[role="status"]').textContent, "Ready");
+
+      await playBtn.click();
+      assert.equal(loadCalls, 1);
+      assert.equal(deck.classList.contains("is-playing"), true);
+      assert.equal(playBtn.getAttribute("aria-pressed"), "true");
+      assert.equal(playBtn.textContent, "Pause");
+      assert.equal(deck.querySelector('[role="status"]').textContent, "Playing");
+      assert.equal(deck.querySelectorAll(".waveform-bar").length, 6);
+      assert.equal(deck.querySelector(".audio-time").textContent, "0:00 / 1:30");
+
+      // Keyboard scrub moves playhead and played bars honestly
+      await slider.dispatchEvent("keydown", { key: "ArrowRight" });
+      assert.equal(fakeAudio.currentTime, 5);
+      assert.equal(deck.querySelector(".audio-time").textContent, "0:05 / 1:30");
+
+      // Switching Notes -> Transcript keeps the exact same active player alive
+      const tabs = el.querySelectorAll('[role="tab"]');
+      await tabs[1].click();
+      render(store.getState());
+      assert.equal(el.querySelector(".audio-deck"), deck);
+      assert.equal(revokedCount, 0);
+
+      await playBtn.click();
+      assert.equal(deck.classList.contains("is-paused"), true);
+      assert.equal(playBtn.getAttribute("aria-pressed"), "false");
+      assert.equal(deck.querySelector('[role="status"]').textContent, "Paused");
+
+      // Filtering session out cleanly disposes & revokes blob URL
+      store.setState({ search: "no-match" });
+      render(store.getState());
+      assert.equal(revokedCount, 1);
+    } finally {
+      restore();
+    }
+  });
+
+  it("audio player keeps empty baseline on decode failure and surfaces playback errors", async () => {
+    const restore = installFakeDom();
+    try {
+      const { createAudioPlayer } = await import("../src/components/audio_player.js");
+      const player = createAudioPlayer(
+        "s_err",
+        { filename: "broken.ogg", size_bytes: 12 },
+        {
+          loadAudioBytes: async () => {
+            throw new Error("Audio file not found");
+          },
+          createObjectUrl: () => "blob:never",
+          revokeObjectUrl: () => {},
+        }
+      );
+      await player.togglePlay();
+      const state = player.getState();
+      assert.equal(state.mode, "error");
+      assert.equal(state.peakCount, 0);
+      assert.equal(player.element.querySelectorAll(".waveform-bar").length, 0);
+      assert.match(player.element.querySelector('[role="alert"]').textContent, /Audio file not found/i);
+      assert.equal(player.element.querySelector(".play-toggle").disabled, false);
+      player.dispose();
+    } finally {
+      restore();
+    }
+  });
+});

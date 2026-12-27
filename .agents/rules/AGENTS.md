@@ -57,7 +57,7 @@ The **exact commands** you ran, their **actual results** (e.g. `./gradlew testDe
 Map each test back to the acceptance criteria / ticket it covers. Never claim a test passed unless you ran it and saw it pass. If a check is impossible in this environment, mark it `NOT EXECUTED (OS/hardware gap)`.
 
 ### UI/UX & Click-through simulation
-Document the interactive click-through walkthrough simulating a real user across affected screens/controls, and verify alignment with `docs/build-plan/intents/INTENT_UI_UX.md` ("Quiet Instrument" light monochrome design, permanent privacy trust badge, minimal onboarding, zero clutter). If a native OS UI (e.g. macOS `.dmg` or Windows `.exe`) cannot run in the current container, explicitly record `NOT EXECUTED (OS/hardware gap)`.
+Document the interactive click-through walkthrough simulating a real user across affected screens/controls, and verify alignment with `.docs/build-plan/intents/INTENT_UI_UX.md` ("Quiet Instrument" light monochrome design, permanent privacy trust badge, minimal onboarding, zero clutter). If a native OS UI (e.g. macOS `.dmg` or Windows `.exe`) cannot run in the current container, explicitly record `NOT EXECUTED (OS/hardware gap)`.
 
 ### Personas and situations tested — and why this proves it works
 A table or list of every persona/scenario exercised. For each one, state:
@@ -89,7 +89,7 @@ No PR is opened until the change has survived **plural, independent** verificati
 - Fix every flagged issue and re-run the affected personas. Repeat until the **whole swarm is
   green**.
 - Only then open the PR, and summarise the persona matrix in the PR body (§3).
-- **UI/UX & Click-through simulation (required for any UI change)**: Simulate a real user clicking through every affected screen, button, dialog, and error state, and verify compliance with `docs/build-plan/intents/INTENT_UI_UX.md` ("Quiet Instrument" aesthetic, trust badge, zero clutter). Any OS/hardware target that cannot be launched in the current environment (e.g. macOS `.dmg` or Windows `.exe` on Linux) must be recorded as `NOT EXECUTED (OS/hardware gap)`—never marked as passed.
+- **UI/UX & Click-through simulation (required for any UI change)**: Simulate a real user clicking through every affected screen, button, dialog, and error state, and verify compliance with `.docs/build-plan/intents/INTENT_UI_UX.md` ("Quiet Instrument" aesthetic, trust badge, zero clutter). Any OS/hardware target that cannot be launched in the current environment (e.g. macOS `.dmg` or Windows `.exe` on Linux) must be recorded as `NOT EXECUTED (OS/hardware gap)`—never marked as passed.
 - **No CI gate on `.agents/qa_logs/`**: QA logs are verified by independent reviewing agents, not by a CI workflow job; keep them accurate and complete.
 - If the harness genuinely cannot launch multiple agents, simulate several independent persona
   passes, log them, and state the limitation in the PR body. Never silently skip this gate.
@@ -135,7 +135,7 @@ Follow the on-host build notes in the repo `README.md` (JDK 17, Android SDK 34, 
 
 ## 6. General
 
-- Follow [docs/standards/CODE_STANDARDS.md](../../docs/standards/CODE_STANDARDS.md) (fail-loud errors, no `unwrap()` in non-test Rust, atomic writes, offline seam tests, security/privacy checklist) and keep diffs focused.
+- Follow [.docs/standards/CODE_STANDARDS.md](../../.docs/standards/CODE_STANDARDS.md) (fail-loud errors, no `unwrap()` in non-test Rust, atomic writes, offline seam tests, security/privacy checklist) and keep diffs focused.
 - Never commit secrets, keys, keystores, or generated build output.
 - If instructions conflict, the most recent explicit user request wins; otherwise this file is
   the source of truth for the commit → PR workflow.

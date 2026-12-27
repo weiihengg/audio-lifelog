@@ -18,11 +18,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
-tauri-plugin-updater = "2"
 tokio = { version = "1", features = ["full"] }
 workstation-core = { path = "../crates/workstation-core" }
 
 [dev-dependencies]
 http-body-util = "0.1"
-reqwest = { version = "0.12", features = ["multipart", "json"] }
 tempfile = "3"

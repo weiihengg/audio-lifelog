@@ -70,14 +70,19 @@ def _require_positive_int(value: Any, label: str) -> int:
     return value
 
 
-def build_version(run_number: int) -> str:
-    """The human-facing version published for a given CI run."""
-    return "0.0.%d" % _require_positive_int(run_number, "github.run_number")
+def build_version(run_number: int, channel: str = "stable") -> str:
+    """The human-facing version published for a given CI run and channel."""
+    run = _require_positive_int(run_number, "github.run_number")
+    if channel == "stable":
+        return "0.0.%d" % run
+    if channel == "beta":
+        return "0.0.%d-beta.1" % run
+    raise ReleaseContractError("channel must be 'stable' or 'beta'; got %r" % (channel,))
 
 
-def build_tag(run_number: int) -> str:
-    """The unified GitHub Release tag for a given CI run."""
-    return "v%s" % build_version(run_number)
+def build_tag(run_number: int, channel: str = "stable") -> str:
+    """The unified GitHub Release tag for a given CI run and channel."""
+    return "v%s" % build_version(run_number, channel=channel)
 
 
 def build_version_code(run_number: int) -> int:
