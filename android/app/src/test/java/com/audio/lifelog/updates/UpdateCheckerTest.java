@@ -175,4 +175,42 @@ public class UpdateCheckerTest {
         // The ReleaseFeed interface has no upload/write method, so no payload can be sent.
         assertEquals(0, ReleaseFeed.class.getDeclaredMethods().length - 3);
     }
+
+    @Test
+    public void betaReleaseArray_picksNewestNonDraftUnifiedReleaseAndVerifiesDigest() {
+        byte[] apk = ReleaseFixtures.apk();
+        String arrayJson = "["
+                + "{\"tag_name\":\"latest-main\",\"draft\":false,\"prerelease\":false,\"assets\":[]},"
+                + "{\"tag_name\":\"v0.0.12-beta.1\",\"draft\":true,\"prerelease\":true,\"assets\":[]},"
+                + "{\"tag_name\":\"v0.0.9\",\"draft\":false,\"prerelease\":false,\"assets\":[]},"
+                + "{\"tag_name\":\"v0.0.10-beta.2\",\"draft\":false,\"prerelease\":true,\"assets\":["
+                + "{\"name\":\"version.json\",\"browser_download_url\":\"" + ReleaseFixtures.MANIFEST_URL + "\"},"
+                + "{\"name\":\"lifelog-release.apk\",\"browser_download_url\":\"" + ReleaseFixtures.APK_URL + "\"}"
+                + "]},"
+                + "{\"tag_name\":\"v0.0.10-beta.1\",\"draft\":false,\"prerelease\":true,\"assets\":[]}"
+                + "]";
+        FakeReleaseFeed feed = new FakeReleaseFeed()
+                .releaseJson(arrayJson)
+                .manifestJson(ReleaseFixtures.manifest(100010,
+                        ReleaseFixtures.sha256(apk), "lifelog-release.apk"))
+                .apk(apk);
+
+        CheckResult result = new UpdateChecker(ReleaseFixtures.contract(), 100009, feed).check();
+
+        assertEquals(UPDATE_AVAILABLE, result.status());
+        assertEquals(100010, result.remoteVersionCode());
+        assertTrue(result.installMayBeOffered());
+    }
+
+    @Test
+    public void emptyOrDraftOnlyReleaseArray_reportsNoUpdate() {
+        String onlyDrafts = "[{\"tag_name\":\"v0.0.10-beta.1\",\"draft\":true,\"prerelease\":true,\"assets\":[]}]";
+        FakeReleaseFeed feed = new FakeReleaseFeed().releaseJson(onlyDrafts);
+
+        CheckResult result = new UpdateChecker(ReleaseFixtures.contract(), 100009, feed).check();
+
+        assertEquals(CheckResult.Status.NO_UPDATE, result.status());
+        assertFalse(result.installMayBeOffered());
+        assertTrue(feed.textUrls().isEmpty() && feed.apkUrls().isEmpty());
+    }
 }
