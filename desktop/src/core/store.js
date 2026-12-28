@@ -1,8 +1,38 @@
+const UPDATE_CHANNEL_KEY = "lifelog.updateChannel";
+
+function defaultStorage() {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeUpdateChannel(value) {
+  return value === "beta" ? "beta" : "stable";
+}
+
+function readStoredUpdateChannel(storage) {
+  try {
+    return normalizeUpdateChannel(storage?.getItem?.(UPDATE_CHANNEL_KEY));
+  } catch {
+    return "stable";
+  }
+}
+
+function writeStoredUpdateChannel(storage, channel) {
+  try {
+    storage?.setItem?.(UPDATE_CHANNEL_KEY, normalizeUpdateChannel(channel));
+  } catch {
+    // Ignore storage quota/privacy-mode errors; keep in-memory choice working.
+  }
+}
+
 /**
  * Tiny reactive state store for the 3-pane Desktop Workstation.
  * Pure ES module so selection, filtering, counts, and job locking are unit-testable.
  */
-export function createStore(initial = {}) {
+export function createStore({ storage = defaultStorage(), ...initial } = {}) {
   let state = {
     nav: "inbox", // "inbox" | "notes" | "retry"
     search: "",
@@ -12,7 +42,7 @@ export function createStore(initial = {}) {
     sessions: [],
     llmConfig: null,
     whisperModel: "base",
-    updateChannel: "stable",
+    updateChannel: readStoredUpdateChannel(storage),
     globalError: "",
     inFlight: new Map(), // sessionId -> "transcribing" | "summarizing"
     ...initial,
@@ -31,7 +61,14 @@ export function createStore(initial = {}) {
       return state;
     },
     setState(patch) {
-      state = { ...state, ...patch };
+      const nextPatch =
+        patch && "updateChannel" in patch
+          ? { ...patch, updateChannel: normalizeUpdateChannel(patch.updateChannel) }
+          : patch;
+      state = { ...state, ...nextPatch };
+      if (nextPatch && "updateChannel" in nextPatch) {
+        writeStoredUpdateChannel(storage, state.updateChannel);
+      }
       notify();
     },
     setJob(sessionId, jobKind) {

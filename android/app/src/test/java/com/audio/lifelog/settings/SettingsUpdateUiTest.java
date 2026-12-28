@@ -111,4 +111,43 @@ public class SettingsUpdateUiTest {
                 permissions != null && java.util.Arrays.asList(permissions.requestedPermissions)
                         .contains(Manifest.permission.REQUEST_INSTALL_PACKAGES));
     }
+
+    @Test
+    public void updateChannelSelector_defaultsToStable_persistsBeta_andChecksBetaFeedArray() {
+        SettingsActivity first =
+                Robolectric.buildActivity(SettingsActivity.class).create().get();
+        android.widget.RadioGroup group = first.findViewById(R.id.update_channel_group);
+        assertNotNull("update channel selector must be visible in settings", group);
+        assertEquals(R.id.update_channel_stable_radio, group.getCheckedRadioButtonId());
+        assertEquals(UpdateChannel.STABLE, repository.load().updateChannel());
+
+        group.check(R.id.update_channel_beta_radio);
+        assertEquals(UpdateChannel.BETA, repository.load().updateChannel());
+
+        SettingsActivity second =
+                Robolectric.buildActivity(SettingsActivity.class).create().get();
+        android.widget.RadioGroup reloadedGroup = second.findViewById(R.id.update_channel_group);
+        assertEquals(R.id.update_channel_beta_radio, reloadedGroup.getCheckedRadioButtonId());
+
+        byte[] apk = ReleaseFixtures.apk();
+        String arrayJson = "[{\"tag_name\":\"v0.0.99-beta.1\",\"draft\":false,\"prerelease\":true,\"assets\":["
+                + "{\"name\":\"version.json\",\"browser_download_url\":\"https://example.invalid/version.json\"},"
+                + "{\"name\":\"lifelog-release.apk\",\"browser_download_url\":\"https://example.invalid/lifelog-release.apk\"}"
+                + "]}]";
+        FakeReleaseFeed feed = new FakeReleaseFeed()
+                .releaseJson(arrayJson)
+                .manifestJson(ReleaseFixtures.manifest(999,
+                        ReleaseFixtures.sha256(apk), "lifelog-release.apk"))
+                .apk(apk);
+        System.clearProperty(LaunchUpdateCheck.PROPERTY_DISABLE);
+        LaunchUpdateCheck.setFeedFactoryForTests(context -> feed);
+        LaunchUpdateCheck.setBackgroundExecutorForTests(Runnable::run);
+
+        ((Button) second.findViewById(R.id.check_updates_button)).performClick();
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(dialog);
+        assertTrue(shadowOf(dialog).getMessage().toString().contains("999"));
+    }
 }
