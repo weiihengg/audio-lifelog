@@ -44,7 +44,15 @@ public class UpdateChecker {
     private CheckResult evaluate() throws IOException {
         Map<String, Object> release;
         try {
-            release = Json.asObject(Json.parse(feed.releaseJson()), "release document");
+            Object parsed = Json.parse(feed.releaseJson());
+            if (parsed instanceof List) {
+                release = pickNewestUnifiedRelease(Json.asArray(parsed, "release list"));
+                if (release == null) {
+                    return CheckResult.noUpdate(installedVersionCode);
+                }
+            } else {
+                release = Json.asObject(parsed, "release document");
+            }
         } catch (IllegalArgumentException malformed) {
             return CheckResult.rejected(CheckResult.Reason.MALFORMED_RELEASE, -1, "");
         }
@@ -100,6 +108,138 @@ public class UpdateChecker {
         // there is no second check and no re-verification in the install path.
         apkStore.save(remoteVersionCode, apkName, apkBytes);
         return CheckResult.available(remoteVersionCode, apkName);
+    }
+
+    private static Map<String, Object> pickNewestUnifiedRelease(List<Object> releases) {
+        Map<String, Object> best = null;
+        String bestTag = null;
+        for (Object item : releases) {
+            if (!(item instanceof Map)) {
+                continue;
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> candidate = (Map<String, Object>) item;
+            if (Boolean.TRUE.equals(candidate.get("draft"))) {
+                continue;
+            }
+            Object rawTag = candidate.get("tag_name");
+            if (!(rawTag instanceof String)) {
+                continue;
+            }
+            String tag = (String) rawTag;
+            if (parseCoreVersion(tag) == null) {
+                continue;
+            }
+            if (bestTag == null || compareSemVer(tag, bestTag) > 0) {
+                best = candidate;
+                bestTag = tag;
+            }
+        }
+        return best;
+    }
+
+    private static int[] parseCoreVersion(String tag) {
+        if (tag == null) {
+            return null;
+        }
+        String trimmed = tag.trim();
+        if (trimmed.length() < 2 || (trimmed.charAt(0) != 'v' && trimmed.charAt(0) != 'V')) {
+            return null;
+        }
+        String withoutPrefix = trimmed.substring(1);
+        int dash = withoutPrefix.indexOf('-');
+        String core = dash >= 0 ? withoutPrefix.substring(0, dash) : withoutPrefix;
+        String[] parts = core.split("\\.", -1);
+        if (parts.length == 0) {
+            return null;
+        }
+        int[] parsed = new int[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            if (parts[i].isEmpty()) {
+                return null;
+            }
+            for (int j = 0; j < parts[i].length(); j++) {
+                if (!Character.isDigit(parts[i].charAt(j))) {
+                    return null;
+                }
+            }
+            try {
+                parsed[i] = Integer.parseInt(parts[i]);
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return parsed;
+    }
+
+    private static String parsePrerelease(String tag) {
+        String withoutPrefix = tag.trim().substring(1);
+        int dash = withoutPrefix.indexOf('-');
+        return dash >= 0 ? withoutPrefix.substring(dash + 1) : null;
+    }
+
+    private static int compareSemVer(String a, String b) {
+        int[] coreA = parseCoreVersion(a);
+        int[] coreB = parseCoreVersion(b);
+        int maxLen = Math.max(coreA.length, coreB.length);
+        for (int i = 0; i < maxLen; i++) {
+            int va = i < coreA.length ? coreA[i] : 0;
+            int vb = i < coreB.length ? coreB[i] : 0;
+            if (va != vb) {
+                return Integer.compare(va, vb);
+            }
+        }
+        String preA = parsePrerelease(a);
+        String preB = parsePrerelease(b);
+        if (preA == null && preB == null) {
+            return 0;
+        }
+        if (preA == null) {
+            return 1; // stable > prerelease
+        }
+        if (preB == null) {
+            return -1; // prerelease < stable
+        }
+        String[] partsA = preA.split("\\.", -1);
+        String[] partsB = preB.split("\\.", -1);
+        int pLen = Math.max(partsA.length, partsB.length);
+        for (int i = 0; i < pLen; i++) {
+            if (i >= partsA.length) {
+                return -1;
+            }
+            if (i >= partsB.length) {
+                return 1;
+            }
+            Integer na = tryParseInt(partsA[i]);
+            Integer nb = tryParseInt(partsB[i]);
+            if (na != null && nb != null) {
+                if (!na.equals(nb)) {
+                    return Integer.compare(na, nb);
+                }
+            } else {
+                int cmp = partsA[i].compareTo(partsB[i]);
+                if (cmp != 0) {
+                    return cmp;
+                }
+            }
+        }
+        return 0;
+    }
+
+    private static Integer tryParseInt(String s) {
+        if (s.isEmpty()) {
+            return null;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            if (!Character.isDigit(s.charAt(i))) {
+                return null;
+            }
+        }
+        try {
+            return Integer.parseInt(s);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     private static String assetUrl(List<Object> assets, String wantedName) {

@@ -124,6 +124,23 @@ public class SharedPreferencesSettingsRepositoryTest {
                 Arrays.asList(requested).contains("android.permission.ACCESS_FINE_LOCATION"));
     }
 
+    @Test
+    public void updateChannel_defaultsToStable_persistsBeta_andRecoversFromCorruptPref() {
+        assertEquals(UpdateChannel.STABLE, repository.load().updateChannel());
+
+        Settings beta = Settings.defaults().toBuilder()
+                .updateChannel(UpdateChannel.BETA)
+                .build();
+        repository.save(beta);
+        assertEquals(UpdateChannel.BETA, new SharedPreferencesSettingsRepository(app).load().updateChannel());
+
+        app.getSharedPreferences("lifelog_settings", Context.MODE_PRIVATE)
+                .edit()
+                .putString("update_channel", "NIGHTLY_INVALID")
+                .commit();
+        assertEquals(UpdateChannel.STABLE, new SharedPreferencesSettingsRepository(app).load().updateChannel());
+    }
+
     private static void assertSettingsEquals(Settings expected, Settings actual) {
         assertEquals(expected.deskTriggerMode(), actual.deskTriggerMode());
         assertEquals(expected.wifiFilterEnabled(), actual.wifiFilterEnabled());
@@ -139,5 +156,6 @@ public class SharedPreferencesSettingsRepositoryTest {
         assertEquals(expected.chunkDuration(), actual.chunkDuration());
         assertEquals(expected.wifiAutoArmOnRejoin(), actual.wifiAutoArmOnRejoin());
         assertEquals(expected.autoCheckUpdatesOnLaunch(), actual.autoCheckUpdatesOnLaunch());
+        assertEquals(expected.updateChannel(), actual.updateChannel());
     }
 }

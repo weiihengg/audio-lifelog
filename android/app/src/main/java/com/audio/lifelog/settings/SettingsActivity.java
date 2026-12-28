@@ -120,6 +120,7 @@ public final class SettingsActivity extends Activity {
     private Spinner retention;
     private EditText preSharedToken;
     private CompoundButton autoUpdate;
+    private RadioGroup updateChannelGroup;
     private UiHapticFeedback haptics;
     private boolean suppressToggleSave;
 
@@ -158,6 +159,7 @@ public final class SettingsActivity extends Activity {
         retention = findViewById(R.id.retention_spinner);
         preSharedToken = findViewById(R.id.pre_shared_token_input);
         autoUpdate = findViewById(R.id.auto_update_toggle);
+        updateChannelGroup = findViewById(R.id.update_channel_group);
 
         render(repository.load());
         attachListeners();
@@ -205,6 +207,12 @@ public final class SettingsActivity extends Activity {
             retention.setSelection(settings.retentionPolicy().ordinal());
             preSharedToken.setText(settings.preSharedToken());
             autoUpdate.setChecked(settings.autoCheckUpdatesOnLaunch());
+            if (updateChannelGroup != null) {
+                updateChannelGroup.check(
+                        settings.updateChannel() == UpdateChannel.BETA
+                                ? R.id.update_channel_beta_radio
+                                : R.id.update_channel_stable_radio);
+            }
             applyAutoArmAvailability();
         } finally {
             suppressToggleSave = wasSuppressed;
@@ -320,6 +328,16 @@ public final class SettingsActivity extends Activity {
         syncRequireUnmetered.setOnCheckedChangeListener(onToggle);
         wifiAutoArm.setOnCheckedChangeListener(onToggle);
         autoUpdate.setOnCheckedChangeListener(onToggle);
+        if (updateChannelGroup != null) {
+            updateChannelGroup.setOnCheckedChangeListener((group, checkedId) -> {
+                if (!suppressToggleSave && checkedId != -1) {
+                    if (haptics != null) {
+                        haptics.performTick();
+                    }
+                    saveFromViews();
+                }
+            });
+        }
         workstationAuto.setOnCheckedChangeListener(onToggle);
         findViewById(R.id.check_updates_button).setOnClickListener(view -> {
             if (haptics != null) {
@@ -512,6 +530,9 @@ public final class SettingsActivity extends Activity {
                 .chunkDuration(chunkFromCheckedId(chunkGroup.getCheckedRadioButtonId()))
                 .retentionPolicy(retentionFrom(retention.getSelectedItemPosition()))
                 .autoCheckUpdatesOnLaunch(autoUpdate.isChecked())
+                .updateChannel(updateChannelGroup != null
+                        && updateChannelGroup.getCheckedRadioButtonId() == R.id.update_channel_beta_radio
+                        ? UpdateChannel.BETA : UpdateChannel.STABLE)
                 .workstation(readWorkstation(current.workstation()))
                 .preSharedToken(preSharedToken.getText().toString());
         Settings updated = builder.build();

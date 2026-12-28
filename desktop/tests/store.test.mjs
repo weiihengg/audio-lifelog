@@ -77,6 +77,25 @@ describe("core/store", () => {
     store.setJob("s1", null);
     assert.equal(store.getState().inFlight.size, 0);
   });
+
+  it("persists updateChannel across restarts and falls back to stable on invalid values", () => {
+    const mem = new Map();
+    const storage = {
+      getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => mem.set(k, String(v)),
+    };
+
+    const first = createStore({ storage });
+    assert.equal(first.getState().updateChannel, "stable");
+
+    first.setState({ updateChannel: "beta" });
+    const afterRestart = createStore({ storage });
+    assert.equal(afterRestart.getState().updateChannel, "beta");
+
+    storage.setItem("lifelog.updateChannel", "nightly");
+    const invalidFallback = createStore({ storage });
+    assert.equal(invalidFallback.getState().updateChannel, "stable");
+  });
 });
 
 describe("core/copy", () => {

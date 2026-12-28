@@ -129,8 +129,10 @@ public final class LaunchUpdateCheck {
 
     private static ReleaseFeed productionFeed(Context context) {
         ReleaseContract contract = readContract(context);
-        ReleaseEndpoint endpoint = new ReleaseEndpoint(
-                API_BASE_URL, REPOSITORY_SLUG, contract.latestReleasePath());
+        com.audio.lifelog.settings.UpdateChannel channel =
+                new SharedPreferencesSettingsRepository(context).load().updateChannel();
+        ReleaseEndpoint endpoint = ReleaseEndpoint.forChannel(
+                API_BASE_URL, REPOSITORY_SLUG, contract.latestReleasePath(), channel);
         return new HttpReleaseFeed(endpoint, TIMEOUT_MILLIS);
     }
 
