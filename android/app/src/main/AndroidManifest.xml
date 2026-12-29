@@ -25,15 +25,13 @@
          update at the moment of install — never at launch, during the check or for a disabled
          feature. The grant comes from the system unknown-app-sources screen. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Optional: requested ONLY when the user taps "Scan Pairing QR" to scan locally. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
     <!-- Optional Nothing Phone Glyph Matrix permission; safe no-op on non-Nothing devices. -->
     <uses-permission android:name="com.nothing.ketchum.permission.ENABLE" />
-
-    <!-- API 30+ package visibility: allow resolving an optional external QR scanner app. -->
-    <queries>
-        <intent>
-            <action android:name="com.google.zxing.client.android.SCAN" />
-        </intent>
-    </queries>
 
     <application
         android:name=".LifelogApplication"
@@ -101,6 +99,12 @@
             android:name=".settings.SettingsActivity"
             android:exported="false"
             android:label="@string/settings_title" />
+
+        <activity
+            android:name=".settings.QrScannerActivity"
+            android:exported="false"
+            android:label="@string/settings_scan_pairing_qr"
+            android:screenOrientation="portrait" />
 
         <activity
             android:name=".eventlog.EventLogActivity"
