@@ -42,9 +42,11 @@ public class MainControlHubTest {
         assertEquals(View.VISIBLE, trustBadge.getVisibility());
         assertTrue(trustBadge.getText().toString().toLowerCase().contains("local"));
 
-        assertNotNull(activity.findViewById(R.id.state_disc));
         assertNotNull(activity.findViewById(R.id.status_dot));
         assertNotNull(activity.findViewById(R.id.status_text));
+        assertNotNull(activity.findViewById(R.id.workstation_link_row));
+        assertNotNull(activity.findViewById(R.id.workstation_link_dot));
+        assertNotNull(activity.findViewById(R.id.workstation_link_text));
         assertNotNull(activity.findViewById(R.id.arm_button));
         assertNotNull(activity.findViewById(R.id.stop_button));
         assertNotNull(activity.findViewById(R.id.dashboard_button));

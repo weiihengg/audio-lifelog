@@ -7,7 +7,8 @@ import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import androidx.appcompat.app.AlertDialog;
+import com.audio.lifelog.testing.TestDialogs;
 import android.os.Looper;
 import android.view.View;
 import android.widget.ListView;
@@ -34,7 +35,6 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
-import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowMediaPlayer;
 import org.robolectric.shadows.util.DataSource;
 
@@ -175,7 +175,7 @@ public class AuditDashboardActivityTest {
                 list.getAdapter().getItemId(0));
 
         activity.findViewById(R.id.delete_button).performClick();
-        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        AlertDialog dialog = TestDialogs.latest();
         assertNotNull("a confirmation must be shown", dialog);
         assertTrue(dialog.isShowing());
         assertTrue("nothing deleted before confirmation", session.partFile().isFile());
@@ -197,7 +197,7 @@ public class AuditDashboardActivityTest {
                 list.getAdapter().getItemId(0));
 
         activity.findViewById(R.id.delete_button).performClick();
-        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        AlertDialog dialog = TestDialogs.latest();
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
         shadowOf(Looper.getMainLooper()).idle();
 

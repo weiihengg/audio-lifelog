@@ -1,7 +1,7 @@
 package com.audio.lifelog.eventlog;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.view.View;
@@ -151,7 +151,7 @@ public final class EventLogActivity extends Activity {
         ((TextView) findViewById(R.id.export_status)).setText(getString(
                 R.string.export_status_done, snapshot.size(),
                 EventLogExportWriter.EXPORT_FILE_NAME));
-        new AlertDialog.Builder(this)
+        new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
                 .setTitle(R.string.export_title)
                 .setMessage(text)
                 .setPositiveButton(android.R.string.ok, null)

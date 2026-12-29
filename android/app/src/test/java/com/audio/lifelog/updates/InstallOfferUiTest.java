@@ -7,7 +7,8 @@ import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import androidx.appcompat.app.AlertDialog;
+import com.audio.lifelog.testing.TestDialogs;
 import android.content.DialogInterface;
 import android.widget.Button;
 
@@ -22,7 +23,6 @@ import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
-import org.robolectric.shadows.ShadowAlertDialog;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -110,7 +110,7 @@ public class InstallOfferUiTest {
         shadowOf(android.os.Looper.getMainLooper()).idle();
 
         assertEquals("checking for updates must not emit an install", 0, launcher.emitted().size());
-        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        AlertDialog dialog = TestDialogs.latest();
         assertNotNull("a verified update is offered", dialog);
         Button install = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
         assertNotNull("the offer has an explicit accept action", install);

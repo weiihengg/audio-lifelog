@@ -45,6 +45,90 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
     }
   });
 
+  it("sidebar replaces simulated glyph canvas with live phone connection indicator (#112, #114)", async () => {
+    const restore = installFakeDom();
+    try {
+      const { mountSidebar } = await import("../src/views/sidebar.js");
+      const nowMs = 1_767_000_000_000;
+      const store = createStore({
+        status: { ...sampleStatus, active_uploads: 0, last_peer_seen_at_ms: null, last_upload_at_ms: null },
+        sessions: [],
+      });
+      const el = new FakeElement("aside");
+      const render = mountSidebar(el, store, {
+        onImport() {},
+        onOpenSettings() {},
+        now: () => nowMs,
+      });
+
+      render(store.getState());
+      assert.equal(el.querySelector(".glyph-mini-canvas"), null, "simulated LED canvas must be removed");
+      const statusBtn = el.querySelector(".sidebar-status");
+      assert.equal(statusBtn.getAttribute("data-connection-state"), "waiting");
+      assert.equal(statusBtn.getAttribute("role"), null, "button must keep its native button role");
+      const liveWrap = statusBtn.querySelector('[role="status"]');
+      assert.ok(liveWrap, "live status region belongs inside button copy wrapper");
+      assert.equal(liveWrap.getAttribute("aria-live"), "polite");
+      assert.match(statusBtn.getAttribute("aria-label"), /Waiting for phone/i);
+      assert.match(el.querySelector(".sidebar-status-label").textContent, /Waiting for phone/i);
+
+      // Recently seen authenticated peer -> connected
+      store.setState({
+        status: {
+          ...sampleStatus,
+          active_uploads: 0,
+          last_peer_seen_at_ms: nowMs - 15_000,
+          last_upload_at_ms: null,
+        },
+      });
+      render(store.getState());
+      assert.equal(statusBtn.getAttribute("data-connection-state"), "connected");
+      assert.match(el.querySelector(".sidebar-status-label").textContent, /Phone connected/i);
+
+      // Active upload -> receiving audio
+      store.setState({
+        status: {
+          ...sampleStatus,
+          active_uploads: 1,
+          last_peer_seen_at_ms: nowMs - 1_000,
+          last_upload_at_ms: null,
+        },
+      });
+      render(store.getState());
+      assert.equal(statusBtn.getAttribute("data-connection-state"), "transferring");
+      assert.match(el.querySelector(".sidebar-status-label").textContent, /Receiving audio/i);
+
+      // Peer stale (> 2 min) -> offline with relative last seen
+      store.setState({
+        status: {
+          ...sampleStatus,
+          active_uploads: 0,
+          last_peer_seen_at_ms: nowMs - 5 * 60_000,
+          last_upload_at_ms: null,
+        },
+      });
+      render(store.getState());
+      assert.equal(statusBtn.getAttribute("data-connection-state"), "offline");
+      assert.match(el.querySelector(".sidebar-status-label").textContent, /Phone offline/i);
+      assert.match(el.querySelector(".sidebar-status-sub").textContent, /5m ago/i);
+
+      // Receiver error takes highest priority
+      store.setState({
+        status: {
+          ...sampleStatus,
+          receiver_error: "Port in use",
+          active_uploads: 0,
+          last_peer_seen_at_ms: nowMs - 1_000,
+        },
+      });
+      render(store.getState());
+      assert.equal(statusBtn.getAttribute("data-connection-state"), "error");
+      assert.match(el.querySelector(".sidebar-status-label").textContent, /Connection issue/i);
+    } finally {
+      restore();
+    }
+  });
+
   it("session list shows clear empty copy when search matches nothing and marks active job", async () => {
     const restore = installFakeDom();
     try {

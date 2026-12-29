@@ -170,6 +170,17 @@ class UiQaGateTest(unittest.TestCase):
             self.assertIn(marker, player_src, f"audio_player.js missing {marker}")
 
     def test_android_main_layout_preserves_ids_plain_labels_and_a11y(self) -> None:
+        xml_text = ACTIVITY_MAIN_XML.read_text(encoding="utf-8")
+        self.assertNotIn(
+            "GlyphMatrixView",
+            xml_text,
+            "activity_main.xml must not simulate the rear Glyph Matrix on screen (#112)",
+        )
+        self.assertNotIn(
+            "GlyphBarView",
+            xml_text,
+            "activity_main.xml must not simulate the rear Glyph Bar on screen (#112)",
+        )
         root = ET.parse(ACTIVITY_MAIN_XML).getroot()
         ids = {
             el.attrib[f"{ANDROID_NS}id"].split("/")[-1]
@@ -178,13 +189,13 @@ class UiQaGateTest(unittest.TestCase):
         }
         required_ids = {
             "privacy_trust_badge",
-            "state_disc",
-            "glyph_matrix",
             "status_dot",
             "status_text",
             "mode_caption",
+            "workstation_link_row",
+            "workstation_link_dot",
+            "workstation_link_text",
             "condition_checklist_card",
-            "glyph_bar",
             "check_wifi_status",
             "check_motion_status",
             "check_posture_status",
@@ -198,25 +209,42 @@ class UiQaGateTest(unittest.TestCase):
         missing = required_ids - ids
         self.assertFalse(missing, f"activity_main.xml dropped required IDs: {sorted(missing)}")
 
+        for removed_id in ("glyph_matrix", "glyph_bar"):
+            self.assertNotIn(
+                removed_id,
+                ids,
+                f"activity_main.xml must remove simulated LED view id '{removed_id}' (#112)",
+            )
+
         texts = [
             el.attrib[f"{ANDROID_NS}text"]
             for el in root.iter()
             if f"{ANDROID_NS}text" in el.attrib
         ]
         for label in ("Wi-Fi", "Motion", "Desk", "Still", "Private", "Mic"):
-            self.assertIn(label, texts, f"Missing plain-English Glyph Bar label: {label}")
+            self.assertIn(label, texts, f"Missing plain-English checklist label: {label}")
         for jargon in ("WF", "MO", "PO", "ST", "PR"):
             self.assertNotIn(jargon, texts, f"Cryptic abbreviation leaked into activity_main.xml: {jargon}")
 
-        glyph_matrix = next(
+        link_text = next(
             el
             for el in root.iter()
-            if el.attrib.get(f"{ANDROID_NS}id", "").endswith("/glyph_matrix")
+            if el.attrib.get(f"{ANDROID_NS}id", "").endswith("/workstation_link_text")
         )
         self.assertEqual(
-            glyph_matrix.attrib.get(f"{ANDROID_NS}importantForAccessibility"),
+            link_text.attrib.get(f"{ANDROID_NS}accessibilityLiveRegion"),
+            "polite",
+            "workstation_link_text must announce laptop link changes politely",
+        )
+        status_dot = next(
+            el
+            for el in root.iter()
+            if el.attrib.get(f"{ANDROID_NS}id", "").endswith("/status_dot")
+        )
+        self.assertEqual(
+            status_dot.attrib.get(f"{ANDROID_NS}importantForAccessibility"),
             "no",
-            "Decorative glyph_matrix canvas must be hidden from TalkBack",
+            "Decorative status_dot must be hidden from TalkBack",
         )
 
     def test_android_colors_meet_wcag_aa_contrast(self) -> None:

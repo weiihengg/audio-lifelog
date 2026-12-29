@@ -9,7 +9,8 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
+import androidx.appcompat.app.AlertDialog;
+import com.audio.lifelog.testing.TestDialogs;
 import android.app.Application;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -38,7 +39,6 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
 import org.robolectric.shadows.ShadowActivity;
-import org.robolectric.shadows.ShadowAlertDialog;
 
 /**
  * ROBOLECTRIC FRAMEWORK OBSERVATION — JVM only, NOT device evidence. Drives the real
@@ -84,12 +84,12 @@ public class TransitGuardFrameworkTest {
 
         assertNull("a rationale must be shown before the OS request",
                 shadowOf(activity).getLastRequestedPermission());
-        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        AlertDialog dialog = TestDialogs.latest();
         assertNotNull("enabling the guard must explain why motion access is needed", dialog);
         assertTrue(dialog.isShowing());
-        assertEquals(app.getString(R.string.transit_permission_title), shadowOf(dialog).getTitle());
+        assertEquals(app.getString(R.string.transit_permission_title), TestDialogs.title(dialog));
         assertEquals(app.getString(R.string.transit_permission_message),
-                shadowOf(dialog).getMessage().toString());
+                TestDialogs.message(dialog));
         assertFalse("the guard is not enabled until permission is granted",
                 repository.load().transitInhibitEnabled());
     }
@@ -98,7 +98,7 @@ public class TransitGuardFrameworkTest {
     public void confirmingExplanation_requestsOnlyActivityRecognition() {
         Activity activity = enableGuardAndShowRationale();
 
-        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        AlertDialog dialog = TestDialogs.latest();
         click(dialog, AlertDialog.BUTTON_POSITIVE);
 
         ShadowActivity.PermissionsRequest request = shadowOf(activity).getLastRequestedPermission();
@@ -112,7 +112,7 @@ public class TransitGuardFrameworkTest {
     public void cancelingExplanation_leavesGuardOff_andRequestsNothing() {
         Activity activity = enableGuardAndShowRationale();
 
-        click(ShadowAlertDialog.getLatestAlertDialog(), AlertDialog.BUTTON_NEGATIVE);
+        click(TestDialogs.latest(), AlertDialog.BUTTON_NEGATIVE);
 
         assertNull("canceling the explanation must not request a permission",
                 shadowOf(activity).getLastRequestedPermission());
@@ -207,7 +207,7 @@ public class TransitGuardFrameworkTest {
 
     private Activity enableGuardConfirmAndGetRequest() {
         Activity activity = enableGuardAndShowRationale();
-        click(ShadowAlertDialog.getLatestAlertDialog(), AlertDialog.BUTTON_POSITIVE);
+        click(TestDialogs.latest(), AlertDialog.BUTTON_POSITIVE);
         assertNotNull(shadowOf(activity).getLastRequestedPermission());
         return activity;
     }

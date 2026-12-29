@@ -22,6 +22,7 @@ desktop/src-tauri/gen/
 .pytest_cache/
 *.jks
 *.keystore
+android/app/libs/*.aar
 *.p12
 *.pfx
 .env

@@ -1,0 +1,52 @@
+# Nothing OS Glyph Matrix SDK Research (`#111`)
+
+> **Status:** Research complete (primary-source findings from `Nothing-Developer-Programme/GlyphMatrix-Developer-Kit`). Implementation remains **blocked on hardware & proprietary AAR** — do **not** commit `GlyphMatrixSDK.aar` to this repository.
+
+## 1. Official SDK Distribution & Licensing
+
+- **Repository:** `Nothing-Developer-Programme/GlyphMatrix-Developer-Kit`
+- **Artifact:** `GlyphMatrixSDK.aar` placed manually in `android/app/libs/GlyphMatrixSDK.aar` (gitignored).
+- **License:** Governed by Nothing's proprietary **Glyph SDK EULA** (not MIT/Apache). Unauthorized redistribution of the compiled `.aar` is prohibited, so open-source repos and CI builds **must not** commit `GlyphMatrixSDK.aar`.
+- **CI-safe integration strategy:**
+  1. Keep `GlyphHardwareSink` / `NoOpGlyphHardwareSink` as the public domain seam.
+  2. When building locally or on a private signing runner with the AAR present, attach via `compileOnly` / `files('libs/GlyphMatrixSDK.aar')` conditional check in `android/app/build.gradle`.
+  3. On standard public CI and non-Nothing devices (Pixel, Samsung, etc.), `GlyphHardwareFactory.isSdkPresent()` returns `false` and falls back to `NoOpGlyphHardwareSink.INSTANCE` with zero crash or startup overhead.
+  4. Never use speculative `Build.MODEL` heuristics as the authoritative device check once the SDK is linked — use `Glyph.DEVICE_*` constants directly.
+
+## 2. Supported Hardware & Device IDs
+
+| Device | GDK Constant | Matrix Geometry | Input Support |
+|---|---|---|---|
+| Nothing Phone (3) | `Glyph.DEVICE_23112` | `25×25` (489 LEDs) | Full Glyph Button + Toy + AOD |
+| Nothing Phone (4a) Pro | `Glyph.DEVICE_25111p` | `13×13` (137 LEDs) | AOD-focused (no active touch Glyph button on some variants) |
+
+## 3. Required `GlyphMatrixManager` Lifecycle
+
+Our current `GlyphHardwareFactory.ReflectiveGlyphHardwareSink` skips the mandatory handshake and calls `setMatrixFrame(int[])` directly. When implementing against the real AAR:
+
+1. Obtain `GlyphMatrixManager.getInstance(applicationContext)`.
+2. Call `init(GlyphMatrixManager.Callback)`.
+3. Wait for `onServiceConnected(ComponentName)` **before** calling `register(deviceId)` (`Glyph.DEVICE_23112` or `Glyph.DEVICE_25111p`).
+4. Build frames via `GlyphMatrixFrame.Builder` / `GlyphMatrixObject.Builder` (not an unverified raw `int[]` reflection call).
+5. Prefer **`setAppMatrixFrame(...)`** for foreground app rendering so it never conflicts with active system-level Glyph Toys.
+6. Handle `onServiceDisconnected(ComponentName)` and call `unInit()` cleanly on teardown (`onUnbind` / `onDestroy`).
+
+## 4. Glyph Toy Service & Always-On Display (`EVENT_AOD`)
+
+- **Manifest permission:** `<uses-permission android:name="com.nothing.ketchum.permission.ENABLE" />` (already declared in `AndroidManifest.xml`).
+- **Service declaration:** Exported service with `com.nothing.glyph.action.TOY` intent filter and metadata keys:
+  - `com.nothing.glyph.toy.name`
+  - `com.nothing.glyph.toy.image`
+  - `com.nothing.glyph.toy.aod_support` (`"1"` enables Always-On Glyph Toy)
+- **Event delivery via `Messenger`/`Handler`:**
+  - Replace hardcoded constants in `LifelogGlyphToyService` (`MSG_GLYPH_TOY = 1`, `KEY_DATA = "data"`) with official `GlyphToy.MSG_GLYPH_TOY`, `GlyphToy.MSG_GLYPH_TOY_DATA`, `GlyphToy.EVENT_CHANGE`, and `GlyphToy.EVENT_AOD`.
+  - **`EVENT_AOD` cadence:** Fires approximately **once per minute** when selected under *Settings → Glyph Interface → Flip to Glyph → Always-on Glyph Toy*. Do **not** run continuous high-FPS animation loops while in AOD mode; render a static low-PWM status frame (`≤ 240/2047` PWM) per tick and strictly `0` PWM when `DISARMED`.
+- **Foreground recording interaction:** Rear button long-press events must continue delegating through `LifelogCommands` so API 34+ `FOREGROUND_SERVICE_TYPE_MICROPHONE` permission checks are always enforced.
+
+## 5. Gaps & Next Steps (Hardware Verification Required)
+
+Cannot be verified on headless Linux CI (`NOT EXECUTED (OS/hardware gap)`):
+1. Obtain `GlyphMatrixSDK.aar` under Nothing's EULA into a local/gitignored `android/app/libs/`.
+2. Confirm exact `GlyphToy.*` constant integer/string values and `GlyphMatrixFrame` API signatures against the downloaded AAR version.
+3. Implement `GdkGlyphHardwareSink` behind an optional Gradle source set/flavor (zero impact on public CI builds).
+4. Execute physical runbook `UX-HW-02` in `.docs/standards/UI_QA_CHECKLIST.md` on Nothing Phone (3) and Phone (4a) Pro (PWM brightness, `DISARMED` zero-glow check, `EVENT_AOD` thermal/battery drain over 8h desk session, Flip-to-Glyph handoff).

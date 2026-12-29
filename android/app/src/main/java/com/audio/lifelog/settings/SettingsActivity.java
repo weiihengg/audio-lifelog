@@ -2,8 +2,9 @@ package com.audio.lifelog.settings;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
+import androidx.appcompat.app.AlertDialog;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.hardware.Sensor;
@@ -132,6 +133,7 @@ public final class SettingsActivity extends Activity {
         setContentView(R.layout.activity_settings);
 
         deskMode = findViewById(R.id.desk_mode_spinner);
+        applyMonochromeAdapter(deskMode, R.array.desk_modes);
         wifiFilter = findViewById(R.id.wifi_filter_toggle);
         wifiAutoArm = findViewById(R.id.wifi_auto_arm_toggle);
         wifiAutoArmHint = findViewById(R.id.wifi_auto_arm_hint);
@@ -148,6 +150,7 @@ public final class SettingsActivity extends Activity {
         nightlySync = findViewById(R.id.nightly_sync_toggle);
         syncFrequencyGroup = findViewById(R.id.sync_frequency_group);
         weeklySyncDaySpinner = findViewById(R.id.weekly_sync_day_spinner);
+        applyMonochromeAdapter(weeklySyncDaySpinner, R.array.weekly_sync_days);
         syncRequireCharging = findViewById(R.id.sync_require_charging_toggle);
         syncRequireUnmetered = findViewById(R.id.sync_require_unmetered_toggle);
         workstationAuto = findViewById(R.id.workstation_auto_toggle);
@@ -157,9 +160,14 @@ public final class SettingsActivity extends Activity {
         testConnectionButton = findViewById(R.id.test_connection_button);
         connectionProbeStatus = findViewById(R.id.connection_probe_status);
         retention = findViewById(R.id.retention_spinner);
+        applyMonochromeAdapter(retention, R.array.retention_options);
         preSharedToken = findViewById(R.id.pre_shared_token_input);
         autoUpdate = findViewById(R.id.auto_update_toggle);
         updateChannelGroup = findViewById(R.id.update_channel_group);
+        TextView appVersion = findViewById(R.id.settings_app_version);
+        if (appVersion != null) {
+            appVersion.setText(formatInstalledVersion(this));
+        }
 
         render(repository.load());
         attachListeners();
@@ -421,7 +429,7 @@ public final class SettingsActivity extends Activity {
                 ? new HapticCuePlayer(new AndroidVibratorOutput(vibrator))
                 : new HapticCuePlayer(pattern -> { });
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        AlertDialog dialog = new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
                 .setTitle("Testing Trigger & Sensors")
                 .setMessage("Place your phone flat on a desk and keep it still...\n\n"
                         + "Posture: Waiting\nStillness: 0.0 / 3.0s")
@@ -612,7 +620,7 @@ public final class SettingsActivity extends Activity {
             saveFromViews(); // already granted: an OS prompt would be pointless
             return;
         }
-        new AlertDialog.Builder(this)
+        new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
                 .setTitle(R.string.wifi_permission_title)
                 .setMessage(R.string.wifi_permission_message)
                 .setPositiveButton(R.string.wifi_permission_continue,
@@ -641,7 +649,7 @@ public final class SettingsActivity extends Activity {
     private void onAddCurrentNetwork() {
         String ssid = ssidReader.currentSsid(locationGranted());
         if (ssid == null) {
-            new AlertDialog.Builder(this)
+            new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
                     .setTitle(R.string.wifi_ssid_unavailable_title)
                     .setMessage(R.string.wifi_ssid_unavailable_message)
                     .setPositiveButton(android.R.string.ok, null)
@@ -688,7 +696,7 @@ public final class SettingsActivity extends Activity {
         }
         EditText input = new EditText(this);
         input.setHint(R.string.settings_pairing_qr_paste_hint);
-        new AlertDialog.Builder(this)
+        new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
                 .setTitle(R.string.settings_pairing_qr_paste_title)
                 .setView(input)
                 .setPositiveButton(android.R.string.ok,
@@ -714,7 +722,7 @@ public final class SettingsActivity extends Activity {
             }
             return true;
         } catch (IllegalArgumentException invalid) {
-            new AlertDialog.Builder(this)
+            new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
                     .setTitle(R.string.settings_pairing_qr_invalid_title)
                     .setMessage(invalid.getMessage())
                     .setPositiveButton(android.R.string.ok, null)
@@ -727,8 +735,35 @@ public final class SettingsActivity extends Activity {
      * The single permission check for this screen. Keeping it in one method prevents the render,
      * persist and enable paths from drifting about what "the guard is effective" means.
      */
+    private void applyMonochromeAdapter(Spinner spinner, int arrayResId) {
+        if (spinner == null) {
+            return;
+        }
+        android.widget.ArrayAdapter<CharSequence> adapter =
+                android.widget.ArrayAdapter.createFromResource(
+                        this, arrayResId, R.layout.item_lifelog_spinner);
+        adapter.setDropDownViewResource(R.layout.item_lifelog_dropdown);
+        spinner.setAdapter(adapter);
+    }
+
     private boolean motionAccessGranted() {
         return PermissionChecks.hasActivityRecognition(this);
+    }
+
+    private static String formatInstalledVersion(Context context) {
+        try {
+            android.content.pm.PackageInfo info = context.getPackageManager()
+                    .getPackageInfo(context.getPackageName(), 0);
+            String versionName = (info.versionName == null || info.versionName.trim().isEmpty())
+                    ? "unknown" : info.versionName.trim();
+            long versionCode = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P
+                    ? info.getLongVersionCode()
+                    : info.versionCode;
+            return "Version " + versionName + " (Build " + versionCode + ")";
+        } catch (PackageManager.NameNotFoundException err) {
+            android.util.Log.w("SettingsActivity", "Unable to read installed app version", err);
+            return "Version unknown";
+        }
     }
 
     /**
@@ -745,7 +780,7 @@ public final class SettingsActivity extends Activity {
             saveFromViews(); // already granted: an OS prompt would be pointless
             return;
         }
-        new AlertDialog.Builder(this)
+        new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
                 .setTitle(R.string.transit_permission_title)
                 .setMessage(R.string.transit_permission_message)
                 .setPositiveButton(R.string.transit_permission_continue,
@@ -826,7 +861,12 @@ public final class SettingsActivity extends Activity {
         }
         showProbeStatus(getString(R.string.settings_testing_connection));
         connectionProber.probe(target, current.preSharedToken(), current.workstationCertSha256(),
-                result -> runOnUiThread(() -> showProbeStatus(result.formatSummary())));
+                result -> {
+                    com.audio.lifelog.sync.WorkstationLinkBus.publish(
+                            com.audio.lifelog.sync.WorkstationLinkSnapshot.fromProbe(
+                                    result, System.currentTimeMillis()));
+                    runOnUiThread(() -> showProbeStatus(result.formatSummary()));
+                });
     }
 
     private void showProbeStatus(String message) {
@@ -1178,7 +1218,7 @@ public final class SettingsActivity extends Activity {
             body.addView(cb);
         }
 
-        new AlertDialog.Builder(this)
+        new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
                 .setTitle("Add Quiet Schedule")
                 .setView(body)
                 .setPositiveButton("Add", (d, w) -> {

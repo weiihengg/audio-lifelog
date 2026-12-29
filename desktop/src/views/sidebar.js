@@ -1,30 +1,56 @@
 import { NAV_ITEMS } from "../core/copy.js";
 import { selectNavCounts } from "../core/store.js";
-import { mountGlyphIndicator } from "../components/glyph_indicator.js";
 
-function deriveMiniMode(state) {
-  if (state.status?.receiver_error) return "error";
-  const jobs = Array.from(state.inFlight.values());
-  if (jobs.includes("summarizing")) return "extracting";
-  if (jobs.includes("transcribing")) return "processing";
-  if (state.sessions.some((s) => s.has_processing_error || s.has_extraction_error)) return "error";
-  if (state.sessions.some((s) => s.stage === "Incoming")) return "incoming";
-  return "listening";
+const CONNECTED_WINDOW_MS = 2 * 60_000;
+
+function formatRelativeAgo(ageMs) {
+  const secs = Math.max(0, Math.floor(ageMs / 1000));
+  if (secs < 45) return "just now";
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return `${Math.max(1, mins)}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
 }
 
-function statusSummary(state) {
-  if (state.status?.receiver_error) return { label: "Connection issue", sub: "Click to inspect" };
+function statusSummary(state, nowMs) {
+  const st = state.status;
+  if (st?.receiver_error) {
+    return { key: "error", dot: "live", label: "Connection issue", sub: "Click to inspect" };
+  }
+  if (!st) {
+    return { key: "starting", dot: "", label: "Starting…", sub: "Initializing receiver" };
+  }
+  if ((st.active_uploads ?? 0) > 0) {
+    return { key: "transferring", dot: "amber", label: "Receiving audio…", sub: "Transferring from phone" };
+  }
   const jobs = Array.from(state.inFlight.values());
-  if (jobs.includes("summarizing")) return { label: "Writing notes…", sub: "Running local AI" };
-  if (jobs.includes("transcribing")) return { label: "Transcribing…", sub: "Working locally" };
-  const realIps = state.status?.addresses?.length ?? 0;
-  return {
-    label: state.status ? "Ready" : "Starting…",
-    sub: realIps > 0 ? "Listening for your phone" : "Local import ready",
-  };
+  if (jobs.includes("summarizing")) {
+    return { key: "working", dot: "amber", label: "Writing notes…", sub: "Running local AI" };
+  }
+  if (jobs.includes("transcribing")) {
+    return { key: "working", dot: "amber", label: "Transcribing…", sub: "Working locally" };
+  }
+  const lastSeen = st.last_peer_seen_at_ms;
+  if (typeof lastSeen === "number" && lastSeen > 0) {
+    const ageMs = Math.max(0, nowMs - lastSeen);
+    const ago = formatRelativeAgo(ageMs);
+    if (ageMs <= CONNECTED_WINDOW_MS) {
+      const sub = st.last_upload_at_ms
+        ? `Last upload ${formatRelativeAgo(Math.max(0, nowMs - st.last_upload_at_ms))}`
+        : `Seen ${ago}`;
+      return { key: "connected", dot: "ok", label: "Phone connected", sub };
+    }
+    return { key: "offline", dot: "", label: "Phone offline", sub: `Last seen ${ago}` };
+  }
+  const realIps = st.addresses?.length ?? 0;
+  return realIps > 0
+    ? { key: "waiting", dot: "", label: "Waiting for phone", sub: "Pair in Settings" }
+    : { key: "local", dot: "", label: "Local mode", sub: "Local import ready" };
 }
 
-export function mountSidebar(container, store, { onImport, onOpenSettings }) {
+export function mountSidebar(container, store, { onImport, onOpenSettings, now = () => Date.now() }) {
   const brand = document.createElement("div");
   brand.className = "sidebar-brand";
   const title = document.createElement("h1");
@@ -81,25 +107,23 @@ export function mountSidebar(container, store, { onImport, onOpenSettings }) {
   statusBtn.type = "button";
   statusBtn.className = "sidebar-status";
   statusBtn.setAttribute("aria-label", "Connection status — open settings");
-  const canvas = document.createElement("canvas");
-  canvas.className = "glyph-mini-canvas";
-  canvas.width = 56;
-  canvas.height = 56;
-  canvas.setAttribute("aria-hidden", "true");
+  const statusDot = document.createElement("span");
+  statusDot.className = "status-dot";
+  statusDot.setAttribute("aria-hidden", "true");
   const copyWrap = document.createElement("div");
   copyWrap.className = "sidebar-status-copy";
+  copyWrap.setAttribute("role", "status");
+  copyWrap.setAttribute("aria-live", "polite");
   const stLabel = document.createElement("span");
   stLabel.className = "sidebar-status-label";
   const stSub = document.createElement("span");
   stSub.className = "sidebar-status-sub";
   copyWrap.append(stLabel, stSub);
-  statusBtn.append(canvas, copyWrap);
+  statusBtn.append(statusDot, copyWrap);
   statusBtn.addEventListener("click", () => onOpenSettings("phone"));
 
   actions.append(importBtn, settingsBtn, statusBtn);
   container.replaceChildren(brand, nav, spacer, actions);
-
-  mountGlyphIndicator(canvas, () => deriveMiniMode(store.getState()));
 
   return function render(state) {
     const counts = selectNavCounts(state.sessions);
@@ -110,7 +134,13 @@ export function mountSidebar(container, store, { onImport, onOpenSettings }) {
       const val = counts[id] ?? 0;
       refs.count.textContent = val > 0 ? String(val) : "";
     }
-    const summary = statusSummary(state);
+    const summary = statusSummary(state, now());
+    statusBtn.setAttribute("data-connection-state", summary.key);
+    statusBtn.setAttribute(
+      "aria-label",
+      `${summary.label}. ${summary.sub}. Open connection settings.`
+    );
+    statusDot.className = summary.dot ? `status-dot ${summary.dot}` : "status-dot";
     if (stLabel.textContent !== summary.label) stLabel.textContent = summary.label;
     if (stSub.textContent !== summary.sub) stSub.textContent = summary.sub;
   };

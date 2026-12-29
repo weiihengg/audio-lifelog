@@ -8,7 +8,8 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import androidx.appcompat.app.AlertDialog;
+import com.audio.lifelog.testing.TestDialogs;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ListView;
@@ -32,7 +33,6 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
-import org.robolectric.shadows.ShadowAlertDialog;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -192,7 +192,7 @@ public class EventLogActivityTest {
         assertTrue(text, text.indexOf("Ambient light too low")
                 < text.indexOf("Disarmed → Idle"));
 
-        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        AlertDialog dialog = TestDialogs.latest();
         assertNotNull("the export is inspectable without leaving the app", dialog);
         assertTrue(dialog.isShowing());
         String status = ((TextView) activity.findViewById(R.id.export_status)).getText().toString();

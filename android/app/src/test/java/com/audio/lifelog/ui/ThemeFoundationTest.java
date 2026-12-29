@@ -49,6 +49,18 @@ public class ThemeFoundationTest {
                 resolveColor(app, com.google.android.material.R.attr.colorOutline));
         assertEquals(Color.parseColor("#C40014"),
                 resolveColor(app, android.R.attr.colorError));
+
+        TypedValue dialogTheme = new TypedValue();
+        assertTrue("Theme.Lifelog must set materialAlertDialogTheme",
+                app.getTheme().resolveAttribute(
+                        com.google.android.material.R.attr.materialAlertDialogTheme, dialogTheme, true));
+        assertEquals(R.style.ThemeOverlay_Lifelog_Dialog, dialogTheme.resourceId);
+
+        TypedValue popupStyle = new TypedValue();
+        assertTrue("Theme.Lifelog must set popupMenuStyle",
+                app.getTheme().resolveAttribute(
+                        androidx.appcompat.R.attr.popupMenuStyle, popupStyle, true));
+        assertEquals(R.style.Widget_Lifelog_PopupMenu, popupStyle.resourceId);
     }
 
     @Test

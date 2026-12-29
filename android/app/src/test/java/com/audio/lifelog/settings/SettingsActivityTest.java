@@ -209,8 +209,8 @@ public class SettingsActivityTest {
 
         button.performClick();
 
-        android.app.AlertDialog dialog =
-                org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        androidx.appcompat.app.AlertDialog dialog =
+                com.audio.lifelog.testing.TestDialogs.latest();
         org.junit.Assert.assertNotNull("Test Trigger dialog should open", dialog);
         org.junit.Assert.assertTrue(dialog.isShowing());
         dialog.dismiss();

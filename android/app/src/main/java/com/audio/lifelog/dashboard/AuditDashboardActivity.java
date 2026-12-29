@@ -1,7 +1,7 @@
 package com.audio.lifelog.dashboard;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.os.Handler;
@@ -386,7 +386,7 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
 
     @Override
     public void confirmDelete(FinalizedSession session, Runnable onConfirmed) {
-        new AlertDialog.Builder(this)
+        new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
                 .setTitle(R.string.delete_title)
                 .setMessage(getString(R.string.delete_message) + "\n" + session.identityLabel())
                 .setPositiveButton(R.string.delete, (dialog, which) -> onConfirmed.run())

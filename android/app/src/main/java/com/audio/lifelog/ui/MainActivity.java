@@ -7,7 +7,6 @@ import com.audio.lifelog.state.SharedPreferencesOnboardingFlagStore;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.res.ColorStateList;
@@ -25,28 +24,41 @@ import com.audio.lifelog.integration.LifelogStatusSnapshot;
 import com.audio.lifelog.permissions.BatteryPromptResponse;
 import com.audio.lifelog.settings.DeskTriggerMode;
 import com.audio.lifelog.settings.SharedPreferencesSettingsRepository;
+import com.audio.lifelog.sync.HttpSyncTransport;
+import com.audio.lifelog.sync.JdkHttpConnectionOpener;
+import com.audio.lifelog.sync.ProbeResult;
+import com.audio.lifelog.sync.SyncTarget;
+import com.audio.lifelog.sync.WorkstationLinkBus;
+import com.audio.lifelog.sync.WorkstationLinkSnapshot;
+import com.audio.lifelog.sync.WorkstationLinkState;
 import com.audio.lifelog.updates.LaunchUpdateCheck;
 import com.audio.lifelog.permissions.FirstRunGate;
 import com.audio.lifelog.permissions.OnboardingFlagStore;
 import com.audio.lifelog.permissions.PermissionChecks;
 import com.audio.lifelog.permissions.ServiceStartPolicy;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /** Onboarding entry point: requests permissions before arming the microphone service. */
 public final class MainActivity extends Activity {
     private static final int REQUEST_PERMISSIONS = 1;
     private static final int REQUEST_BATTERY_EXEMPTION = 2;
+    private static final long LINK_PROBE_STALE_MS = 60_000L;
+    private static final AtomicBoolean LINK_PROBE_IN_FLIGHT = new AtomicBoolean(false);
 
     private OnboardingFlagStore onboardingFlags;
     private TextView statusText;
     private TextView modeCaption;
     private View statusDot;
-    private GlyphMatrixView glyphMatrix;
-    private GlyphBarView glyphBar;
+    private View workstationLinkRow;
+    private View workstationLinkDot;
+    private TextView workstationLinkText;
+    private TextView workstationLinkDetail;
     private View conditionChecklistCard;
     private TextView checkWifiStatus;
     private TextView checkMotionStatus;
@@ -55,7 +67,17 @@ public final class MainActivity extends Activity {
     private UiHapticFeedback haptics;
     private boolean permissionRequestInFlight;
     private final Consumer<LifelogStatusSnapshot> statusListener =
-            snapshot -> runOnUiThread(() -> renderSnapshot(snapshot));
+            snapshot -> runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    renderSnapshot(snapshot);
+                }
+            });
+    private final Consumer<WorkstationLinkSnapshot> linkListener =
+            snapshot -> runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    renderWorkstationLink(snapshot);
+                }
+            });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -66,27 +88,18 @@ public final class MainActivity extends Activity {
         statusText = findViewById(R.id.status_text);
         modeCaption = findViewById(R.id.mode_caption);
         statusDot = findViewById(R.id.status_dot);
-        glyphMatrix = findViewById(R.id.glyph_matrix);
-        glyphBar = findViewById(R.id.glyph_bar);
+        workstationLinkRow = findViewById(R.id.workstation_link_row);
+        workstationLinkDot = findViewById(R.id.workstation_link_dot);
+        workstationLinkText = findViewById(R.id.workstation_link_text);
+        workstationLinkDetail = findViewById(R.id.workstation_link_detail);
         conditionChecklistCard = findViewById(R.id.condition_checklist_card);
-        View stateDisc = findViewById(R.id.state_disc);
-        if (stateDisc != null) {
-            stateDisc.setOnClickListener(v -> {
-                if (glyphMatrix != null) {
-                    glyphMatrix.triggerPulse();
-                }
+        if (workstationLinkRow != null) {
+            workstationLinkRow.setOnClickListener(v -> {
                 if (haptics != null) {
-                    haptics.performGlyphPulse();
+                    haptics.performClick();
                 }
-            });
-            stateDisc.setOnLongClickListener(v -> {
-                if (glyphMatrix != null) {
-                    glyphMatrix.triggerPulse();
-                }
-                if (haptics != null) {
-                    haptics.performGlyphLockIn();
-                }
-                return true;
+                startActivity(new Intent(this,
+                        com.audio.lifelog.settings.SettingsActivity.class));
             });
         }
         checkWifiStatus = findViewById(R.id.check_wifi_status);
@@ -146,20 +159,26 @@ public final class MainActivity extends Activity {
         // path calls this with a pending result.
         LaunchUpdateCheck.retryPendingInstall(this);
         LifelogStatusBus.addListener(statusListener);
+        WorkstationLinkBus.addListener(linkListener);
         LifelogStatusSnapshot current = LifelogStatusBus.current();
+        com.audio.lifelog.settings.Settings appSettings =
+                new SharedPreferencesSettingsRepository(this).load();
         if (current.state() == State.DISARMED) {
             // If no live service has published an armed state, ensure stale persisted flag is
             // cleared so the UI never falsely shows Armed on a cold launch.
             new SharedPreferencesArmedStateStore(this).setArmed(false);
-            DeskTriggerMode mode = new SharedPreferencesSettingsRepository(this)
-                    .load().deskTriggerMode();
-            current = LifelogStatusSnapshot.disarmed(mode);
+            current = LifelogStatusSnapshot.disarmed(appSettings.deskTriggerMode());
         }
         renderSnapshot(current);
+        WorkstationLinkSnapshot linkSnapshot = WorkstationLinkSnapshot.fromSettings(
+                appSettings, WorkstationLinkBus.current());
+        renderWorkstationLink(linkSnapshot);
+        maybeProbeWorkstationAsync(appSettings, linkSnapshot);
     }
 
     @Override
     protected void onPause() {
+        WorkstationLinkBus.removeListener(linkListener);
         LifelogStatusBus.removeListener(statusListener);
         super.onPause();
     }
@@ -303,70 +322,6 @@ public final class MainActivity extends Activity {
             stopButton.setEnabled(armed);
             stopButton.setAlpha(armed ? 1.0f : 0.45f);
         }
-        if (glyphMatrix != null) {
-            glyphMatrix.setState(snapshot.state());
-        }
-        View disc = findViewById(R.id.state_disc);
-        if (disc != null) {
-            String desc;
-            switch (snapshot.state()) {
-                case RECORDING:
-                    desc = "Glyph matrix: recording active. Tap to pulse.";
-                    break;
-                case SUSPENDED:
-                    desc = "Glyph matrix: recording suspended. Tap to pulse.";
-                    break;
-                case IDLE:
-                    desc = "Glyph matrix: armed and watching desk. Tap to pulse.";
-                    break;
-                case DISARMED:
-                default:
-                    desc = "Glyph matrix: disarmed, microphone inactive. Tap to pulse.";
-                    break;
-            }
-            disc.setContentDescription(desc);
-        }
-        if (glyphBar != null) {
-            if (!armed) {
-                for (int i = 0; i < GlyphBarView.SEGMENT_COUNT; i++) {
-                    glyphBar.setSegment(i, i == 4 ? 0.45f : 0.0f,
-                            i == 4 ? R.color.lifelog_accent_synced : R.color.lifelog_accent_disarmed);
-                }
-                glyphBar.setAccessibilitySummary(
-                        "Readiness bar: disarmed, local privacy active, microphone off");
-            } else {
-                float wifiLvl = (!snapshot.wifiFilterEnabled() || snapshot.wifiAllowed()) ? 1.0f : 0.18f;
-                int wifiCol = (!snapshot.wifiFilterEnabled() || snapshot.wifiAllowed())
-                        ? R.color.lifelog_accent_synced : R.color.lifelog_accent_recording;
-                float motionLvl = (!snapshot.transitInhibitEnabled() || !snapshot.inTransit()) ? 1.0f : 0.18f;
-                int motionCol = (!snapshot.transitInhibitEnabled() || !snapshot.inTransit())
-                        ? R.color.lifelog_accent_synced : R.color.lifelog_accent_recording;
-                float postureLvl = snapshot.postureReady() ? 1.0f : 0.25f;
-                int postureCol = snapshot.postureReady()
-                        ? R.color.lifelog_accent_armed : R.color.lifelog_ink_tertiary;
-                float stillReq = Math.max(0.1f, (float) snapshot.stillnessRequiredSeconds());
-                float stillFrac = snapshot.stillnessReady()
-                        ? 1.0f : Math.max(0.12f, Math.min(1.0f, (float) snapshot.stillnessSeconds() / stillReq));
-                int stillCol = snapshot.stillnessReady()
-                        ? R.color.lifelog_accent_synced : R.color.lifelog_accent_armed;
-                boolean recording = snapshot.state() == State.RECORDING;
-
-                glyphBar.setSegment(0, wifiLvl, wifiCol);
-                glyphBar.setSegment(1, motionLvl, motionCol);
-                glyphBar.setSegment(2, postureLvl, postureCol);
-                glyphBar.setSegment(3, stillFrac, stillCol);
-                glyphBar.setSegment(4, 0.9f, R.color.lifelog_accent_synced);
-                glyphBar.setSegment(5, recording ? 1.0f : 0.0f,
-                        recording ? R.color.lifelog_accent_recording : R.color.lifelog_accent_disarmed);
-                glyphBar.setAccessibilitySummary(String.format(Locale.US,
-                        "Readiness bar: Wi-Fi %s, Motion %s, Posture %s, Stillness %s, Privacy local, Mic %s",
-                        (!snapshot.wifiFilterEnabled() || snapshot.wifiAllowed()) ? "ok" : "blocked",
-                        (!snapshot.transitInhibitEnabled() || !snapshot.inTransit()) ? "ok" : "transit",
-                        snapshot.postureReady() ? "ready" : "waiting",
-                        snapshot.stillnessReady() ? "ready" : "settling",
-                        recording ? "recording" : "standby"));
-            }
-        }
         if (modeCaption != null) {
             if (!armed) {
                 modeCaption.setText(getString(R.string.mic_standby_caption));
@@ -416,6 +371,87 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void renderWorkstationLink(WorkstationLinkSnapshot snapshot) {
+        if (workstationLinkText == null || snapshot == null) {
+            return;
+        }
+        workstationLinkText.setText(snapshot.label());
+        int dotColor;
+        switch (snapshot.state()) {
+            case CONNECTED:
+                dotColor = R.color.lifelog_accent_synced;
+                break;
+            case TRANSFERRING:
+            case CHECKING:
+                dotColor = R.color.lifelog_accent_armed;
+                break;
+            case OFFLINE:
+                dotColor = R.color.lifelog_accent_recording;
+                break;
+            case UNPAIRED:
+            default:
+                dotColor = R.color.lifelog_accent_disarmed;
+                break;
+        }
+        if (workstationLinkDot != null) {
+            workstationLinkDot.setBackgroundTintList(ColorStateList.valueOf(getColor(dotColor)));
+        }
+        if (workstationLinkDetail != null) {
+            String detail = snapshot.detail();
+            boolean showDetail = detail != null && !detail.trim().isEmpty()
+                    && snapshot.state() != WorkstationLinkState.UNPAIRED;
+            workstationLinkDetail.setVisibility(showDetail ? View.VISIBLE : View.GONE);
+            if (showDetail) {
+                workstationLinkDetail.setText(detail);
+            }
+        }
+        if (workstationLinkRow != null) {
+            String detail = snapshot.detail();
+            String desc = (detail == null || detail.trim().isEmpty())
+                    ? snapshot.label() + ". Tap to open settings."
+                    : snapshot.label() + ". " + detail + ". Tap to open settings.";
+            workstationLinkRow.setContentDescription(desc);
+        }
+    }
+
+    private void maybeProbeWorkstationAsync(
+            com.audio.lifelog.settings.Settings settings,
+            WorkstationLinkSnapshot current) {
+        if ("true".equals(System.getProperty("lifelog.updateCheck.disabled"))) {
+            return;
+        }
+        if (!WorkstationLinkSnapshot.isPaired(settings)
+                || current.state() == WorkstationLinkState.TRANSFERRING) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long ageMs = now - current.updatedAtEpochMs();
+        if (current.updatedAtEpochMs() > 0 && ageMs >= 0 && ageMs < LINK_PROBE_STALE_MS) {
+            return;
+        }
+        SyncTarget target = SyncTarget.resolve(settings.workstation(), null);
+        if (!target.resolved() || !LINK_PROBE_IN_FLIGHT.compareAndSet(false, true)) {
+            return;
+        }
+        String token = settings.preSharedToken();
+        String certSha = settings.workstationCertSha256();
+        new Thread(() -> {
+            try {
+                HttpSyncTransport transport = (certSha != null && !certSha.trim().isEmpty())
+                        ? new HttpSyncTransport(new JdkHttpConnectionOpener(certSha), 3_000, 5_000)
+                        : new HttpSyncTransport(new JdkHttpConnectionOpener(), 3_000, 5_000);
+                ProbeResult result = transport.probe(target, token);
+                WorkstationLinkBus.publish(
+                        WorkstationLinkSnapshot.fromProbe(result, System.currentTimeMillis()));
+            } catch (RuntimeException err) {
+                WorkstationLinkBus.publish(WorkstationLinkSnapshot.offline(
+                        "Invalid TLS/connection config", System.currentTimeMillis()));
+            } finally {
+                LINK_PROBE_IN_FLIGHT.set(false);
+            }
+        }, "lifelog-home-link-probe").start();
+    }
+
     private void maybePromptBatteryOptimization() {
         if (isBatteryOptimizationExempt()) {
             // Already exempt: nothing to ask. Do not consume a prompt that was never shown.
@@ -425,7 +461,7 @@ public final class MainActivity extends Activity {
         if (!gate.shouldShowBatteryPrompt()) {
             return;
         }
-        new AlertDialog.Builder(this)
+        new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
                 .setTitle(R.string.battery_title)
                 .setMessage(R.string.battery_message)
                 .setPositiveButton(R.string.battery_allow, (dialog, which) -> {
