@@ -8,7 +8,8 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
+import androidx.appcompat.app.AlertDialog;
+import com.audio.lifelog.testing.TestDialogs;
 import android.widget.Button;
 import android.widget.CompoundButton;
 
@@ -26,7 +27,6 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
-import org.robolectric.shadows.ShadowAlertDialog;
 
 /**
  * ROBOLECTRIC FRAMEWORK OBSERVATION — JVM only, NOT device evidence. Real widgets in the real
@@ -96,14 +96,13 @@ public class SettingsUpdateUiTest {
         // main looper drained explicitly before the dialog is observable.
         shadowOf(android.os.Looper.getMainLooper()).idle();
 
-        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        AlertDialog dialog = TestDialogs.latest();
         assertNotNull("the manual button reports a result on screen", dialog);
-        CharSequence message = shadowOf(dialog).getMessage();
-        assertNotNull(message);
+        String message = TestDialogs.message(dialog);
         assertTrue("the message reports the verified newer build",
-                message.toString().toLowerCase().contains("verified"));
+                message.toLowerCase().contains("verified"));
         assertTrue("the message names the published version code",
-                message.toString().contains("999"));
+                message.contains("999"));
         org.robolectric.shadows.ShadowActivity.PermissionsRequest permissions =
                 shadowOf(activity).getLastRequestedPermission();
         assertFalse("the check path never requests REQUEST_INSTALL_PACKAGES; it is hard-gated to "
@@ -146,8 +145,8 @@ public class SettingsUpdateUiTest {
         ((Button) second.findViewById(R.id.check_updates_button)).performClick();
         shadowOf(android.os.Looper.getMainLooper()).idle();
 
-        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        AlertDialog dialog = TestDialogs.latest();
         assertNotNull(dialog);
-        assertTrue(shadowOf(dialog).getMessage().toString().contains("999"));
+        assertTrue(TestDialogs.message(dialog).contains("999"));
     }
 }

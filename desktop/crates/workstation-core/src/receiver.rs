@@ -11,17 +11,53 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_PORT: u16 = 8765;
 const MAX_TRANSFER_HISTORY: usize = 200;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConnectionTelemetry {
+    pub active_uploads: usize,
+    pub last_peer_seen_at_ms: Option<u64>,
+    pub last_upload_at_ms: Option<u64>,
+    pub last_upload_session_id: Option<String>,
+}
+
 #[derive(Debug)]
 pub struct ReceiverState {
     pub storage_root: RwLock<PathBuf>,
     pub token: RwLock<String>,
     pub transfers: RwLock<VecDeque<TransferRecord>>,
+    active_uploads: AtomicUsize,
+    last_peer_seen_at_ms: AtomicU64,
+    last_upload: RwLock<Option<(u64, String)>>,
+}
+
+struct ActiveUploadGuard<'a> {
+    counter: &'a AtomicUsize,
+}
+
+impl<'a> ActiveUploadGuard<'a> {
+    fn enter(counter: &'a AtomicUsize) -> Self {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Self { counter }
+    }
+}
+
+impl Drop for ActiveUploadGuard<'_> {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 fn read_recover<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
@@ -38,6 +74,39 @@ impl ReceiverState {
             storage_root: RwLock::new(storage_root),
             token: RwLock::new(token),
             transfers: RwLock::new(VecDeque::new()),
+            active_uploads: AtomicUsize::new(0),
+            last_peer_seen_at_ms: AtomicU64::new(0),
+            last_upload: RwLock::new(None),
+        }
+    }
+
+    pub fn record_peer_seen(&self) {
+        self.last_peer_seen_at_ms
+            .fetch_max(now_epoch_ms(), Ordering::SeqCst);
+    }
+
+    fn record_upload_completed(&self, session_id: &str, timestamp_ms: u64) {
+        let ts = if timestamp_ms > 0 {
+            timestamp_ms
+        } else {
+            now_epoch_ms()
+        };
+        self.last_peer_seen_at_ms.fetch_max(ts, Ordering::SeqCst);
+        *write_recover(&self.last_upload) = Some((ts, session_id.to_string()));
+    }
+
+    pub fn connection_telemetry(&self) -> ConnectionTelemetry {
+        let seen = self.last_peer_seen_at_ms.load(Ordering::SeqCst);
+        let upload = read_recover(&self.last_upload).clone();
+        let (last_upload_at_ms, last_upload_session_id) = match upload {
+            Some((ts, sid)) if ts > 0 => (Some(ts), Some(sid)),
+            _ => (None, None),
+        };
+        ConnectionTelemetry {
+            active_uploads: self.active_uploads.load(Ordering::SeqCst),
+            last_peer_seen_at_ms: (seen > 0).then_some(seen),
+            last_upload_at_ms,
+            last_upload_session_id,
         }
     }
 
@@ -134,6 +203,7 @@ async fn health_handler(
     if !state.validate_token(&headers) {
         return unauthorized();
     }
+    state.record_peer_seen();
     (
         StatusCode::OK,
         Json(HealthResponse {
@@ -153,6 +223,8 @@ async fn upload_handler(
     if !state.validate_token(&headers) {
         return unauthorized();
     }
+    state.record_peer_seen();
+    let _active_upload_guard = ActiveUploadGuard::enter(&state.active_uploads);
 
     let Some(session_id_raw) = headers.get("X-Lifelog-Session-ID") else {
         return json_error(StatusCode::BAD_REQUEST, "Missing X-Lifelog-Session-ID header");
@@ -309,6 +381,9 @@ async fn upload_handler(
         .find(|f| f.filename.ends_with(".json"))
         .map(|f| f.sha256.clone());
 
+    let upload_ts = saved_files.first().map(|f| f.timestamp_ms).unwrap_or(0);
+    state.record_upload_completed(&session_id, upload_ts);
+
     {
         let mut history = write_recover(&state.transfers);
         for rec in &saved_files {
@@ -337,6 +412,7 @@ async fn list_sessions_handler(
     if !state.validate_token(&headers) {
         return unauthorized();
     }
+    state.record_peer_seen();
     let root = read_recover(&state.storage_root).clone();
     match tokio::task::spawn_blocking(move || list_sessions(&root)).await {
         Ok(Ok(sessions)) => (StatusCode::OK, Json(SessionsResponse { sessions })).into_response(),
@@ -359,6 +435,7 @@ async fn download_session_file_handler(
     if !state.validate_token(&headers) {
         return unauthorized();
     }
+    state.record_peer_seen();
     let root = read_recover(&state.storage_root).clone();
     let Some((safe_name, file_path)) = resolve_session_file(&root, &session_id, &filename) else {
         return json_error(StatusCode::NOT_FOUND, "Session file not found");
@@ -607,5 +684,76 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(traversal.status(), 404);
+    }
+
+    #[tokio::test]
+    async fn connection_telemetry_tracks_only_authenticated_peer_activity_and_clears_active_uploads() {
+        let dir = TempDir::new().unwrap();
+        let (base, state) = spawn_test_server(dir.path().to_path_buf(), "secret-token").await;
+        let client = reqwest::Client::new();
+
+        let initial = state.connection_telemetry();
+        assert_eq!(initial.active_uploads, 0);
+        assert_eq!(initial.last_peer_seen_at_ms, None);
+        assert_eq!(initial.last_upload_at_ms, None);
+        assert_eq!(initial.last_upload_session_id, None);
+
+        // Unauthenticated requests must never mark a phone as seen.
+        let unauth = client.get(format!("{base}/health")).send().await.unwrap();
+        assert_eq!(unauth.status(), reqwest::StatusCode::UNAUTHORIZED);
+        assert_eq!(state.connection_telemetry().last_peer_seen_at_ms, None);
+
+        // Authenticated health probe marks peer seen without recording an upload.
+        let health = client
+            .get(format!("{base}/health"))
+            .header("X-Lifelog-Token", "secret-token")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(health.status(), reqwest::StatusCode::OK);
+        let after_health = state.connection_telemetry();
+        assert!(after_health.last_peer_seen_at_ms.is_some());
+        assert_eq!(after_health.last_upload_at_ms, None);
+        assert_eq!(after_health.active_uploads, 0);
+
+        // Failed authenticated upload must not leave active_uploads stuck > 0.
+        let bad_upload = client
+            .post(format!("{base}/api/v1/sessions/upload"))
+            .header("X-Lifelog-Token", "secret-token")
+            .multipart(reqwest::multipart::Form::new().part(
+                "audio",
+                reqwest::multipart::Part::bytes(b"abc".to_vec()).file_name("a.m4a"),
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_upload.status(), reqwest::StatusCode::BAD_REQUEST);
+        assert_eq!(state.connection_telemetry().active_uploads, 0);
+        assert_eq!(state.connection_telemetry().last_upload_at_ms, None);
+
+        // Verified upload records last_upload_at_ms and session id.
+        let audio = b"telemetry-audio".to_vec();
+        let sha = compute_sha256_hex(&audio);
+        let ok_upload = client
+            .post(format!("{base}/api/v1/sessions/upload"))
+            .header("X-Lifelog-Token", "secret-token")
+            .header("X-Lifelog-Session-ID", "sess-telemetry")
+            .header("X-Lifelog-SHA256", &sha)
+            .multipart(reqwest::multipart::Form::new().part(
+                "audio",
+                reqwest::multipart::Part::bytes(audio).file_name("part_001.m4a"),
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok_upload.status(), reqwest::StatusCode::OK);
+        let after_upload = state.connection_telemetry();
+        assert_eq!(after_upload.active_uploads, 0);
+        assert!(after_upload.last_peer_seen_at_ms.is_some());
+        assert!(after_upload.last_upload_at_ms.is_some());
+        assert_eq!(
+            after_upload.last_upload_session_id.as_deref(),
+            Some("sess-telemetry")
+        );
     }
 }

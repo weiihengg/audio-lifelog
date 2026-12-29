@@ -7,7 +7,7 @@ A single-page contract for humans and AI agents. Our standard is **Apple Human I
 - **Deference:** Content wins over chrome. On Desktop, users open straight into **their recordings and notes** — never into a wall of setup controls.
 - **Depth:** Use subtle surface shifts (`#F5F5F7` sidebar vs `#FFFFFF` canvas), crisp `1px` dividers, and native sheets (`⌘,`) instead of nested bordered cards.
 - **Progressive Disclosure:** Configure once in Settings (`⌘,`), inspect technical details only when explicitly expanded (*Connection details*).
-- **Physical Honesty:** The **Glyph Matrix** (`13×13` = 137 LEDs on Phone (4a) Pro; `25×25` = 489 LEDs on Phone (3)) belongs where hardware calm matters: full faceplate on the phone, refined **32px** live status mark in the Desktop sidebar.
+- **Physical Honesty:** The **Glyph Matrix** (`13×13` = 137 LEDs on Phone (4a) Pro; `25×25` = 489 LEDs on Phone (3)) runs exclusively on physical Nothing rear-panel hardware via `glyph/` — never simulated as a noisy LED canvas on the phone screen or Desktop sidebar. Primary screens use calm typography and crisp semantic micro-dots (`--ok`, `--amber`, `--live`, `--ink-3`).
 
 ## 2. Color Tokens (Light Monochrome Baseline)
 | Token | Hex | Purpose |

@@ -53,6 +53,7 @@
 
                 <Spinner
                     android:id="@+id/desk_mode_spinner"
+                    style="@style/Widget.Lifelog.Spinner"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:layout_marginTop="4dp"
@@ -351,6 +352,7 @@
 
                 <Spinner
                     android:id="@+id/weekly_sync_day_spinner"
+                    style="@style/Widget.Lifelog.Spinner"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:layout_marginTop="4dp"
@@ -448,6 +450,7 @@
 
                 <Spinner
                     android:id="@+id/retention_spinner"
+                    style="@style/Widget.Lifelog.Spinner"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:layout_marginTop="4dp"
@@ -498,6 +501,15 @@
                     android:textAllCaps="true"
                     android:textColor="@color/lifelog_ink_secondary"
                     android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/settings_app_version"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:fontFeatureSettings="tnum"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="12sp" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/auto_update_toggle"

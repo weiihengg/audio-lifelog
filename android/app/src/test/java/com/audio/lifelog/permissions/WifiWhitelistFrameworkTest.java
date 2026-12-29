@@ -9,7 +9,8 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
+import androidx.appcompat.app.AlertDialog;
+import com.audio.lifelog.testing.TestDialogs;
 import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
@@ -35,7 +36,6 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
 import org.robolectric.shadows.ShadowActivity;
-import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowWifiInfo;
 
 import java.util.Arrays;
@@ -89,12 +89,12 @@ public class WifiWhitelistFrameworkTest {
 
         assertNull("a rationale must be shown before the OS request",
                 shadowOf(activity).getLastRequestedPermission());
-        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        AlertDialog dialog = TestDialogs.latest();
         assertNotNull("enabling the filter must explain why location is needed", dialog);
         assertTrue(dialog.isShowing());
-        assertEquals(app.getString(R.string.wifi_permission_title), shadowOf(dialog).getTitle());
+        assertEquals(app.getString(R.string.wifi_permission_title), TestDialogs.title(dialog));
         assertEquals(app.getString(R.string.wifi_permission_message),
-                shadowOf(dialog).getMessage().toString());
+                TestDialogs.message(dialog));
         assertFalse("the filter is not enabled until permission is granted",
                 repository.load().wifiFilterEnabled());
     }
@@ -103,7 +103,7 @@ public class WifiWhitelistFrameworkTest {
     public void confirmingExplanation_requestsOnlyFineLocation() {
         Activity activity = enableAndShowRationale();
 
-        click(ShadowAlertDialog.getLatestAlertDialog(), AlertDialog.BUTTON_POSITIVE);
+        click(TestDialogs.latest(), AlertDialog.BUTTON_POSITIVE);
 
         ShadowActivity.PermissionsRequest request = shadowOf(activity).getLastRequestedPermission();
         assertNotNull("confirming the rationale must make exactly one runtime request", request);
@@ -116,7 +116,7 @@ public class WifiWhitelistFrameworkTest {
     public void cancelingExplanation_leavesFilterOff_andRequestsNothing() {
         Activity activity = enableAndShowRationale();
 
-        click(ShadowAlertDialog.getLatestAlertDialog(), AlertDialog.BUTTON_NEGATIVE);
+        click(TestDialogs.latest(), AlertDialog.BUTTON_NEGATIVE);
 
         assertNull("canceling the explanation must not request a permission",
                 shadowOf(activity).getLastRequestedPermission());
@@ -205,9 +205,9 @@ public class WifiWhitelistFrameworkTest {
                 repository.load().allowedSsids().isEmpty());
         assertEquals("", text(activity));
         assertNotNull("the user is told why nothing was added",
-                ShadowAlertDialog.getLatestAlertDialog());
+                TestDialogs.latest());
         assertEquals(app.getString(R.string.wifi_ssid_unavailable_message),
-                shadowOf(ShadowAlertDialog.getLatestAlertDialog()).getMessage().toString());
+                TestDialogs.message(TestDialogs.latest()));
     }
 
     @Test
@@ -239,7 +239,7 @@ public class WifiWhitelistFrameworkTest {
 
     private Activity enableConfirmAndGetRequest() {
         Activity activity = enableAndShowRationale();
-        click(ShadowAlertDialog.getLatestAlertDialog(), AlertDialog.BUTTON_POSITIVE);
+        click(TestDialogs.latest(), AlertDialog.BUTTON_POSITIVE);
         assertNotNull(shadowOf(activity).getLastRequestedPermission());
         return activity;
     }

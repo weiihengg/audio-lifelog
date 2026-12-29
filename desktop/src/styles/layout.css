@@ -119,15 +119,6 @@
   background: var(--hover);
 }
 
-.glyph-mini-canvas {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--canvas);
-  border: 1px solid var(--line-strong);
-  flex-shrink: 0;
-}
-
 .sidebar-status-copy {
   display: flex;
   flex-direction: column;
@@ -145,6 +136,7 @@
 
 .sidebar-status-sub {
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-2);
   white-space: nowrap;
   overflow: hidden;

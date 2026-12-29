@@ -12,7 +12,8 @@ import static org.robolectric.Shadows.shadowOf;
 import android.Manifest;
 import android.app.Activity;
 import android.app.Application;
-import android.app.AlertDialog;
+import androidx.appcompat.app.AlertDialog;
+import com.audio.lifelog.testing.TestDialogs;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Looper;
@@ -27,7 +28,6 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
-import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowActivity;
 
 /**
@@ -57,10 +57,10 @@ public class OnboardingDialogTest {
 
     private AlertDialog launchAndGetDialog() {
         Activity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
-        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        AlertDialog dialog = TestDialogs.latest();
         assertNotNull("first-run onboarding must show a dialog", dialog);
         assertTrue(dialog.isShowing());
-        assertEquals(app.getString(R.string.battery_title), shadowOf(dialog).getTitle());
+        assertEquals(app.getString(R.string.battery_title), TestDialogs.title(dialog));
         return dialog;
     }
 
@@ -109,7 +109,7 @@ public class OnboardingDialogTest {
         assertTrue("Allow must consume the one-time prompt",
                 onboardingPrefs().getBoolean(KEY_BATTERY_PROMPT_SHOWN, false));
         Robolectric.buildActivity(MainActivity.class).setup();
-        AlertDialog latest = ShadowAlertDialog.getLatestAlertDialog();
+        AlertDialog latest = TestDialogs.latest();
         assertTrue("accepted prompt must not reappear", latest == null || !latest.isShowing());
     }
 
@@ -120,7 +120,7 @@ public class OnboardingDialogTest {
 
         Robolectric.buildActivity(MainActivity.class).setup();
 
-        AlertDialog latest = ShadowAlertDialog.getLatestAlertDialog();
+        AlertDialog latest = TestDialogs.latest();
         assertTrue("an already-exempt device must not be prompted",
                 latest == null || !latest.isShowing());
         assertFalse("consume only a prompt that was actually shown",
@@ -130,7 +130,7 @@ public class OnboardingDialogTest {
     @Test
     public void declinesInSettings_onResult_reOffersPromptOnNextLaunch() {
         Activity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
-        AlertDialog first = ShadowAlertDialog.getLatestAlertDialog();
+        AlertDialog first = TestDialogs.latest();
         assertNotNull(first);
 
         click(first, AlertDialog.BUTTON_POSITIVE);

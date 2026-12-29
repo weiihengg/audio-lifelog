@@ -7,6 +7,7 @@ import { mountSidebar } from "./views/sidebar.js";
 
 const store = createStore();
 let pollingBusy = false;
+let lastReceiverError = "";
 
 async function refreshAll() {
   try {
@@ -15,11 +16,12 @@ async function refreshAll() {
       ipc.getLlmConfig(),
       ipc.getSessions(),
     ]);
+    lastReceiverError = status?.receiver_error || "";
     store.setState({
       status,
       llmConfig,
       sessions,
-      globalError: status.receiver_error || "",
+      globalError: lastReceiverError,
     });
   } catch (err) {
     store.setState({ globalError: `Could not connect to workstation service: ${err}` });
@@ -30,8 +32,22 @@ async function refreshSessionsOnly() {
   if (pollingBusy) return;
   pollingBusy = true;
   try {
-    const sessions = await ipc.getSessions();
-    store.setState({ sessions });
+    const [status, sessions] = await Promise.all([
+      ipc.getStatus(),
+      ipc.getSessions(),
+    ]);
+    const patch = { status, sessions };
+    const nextReceiverError = status?.receiver_error || "";
+    if (nextReceiverError) {
+      lastReceiverError = nextReceiverError;
+      patch.globalError = nextReceiverError;
+    } else if (lastReceiverError) {
+      if (store.getState().globalError === lastReceiverError) {
+        patch.globalError = "";
+      }
+      lastReceiverError = "";
+    }
+    store.setState(patch);
   } catch (err) {
     store.setState({ globalError: `Could not refresh recordings: ${err}` });
   } finally {

@@ -43,6 +43,10 @@ pub struct WorkstationStatus {
     pub addresses: Vec<NetworkAddress>,
     pub version: String,
     pub receiver_error: Option<String>,
+    pub active_uploads: usize,
+    pub last_peer_seen_at_ms: Option<u64>,
+    pub last_upload_at_ms: Option<u64>,
+    pub last_upload_session_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -125,6 +129,7 @@ fn inherit_api_key_if_same_origin(
 
 #[tauri::command]
 fn get_status(state: State<'_, AppState>) -> Result<WorkstationStatus, String> {
+    let telemetry = state.receiver.connection_telemetry();
     Ok(WorkstationStatus {
         port: state.port,
         storage_root: read_lock(&state.receiver.storage_root, "storage_root")?
@@ -135,6 +140,10 @@ fn get_status(state: State<'_, AppState>) -> Result<WorkstationStatus, String> {
         addresses: detect_addresses(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         receiver_error: read_lock(&state.receiver_error, "receiver_error")?.clone(),
+        active_uploads: telemetry.active_uploads,
+        last_peer_seen_at_ms: telemetry.last_peer_seen_at_ms,
+        last_upload_at_ms: telemetry.last_upload_at_ms,
+        last_upload_session_id: telemetry.last_upload_session_id,
     })
 }
 

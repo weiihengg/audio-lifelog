@@ -11,6 +11,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.view.View;
+import android.widget.TextView;
 
 import com.audio.lifelog.R;
 import com.audio.lifelog.debounce.State;
@@ -18,6 +19,8 @@ import com.audio.lifelog.glyph.LifelogGlyphToyService;
 import com.audio.lifelog.integration.LifelogStatusBus;
 import com.audio.lifelog.integration.LifelogStatusSnapshot;
 import com.audio.lifelog.settings.DeskTriggerMode;
+import com.audio.lifelog.sync.WorkstationLinkBus;
+import com.audio.lifelog.sync.WorkstationLinkSnapshot;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -30,8 +33,9 @@ import org.robolectric.annotation.ConscryptMode;
 import java.util.List;
 
 /**
- * UI/UX QA gate tests for MainActivity accessibility, plain-English live summaries,
- * true microphone-state honesty, and Nothing Glyph Toy manifest wiring.
+ * UI/UX QA gate tests for MainActivity accessibility, calm typographic status without simulated
+ * on-screen LED matrices (#112), live workstation link indicator (#114), and Nothing Glyph Toy
+ * manifest wiring.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
@@ -39,20 +43,24 @@ import java.util.List;
 public class MainActivityUiQaTest {
 
     @Test
-    public void stateDiscAndGlyphBar_announceTrueMicrophoneStateToTalkBack() {
+    public void typographicStatusAndWorkstationLink_announceLiveStateToTalkBack() {
         LifelogStatusBus.publish(LifelogStatusSnapshot.disarmed(DeskTriggerMode.FACE_UP_OR_DOWN));
+        WorkstationLinkBus.resetForTest();
+
         MainActivity activity = Robolectric.buildActivity(MainActivity.class)
                 .create().start().resume().get();
 
-        View disc = activity.findViewById(R.id.state_disc);
-        View matrix = activity.findViewById(R.id.glyph_matrix);
-        View bar = activity.findViewById(R.id.glyph_bar);
+        View statusDot = activity.findViewById(R.id.status_dot);
+        TextView statusText = activity.findViewById(R.id.status_text);
+        TextView modeCaption = activity.findViewById(R.id.mode_caption);
+        View linkRow = activity.findViewById(R.id.workstation_link_row);
+        TextView linkText = activity.findViewById(R.id.workstation_link_text);
 
-        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, matrix.getImportantForAccessibility());
-        assertNotNull(disc.getContentDescription());
-        assertTrue(disc.getContentDescription().toString().toLowerCase().contains("disarm"));
-        assertNotNull(bar.getContentDescription());
-        assertFalse(bar.getContentDescription().toString().isEmpty());
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, statusDot.getImportantForAccessibility());
+        assertNotNull(linkRow);
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, linkText.getAccessibilityLiveRegion());
+        assertTrue(statusText.getText().toString().toLowerCase().contains("disarm"));
+        assertTrue(linkText.getText().toString().toLowerCase().contains("not paired"));
 
         LifelogStatusBus.publish(new LifelogStatusSnapshot(
                 State.RECORDING,
@@ -61,21 +69,21 @@ public class MainActivityUiQaTest {
                 false, false,
                 "Face-down", true,
                 true, 3.0, 3.0));
-        assertTrue(disc.getContentDescription().toString().toLowerCase().contains("record"));
-        String recordingBarDesc = bar.getContentDescription().toString().toLowerCase();
-        assertTrue(recordingBarDesc.contains("mic"));
+        assertTrue(statusText.getText().toString().toLowerCase().contains("record"));
+        assertTrue(modeCaption.getText().toString().toLowerCase().contains("capturing"));
 
-        LifelogStatusBus.publish(new LifelogStatusSnapshot(
-                State.SUSPENDED,
-                DeskTriggerMode.FACE_UP_OR_DOWN,
-                false, true,
-                false, false,
-                "Face-up", false,
-                true, 0.0, 3.0));
-        assertTrue(disc.getContentDescription().toString().toLowerCase().contains("suspend"));
+        WorkstationLinkBus.publish(WorkstationLinkSnapshot.transferring(1000L));
+        assertTrue(linkText.getText().toString().toLowerCase().contains("syncing"));
 
-        // Restore clean disarmed state for subsequent tests.
+        WorkstationLinkBus.publish(WorkstationLinkSnapshot.connected("v0.0.10 · 11 ms", 2000L));
+        assertTrue(linkText.getText().toString().toLowerCase().contains("connected"));
+
+        WorkstationLinkBus.publish(WorkstationLinkSnapshot.offline("timeout", 3000L));
+        assertTrue(linkText.getText().toString().toLowerCase().contains("offline"));
+
+        // Restore clean state for subsequent tests.
         LifelogStatusBus.publish(LifelogStatusSnapshot.disarmed(DeskTriggerMode.FACE_UP_OR_DOWN));
+        WorkstationLinkBus.resetForTest();
     }
 
     @Test

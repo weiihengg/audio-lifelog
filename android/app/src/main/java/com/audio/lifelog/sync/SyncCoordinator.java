@@ -69,6 +69,7 @@ public final class SyncCoordinator {
                 audioDigest, metadataDigest);
 
         for (int attempt = 1; attempt <= retryPolicy.maxAttempts(); attempt++) {
+            WorkstationLinkBus.publish(WorkstationLinkSnapshot.transferring(now));
             try {
                 UploadResponse response = transport.upload(request);
                 int statusCode = response.statusCode();
@@ -95,6 +96,7 @@ public final class SyncCoordinator {
                     return fail(job, "METADATA_DIGEST_MISMATCH", now);
                 }
                 store.put(SyncRecord.synced(job.sessionId(), job.partNumber(), audioDigest, now));
+                WorkstationLinkBus.publish(WorkstationLinkSnapshot.connected("Synced just now", now));
                 return SyncStatus.SYNCED;
             } catch (TransportTimeoutException e) {
                 if (attempt < retryPolicy.maxAttempts()) {
@@ -131,6 +133,11 @@ public final class SyncCoordinator {
             return SyncStatus.SYNCED;
         }
         store.put(SyncRecord.failed(job.sessionId(), job.partNumber(), detail, now));
+        if ("ADDRESS_UNRESOLVED".equals(detail) || "TOKEN_NOT_CONFIGURED".equals(detail)) {
+            WorkstationLinkBus.publish(WorkstationLinkSnapshot.unpaired());
+        } else {
+            WorkstationLinkBus.publish(WorkstationLinkSnapshot.offline(detail, now));
+        }
         return SyncStatus.FAILED;
     }
 }
