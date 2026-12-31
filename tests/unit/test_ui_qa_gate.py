@@ -149,6 +149,35 @@ class UiQaGateTest(unittest.TestCase):
         ):
             self.assertIn(marker, html, f"index.html missing semantic landmark {marker}")
 
+    def test_desktop_phone_connection_visual_contract(self) -> None:
+        all_css = "\n".join(p.read_text(encoding="utf-8") for p in (TOKENS_CSS, LAYOUT_CSS, COMPONENTS_CSS))
+        for marker in (
+            '.sidebar-status[data-connection-state="connected"]',
+            '.sidebar-status[data-connection-state="transferring"]',
+            '.sidebar-status[data-connection-state="waiting"]',
+            '.sidebar-status[data-connection-state="offline"]',
+            '.sidebar-status[data-connection-state="error"]',
+            ".connection-glyph.is-solid-ring",
+            ".connection-glyph.is-pulse-ring",
+            ".connection-glyph.is-dashed-ring",
+            ".connection-glyph.is-slashed-ring",
+            ".connection-glyph.is-alert-mark",
+            ".connection-glyph.is-local-square",
+            ".sidebar-status.is-pulsing .connection-glyph.is-pulse-ring::after",
+        ):
+            self.assertIn(marker, all_css, f"Desktop CSS missing connection visual selector {marker}")
+
+        tokens = _parse_hex_tokens(TOKENS_CSS.read_text(encoding="utf-8"))
+        for bg_key in ("--surface", "--live-bg"):
+            self.assertIn(bg_key, tokens)
+            ratio = _contrast_ratio(
+                tokens["--live" if bg_key == "--live-bg" else "--ink-2"], tokens[bg_key]
+            )
+            self.assertGreaterEqual(ratio, 4.5, f"Contrast on {bg_key} is {ratio:.2f}:1 (< 4.5:1)")
+
+        checklist = QA_CHECKLIST_MD.read_text(encoding="utf-8")
+        self.assertIn("UX-CON-01", checklist)
+
     def test_desktop_audio_playback_csp_and_a11y_contract(self) -> None:
         tauri_conf = TAURI_CONF_JSON.read_text(encoding="utf-8")
         self.assertIn(
