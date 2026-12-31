@@ -98,22 +98,31 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     addrSelect.className = "select";
     const hasReal = status.addresses?.length > 0;
     const addrs = hasReal ? status.addresses : [{ kind: "this computer only", ip: "127.0.0.1" }];
+    const describeKind = (kind) => {
+      if (kind === "tailscale") return "Tailscale — works anywhere";
+      if (kind === "lan") return "Local Wi-Fi";
+      return kind;
+    };
     for (const a of addrs) {
       const opt = document.createElement("option");
       opt.value = a.ip;
-      opt.textContent = `${a.ip} (${a.kind})`;
+      opt.textContent = `${a.ip} (${describeKind(a.kind)})`;
       addrSelect.appendChild(opt);
     }
 
-    const drawQr = () => {
+    const buildPayload = () => {
       const host = addrSelect.value || "127.0.0.1";
       const fmt = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
-      const payload = JSON.stringify({
+      return JSON.stringify({
         url: `https://${fmt}:${status.port}`,
         token: status.token,
         cert_sha256: status.cert_sha256,
       });
-      QRCode.toCanvas(canvas, payload, { width: 160, margin: 1 }).catch(() => {});
+    };
+    const drawQr = () => {
+      QRCode.toCanvas(canvas, buildPayload(), { width: 160, margin: 1 }).catch((err) => {
+        store.setState({ globalError: `Could not render pairing QR code: ${err}` });
+      });
     };
     addrSelect.addEventListener("change", drawQr);
     drawQr();
@@ -182,7 +191,22 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
         store.setState({ globalError: `Could not reset pairing key: ${err}` });
       }
     });
-    kInline.append(kVal, copyBtn, resetBtn);
+    const copyJsonBtn = document.createElement("button");
+    copyJsonBtn.type = "button";
+    copyJsonBtn.className = "btn";
+    copyJsonBtn.textContent = "Copy Setup Code";
+    let copyJsonTimer = 0;
+    copyJsonBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(buildPayload());
+        copyJsonBtn.textContent = "Copied";
+        clearTimeout(copyJsonTimer);
+        copyJsonTimer = setTimeout(() => { copyJsonBtn.textContent = "Copy Setup Code"; }, 1400);
+      } catch (err) {
+        store.setState({ globalError: `Could not copy setup code: ${err}` });
+      }
+    });
+    kInline.append(kVal, copyBtn, copyJsonBtn, resetBtn);
     keyRow.append(kLabel, kInline);
 
     const fp = document.createElement("p");

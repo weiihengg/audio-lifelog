@@ -677,9 +677,17 @@ public final class SettingsActivity extends Activity {
         if (requestCode == LaunchUpdateCheck.REQUEST_INSTALL) {
             LaunchUpdateCheck.reportInstallResult(resultCode);
         } else if (requestCode == REQUEST_QR_SCAN && resultCode == RESULT_OK && data != null) {
-            String scanned = data.getStringExtra("SCAN_RESULT");
-            if (scanned != null) {
-                applyPairingPayload(scanned);
+            if (data.getBooleanExtra(QrScannerActivity.EXTRA_FALLBACK_PASTE, false)) {
+                String reason = data.getStringExtra(QrScannerActivity.EXTRA_FALLBACK_REASON);
+                showPairingJsonPasteDialog(reason);
+                return;
+            }
+            String scanned = data.getStringExtra(QrScannerActivity.EXTRA_QR_PAYLOAD);
+            if (scanned != null && applyPairingPayload(scanned)) {
+                if (haptics != null) {
+                    haptics.performGlyphLockIn();
+                }
+                onTestConnection();
             }
         }
     }
@@ -688,21 +696,35 @@ public final class SettingsActivity extends Activity {
         if (haptics != null) {
             haptics.performClick();
         }
-        Intent scanIntent = new Intent("com.google.zxing.client.android.SCAN");
-        scanIntent.putExtra("SCAN_MODE", "QR_CODE_MODE");
-        if (scanIntent.resolveActivity(getPackageManager()) != null) {
-            startActivityForResult(scanIntent, REQUEST_QR_SCAN);
-            return;
-        }
+        // Always use the built-in offline scanner; never delegate pairing to an untrusted
+        // third-party scanner intent.
+        Intent scanIntent = new Intent(this, QrScannerActivity.class);
+        startActivityForResult(scanIntent, REQUEST_QR_SCAN);
+    }
+
+    private void showPairingJsonPasteDialog(String message) {
         EditText input = new EditText(this);
         input.setHint(R.string.settings_pairing_qr_paste_hint);
-        new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
-                .setTitle(R.string.settings_pairing_qr_paste_title)
-                .setView(input)
-                .setPositiveButton(android.R.string.ok,
-                        (dialog, which) -> applyPairingPayload(input.getText().toString()))
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+        int padH = Math.round(24 * getResources().getDisplayMetrics().density);
+        int padV = Math.round(8 * getResources().getDisplayMetrics().density);
+        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
+        container.setPadding(padH, padV, padH, 0);
+        container.addView(input);
+        MaterialAlertDialogBuilder builder =
+                new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
+                        .setTitle(R.string.settings_pairing_qr_paste_title)
+                        .setView(container)
+                        .setPositiveButton(android.R.string.ok,
+                                (dialog, which) -> {
+                                    if (applyPairingPayload(input.getText().toString())) {
+                                        onTestConnection();
+                                    }
+                                })
+                        .setNegativeButton(android.R.string.cancel, null);
+        if (message != null && !message.trim().isEmpty()) {
+            builder.setMessage(message.trim());
+        }
+        builder.show();
     }
 
     boolean applyPairingPayload(String rawJson) {

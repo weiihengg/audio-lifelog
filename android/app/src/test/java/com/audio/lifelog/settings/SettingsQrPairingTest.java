@@ -90,4 +90,16 @@ public class SettingsQrPairingTest {
         assertEquals("https", afterEdit.workstation().scheme());
         assertEquals(9000, afterEdit.workstation().port());
     }
+
+    @Test
+    public void tappingScanPairingQrLaunchesBuiltInScannerNotExternalIntent() {
+        SettingsActivity activity = Robolectric.buildActivity(SettingsActivity.class)
+                .create().start().resume().get();
+
+        activity.findViewById(R.id.scan_pairing_qr_button).performClick();
+
+        android.content.Intent started =
+                org.robolectric.Shadows.shadowOf(activity).getNextStartedActivity();
+        assertEquals(QrScannerActivity.class.getName(), started.getComponent().getClassName());
+    }
 }

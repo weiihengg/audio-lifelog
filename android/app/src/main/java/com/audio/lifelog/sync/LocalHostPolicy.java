@@ -94,6 +94,9 @@ public final class LocalHostPolicy {
             if (part.isEmpty() || part.length() > 3) {
                 return false;
             }
+            if (part.length() > 1 && part.charAt(0) == '0') {
+                return false;
+            }
             for (int i = 0; i < part.length(); i++) {
                 char c = part.charAt(i);
                 if (c < '0' || c > '9') {
