@@ -420,4 +420,137 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       restore();
     }
   });
+
+  it("settings updates tab installs in place via Update & Restart and only offers manual link after failure", async () => {
+    const calls = [];
+    let shouldFailInstall = false;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => [
+        {
+          tag_name: "v0.0.99-beta.1",
+          draft: false,
+          prerelease: true,
+          html_url: "https://github.com/weiihengg/audio-lifelog/releases/tag/v0.0.99-beta.1",
+          assets: [
+            {
+              name: "Audio-Lifelog_0.0.99-beta.1_aarch64.dmg",
+              browser_download_url:
+                "https://github.com/weiihengg/audio-lifelog/releases/download/v0.0.99-beta.1/Audio-Lifelog_0.0.99-beta.1_aarch64.dmg",
+              digest: `sha256:${"b".repeat(64)}`,
+            },
+          ],
+        },
+      ],
+    });
+    const restore = installFakeDom({
+      onInvoke: async (cmd, args) => {
+        calls.push({ cmd, args });
+        if (cmd === "install_desktop_update") {
+          if (shouldFailInstall) throw new Error("Disk full");
+          return {
+            status: "restarting",
+            mode: "direct-dmg",
+            message: "Installing update in place and restarting automatically…",
+          };
+        }
+        return null;
+      },
+    });
+    try {
+      const { mountSettingsModal } = await import("../src/views/settings_modal.js");
+      const store = createStore({ status: sampleStatus, updateChannel: "beta" });
+
+      // Happy path: calls install_desktop_update, never open_external_url
+      const dialog = new FakeElement("dialog");
+      const modal = mountSettingsModal(dialog, store, { onRefreshAll: async () => {} });
+      modal.open("updates");
+
+      const checkBtn = dialog.querySelectorAll("button").find((b) => b.textContent === "Check for Updates");
+      await checkBtn.click();
+
+      const installBtn = dialog.querySelectorAll("button").find((b) => b.textContent === "Update & Restart");
+      assert.ok(installBtn, "primary update action must be Update & Restart, never Download Update");
+      assert.equal(
+        dialog.querySelectorAll("button").find((b) => b.textContent === "Open release page"),
+        undefined,
+        "manual release page link must stay hidden before any failure"
+      );
+
+      await installBtn.click();
+      assert.equal(calls.filter((c) => c.cmd === "install_desktop_update").length, 1);
+      assert.equal(calls.filter((c) => c.cmd === "open_external_url").length, 0);
+      assert.match(dialog.querySelector('[role="status"]').textContent, /restarting automatically/i);
+
+      // Failure path: surfaces error and reveals secondary manual recovery button
+      shouldFailInstall = true;
+      const dialog2 = new FakeElement("dialog");
+      const modal2 = mountSettingsModal(dialog2, store, { onRefreshAll: async () => {} });
+      modal2.open("updates");
+      const checkBtn2 = dialog2.querySelectorAll("button").find((b) => b.textContent === "Check for Updates");
+      await checkBtn2.click();
+      const retryBtn = dialog2.querySelectorAll("button").find((b) => b.textContent === "Update & Restart");
+      assert.ok(retryBtn);
+      await retryBtn.click();
+      assert.match(dialog2.querySelector('[role="status"]').textContent, /Automatic update failed:.*Disk full/i);
+      const fallbackBtn = dialog2.querySelectorAll("button").find((b) => b.textContent === "Open release page");
+      assert.ok(fallbackBtn, "manual recovery button appears only after automatic update fails");
+    } finally {
+      globalThis.fetch = origFetch;
+      restore();
+    }
+  });
+
+  it("settings updates tab disables controls while checking and installing so concurrent actions cannot race", async () => {
+    let resolveCheck;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = () =>
+      new Promise((resolve) => {
+        resolveCheck = resolve;
+      });
+    const restore = installFakeDom();
+    try {
+      const { mountSettingsModal } = await import("../src/views/settings_modal.js");
+      const store = createStore({ status: sampleStatus, updateChannel: "stable" });
+      const dialog = new FakeElement("dialog");
+      const modal = mountSettingsModal(dialog, store, { onRefreshAll: async () => {} });
+      modal.open("updates");
+
+      const checkBtn = dialog.querySelectorAll("button").find((b) => b.textContent === "Check for Updates");
+      const pendingClick = checkBtn.click();
+
+      // After re-render while fetch is in flight, both check and channel buttons must stay disabled.
+      const renderedCheckBtn = dialog.querySelectorAll("button").find((b) => b.textContent === "Checking…");
+      assert.ok(renderedCheckBtn, "check button must show Checking… while request is in flight");
+      assert.equal(renderedCheckBtn.disabled, true, "check button must remain disabled while checking");
+      const channelBtns = dialog
+        .querySelectorAll(".seg-btn")
+        .filter((b) => b.textContent === "Stable" || b.textContent === "Beta");
+      assert.equal(channelBtns.length, 2);
+      assert.equal(channelBtns.every((b) => b.disabled), true, "channel buttons must be disabled while checking");
+
+      resolveCheck({
+        ok: true,
+        status: 200,
+        json: async () => [],
+      });
+      await pendingClick;
+
+      const settledCheckBtn = dialog.querySelectorAll("button").find((b) => b.textContent === "Check for Updates");
+      assert.equal(settledCheckBtn.disabled, false, "check button re-enables once check completes");
+      assert.equal(
+        dialog
+          .querySelectorAll(".seg-btn")
+          .filter((b) => b.textContent === "Stable" || b.textContent === "Beta")
+          .every((b) => !b.disabled),
+        true,
+        "channel buttons re-enable once check completes"
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+      restore();
+    }
+  });
 });

@@ -17,7 +17,7 @@ Desktop and Android ship from **one unified release line** (`.github/workflows/r
 - **Build Matrix (`build-desktop`):**
   - `macos-latest` (`--target aarch64-apple-darwin`, `--bundles dmg`) -> produces `.dmg`
   - `windows-latest` (`--target x86_64-pc-windows-msvc`, `--bundles nsis`) -> produces `.exe`
-- **Unsigned First:** `createUpdaterArtifacts` is `false` in `desktop/src-tauri/tauri.conf.json`. The Tauri updater plugin stays registered but is not used for delivery (the app checks GitHub itself in `desktop/src/updater.js`), so no `TAURI_SIGNING_PRIVATE_KEY` or OS code-signing secrets are required.
+- **Unsigned First:** `createUpdaterArtifacts` is `false` in `desktop/src-tauri/tauri.conf.json`. The unused `tauri-plugin-updater` plugin is removed per ADR 0012; updates are handled by the app's own self-updater (`desktop/src/updater.js` + `workstation-core::updater`), so no `TAURI_SIGNING_PRIVATE_KEY` or OS code-signing secrets are required.
 - **Version Injection:** `release/set_version.py` writes the tag version into `tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`; Gradle receives `-PlifelogVersionName`/`-PlifelogVersionCode`. No version is hard-coded or committed.
 - **Publish:** one `softprops/action-gh-release` step attaches all artifacts, writes a `git-cliff` body with a platform download table, and sets `make_latest: true`.
 
@@ -31,13 +31,15 @@ Desktop and Android ship from **one unified release line** (`.github/workflows/r
 - **Trust & Clarity (`desktop/index.html`):**
   - Display the privacy Trust Badge: `Sandboxed · Local Ingestion Only · Zero Cloud Telemetry`.
   - Use OS-neutral folder action label (`Open Folder` instead of `Reveal in Finder`).
-  - Provide an inline update status indicator and action button in the header (`Check Updates` -> `Up to date` / `Download v0.0.42`).
+  - Provide update controls inside **Settings → Updates & Privacy** (`Check for Updates` -> `Up to date` / `Update & Restart`).
 
-### 2.3 In-App GitHub Release Updater (`desktop/src/updater.js`)
-- Queries `https://api.github.com/repos/weiihengg/audio-lifelog/releases?per_page=20`.
-- Filters to published (non-draft, non-prerelease) releases with unified `v*` tags.
-- Compares numeric version segments against the running app version from `get_status`.
-- Selects the `.dmg` asset on macOS or `.exe` asset on Windows and triggers download/open when the user clicks **Download Update**.
+### 2.3 In-App GitHub Release Self-Updater (`desktop/src/updater.js` + `workstation-core::updater`)
+- Queries `https://api.github.com/repos/weiihengg/audio-lifelog/releases?per_page=50`.
+- Filters to published (non-draft; prereleases included only on the `beta` channel) releases with unified `v*` tags.
+- Compares SemVer segments (including `-beta.N` prerelease ordering) against the running app version from `get_status`.
+- Selects the `.dmg` (macOS), `.exe` (Windows), or `.AppImage` (Linux) asset and extracts `asset.digest` (`sha256:...`) when GitHub publishes it.
+- Clicking **Update & Restart** invokes the `install_desktop_update` Tauri IPC command — it does **not** open the browser to download a `.dmg`. Rust validates the official GitHub Releases URL (and optional SHA-256 checksum), stages the installer in a temp directory, spawns a detached platform helper, and exits cleanly so the helper can upgrade in place (Homebrew cask upgrade when managed on the same channel, or silent `.dmg` mount + atomic `.app` swap + automatic `xattr -cr` on macOS; silent NSIS `/S` on Windows; atomic `$APPIMAGE` swap on Linux), clean up temp files, and relaunch.
+- A secondary **Open release page** button appears only if automatic installation fails or no matching OS installer is attached to the release.
 
 ---
 

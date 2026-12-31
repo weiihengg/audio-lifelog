@@ -37,10 +37,18 @@ macOS `.dmg` and Windows `.exe` installers. That created three problems:
    - Homebrew casks live in `Casks/` inside this repository (`audio-lifelog.rb` for
      Stable, `audio-lifelog@beta.rb` for Beta) and reference each GitHub Release's
      `.dmg` with its verified SHA-256 checksum.
-   - Desktop UI provides a Stable / Beta channel switcher and Update button. Updating
-     via Homebrew invokes a **detached helper** that waits for the running app to quit
-     before running `/opt/homebrew/bin/brew upgrade --cask` and relaunching; if
-     Homebrew is absent, it falls back to opening the downloaded `.dmg`.
+   - Desktop UI provides a Stable / Beta channel switcher and an **Update & Restart**
+     button that performs an **in-place self-update** (never opening a browser `.dmg`
+     download as the primary update action, and never asking users to manually drag
+     to `/Applications` or run `xattr`). After downloading and verifying the release
+     asset into a temp staging directory, a **detached helper** waits for the running
+     PID to exit before replacing the app and relaunching:
+     - **macOS (Homebrew-managed, same channel):** runs `/opt/homebrew/bin/brew upgrade --cask <cask>` and relaunches (`open -n`).
+     - **macOS (direct install or channel switch):** silently mounts the `.dmg` (`hdiutil attach -nobrowse -readonly`), atomically swaps the `.app` bundle with backup rollback, runs `/usr/bin/xattr -cr` automatically, detaches/cleans up, and relaunches (`open -n`).
+     - **Windows:** runs the NSIS installer silently (`/S`), cleans up, and relaunches.
+     - **Linux:** atomically replaces `$APPIMAGE`, cleans up, and relaunches.
+     - A manual **Open release page** link is shown **only** as a secondary recovery
+       control if the automatic update fails or no OS asset is published.
 3. **Lightweight `verify_audio.py` packaging (no embedded runtime).**
    - Only `backend/verify_audio.py` is bundled via `tauri.conf.json`
      `bundle.resources` and resolved through `app.path().resource_dir()`.
