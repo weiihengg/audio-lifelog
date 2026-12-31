@@ -16,11 +16,14 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
   let activeTab = "phone";
   let rotateArmedUntil = 0;
   let clearKeyPending = false;
+  let clearMemKeyPending = false;
   let pendingUpdateUrl = null;
   let updateMsg = "";
   let updateTone = "";
   let probeMsg = "";
   let probeTone = "";
+  let memProbeMsg = "";
+  let memProbeTone = "";
   let discoveredModels = [];
 
   const header = document.createElement("div");
@@ -33,6 +36,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     { id: "phone", label: "Phone & Sync" },
     { id: "transcription", label: "Transcription" },
     { id: "ai", label: "AI Notes" },
+    { id: "memory", label: "Memory" },
     { id: "updates", label: "Updates & Privacy" },
   ];
   const tabBtns = new Map();
@@ -483,6 +487,198 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     body.replaceChildren(presetRow, mRow, autoRow, adv, btnRow, feedback);
   }
 
+  function renderMemoryTab(state) {
+    const cfg = state.hindsightConfig ?? {
+      enabled: false,
+      base_url: "http://127.0.0.1:8888",
+      bank_id: "lifelog",
+      has_api_key: false,
+      auto_retain: false,
+      include_transcript: true,
+      include_summary: true,
+      timeout_secs: 30,
+    };
+    const savedOrigin = extractOrigin(cfg.base_url);
+
+    const makeSwitch = (labelText, checked, id) => {
+      const row = document.createElement("label");
+      row.className = "setting-inline";
+      row.setAttribute("for", id);
+      const copy = document.createElement("span");
+      copy.className = "setting-label";
+      copy.textContent = labelText;
+      const input = document.createElement("input");
+      input.id = id;
+      input.type = "checkbox";
+      input.className = "switch-input";
+      input.checked = Boolean(checked);
+      row.append(copy, input);
+      return { row, input };
+    };
+
+    const enabledCtrl = makeSwitch("Enable long-term memory sync", cfg.enabled, "settings-mem-enabled");
+    const autoCtrl = makeSwitch(
+      "Automatically index new recordings",
+      cfg.auto_retain,
+      "settings-mem-auto"
+    );
+    const txCtrl = makeSwitch("Include transcript", cfg.include_transcript, "settings-mem-transcript");
+    const sumCtrl = makeSwitch("Include notes (summary)", cfg.include_summary, "settings-mem-summary");
+
+    const urlRow = document.createElement("div");
+    urlRow.className = "setting-row";
+    const uLbl = document.createElement("label");
+    uLbl.className = "setting-label";
+    uLbl.setAttribute("for", "settings-mem-url");
+    uLbl.textContent = "Server address";
+    const urlInput = document.createElement("input");
+    urlInput.id = "settings-mem-url";
+    urlInput.type = "url";
+    urlInput.className = "input mono";
+    urlInput.value = cfg.base_url;
+    urlInput.placeholder = "http://127.0.0.1:8888";
+    const uHint = document.createElement("p");
+    uHint.className = "setting-hint";
+    uHint.textContent = "Use http:// on localhost or Tailscale, or https:// for remote servers.";
+    urlRow.append(uLbl, urlInput, uHint);
+
+    const bankRow = document.createElement("div");
+    bankRow.className = "setting-row";
+    const bLbl = document.createElement("label");
+    bLbl.className = "setting-label";
+    bLbl.setAttribute("for", "settings-mem-bank");
+    bLbl.textContent = "Memory bank";
+    const bankInput = document.createElement("input");
+    bankInput.id = "settings-mem-bank";
+    bankInput.type = "text";
+    bankInput.className = "input";
+    bankInput.value = cfg.bank_id;
+    bankInput.placeholder = "lifelog";
+    bankRow.append(bLbl, bankInput);
+
+    const keyRow = document.createElement("div");
+    keyRow.className = "setting-row";
+    const kLbl = document.createElement("label");
+    kLbl.className = "setting-label";
+    kLbl.setAttribute("for", "settings-mem-key");
+    kLbl.textContent = "API key (optional)";
+    const keyInput = document.createElement("input");
+    keyInput.id = "settings-mem-key";
+    keyInput.type = "password";
+    keyInput.className = "input";
+    keyInput.style.flex = "1";
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "btn";
+    clearBtn.textContent = "Clear Key";
+    const updateKeyHint = () => {
+      const same = savedOrigin && extractOrigin(urlInput.value) === savedOrigin;
+      keyInput.placeholder =
+        cfg.has_api_key && !clearMemKeyPending && same ? "Saved for this address" : "Optional";
+      clearBtn.hidden = !(cfg.has_api_key && !clearMemKeyPending && same);
+    };
+    clearBtn.addEventListener("click", () => {
+      clearMemKeyPending = true;
+      keyInput.value = "";
+      updateKeyHint();
+    });
+    urlInput.addEventListener("input", () => {
+      clearMemKeyPending = false;
+      updateKeyHint();
+    });
+    const kInline = document.createElement("div");
+    kInline.className = "btn-row";
+    kInline.append(keyInput, clearBtn);
+    keyRow.append(kLbl, kInline);
+    updateKeyHint();
+
+    const feedback = document.createElement("p");
+    feedback.className =
+      memProbeTone === "ok" ? "feedback-ok" : memProbeTone === "err" ? "feedback-err" : "setting-hint";
+    feedback.setAttribute("role", "status");
+    feedback.setAttribute("aria-live", "polite");
+    feedback.textContent = memProbeMsg;
+
+    const btnRow = document.createElement("div");
+    btnRow.className = "btn-row";
+    const testBtn = document.createElement("button");
+    testBtn.type = "button";
+    testBtn.className = "btn";
+    testBtn.textContent = "Test Connection";
+    testBtn.addEventListener("click", async () => {
+      testBtn.disabled = true;
+      memProbeMsg = "Checking connection…";
+      memProbeTone = "";
+      feedback.textContent = memProbeMsg;
+      try {
+        const res = await ipc.probeHindsight({
+          baseUrl: urlInput.value,
+          bankId: bankInput.value,
+          apiKey: keyInput.value || null,
+        });
+        memProbeMsg = `Connected (${res.latency_ms} ms) — bank "${res.bank_id}" ready.`;
+        memProbeTone = "ok";
+        playLockIn();
+      } catch (err) {
+        memProbeMsg = String(err);
+        memProbeTone = "err";
+        playErrorDetent();
+      } finally {
+        testBtn.disabled = false;
+        feedback.className = memProbeTone === "ok" ? "feedback-ok" : "feedback-err";
+        feedback.textContent = memProbeMsg;
+      }
+    });
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn primary";
+    saveBtn.textContent = "Save";
+    saveBtn.addEventListener("click", async () => {
+      saveBtn.disabled = true;
+      try {
+        const saved = await ipc.saveHindsightConfig({
+          enabled: enabledCtrl.input.checked,
+          baseUrl: urlInput.value,
+          bankId: bankInput.value,
+          apiKey: keyInput.value || null,
+          clearApiKey: clearMemKeyPending,
+          autoRetain: autoCtrl.input.checked,
+          includeTranscript: txCtrl.input.checked,
+          includeSummary: sumCtrl.input.checked,
+          timeoutSecs: null,
+        });
+        clearMemKeyPending = false;
+        store.setState({ hindsightConfig: saved });
+        memProbeMsg = "Saved.";
+        memProbeTone = "ok";
+        playClick();
+        render();
+      } catch (err) {
+        memProbeMsg = String(err);
+        memProbeTone = "err";
+        feedback.className = "feedback-err";
+        feedback.textContent = memProbeMsg;
+        playErrorDetent();
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+    btnRow.append(testBtn, saveBtn);
+
+    body.replaceChildren(
+      enabledCtrl.row,
+      urlRow,
+      bankRow,
+      keyRow,
+      txCtrl.row,
+      sumCtrl.row,
+      autoCtrl.row,
+      btnRow,
+      feedback
+    );
+  }
+
   function renderUpdatesTab(state) {
     const chRow = document.createElement("div");
     chRow.className = "setting-inline";
@@ -584,6 +780,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     if (activeTab === "phone") renderPhoneTab(state);
     else if (activeTab === "transcription") renderTranscriptionTab(state);
     else if (activeTab === "ai") renderAiTab(state);
+    else if (activeTab === "memory") renderMemoryTab(state);
     else renderUpdatesTab(state);
   }
 
@@ -591,6 +788,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     open(tab = "phone") {
       activeTab = tab;
       probeMsg = "";
+      memProbeMsg = "";
       render();
       if (!dialog.open) dialog.showModal();
     },

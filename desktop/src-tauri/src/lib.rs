@@ -5,6 +5,11 @@ use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, State, WindowEvent};
+use workstation_core::hindsight::{
+    hindsight_url_origin, load_hindsight_config, probe_hindsight_endpoint, retain_session_memory,
+    save_hindsight_config, validate_and_normalize_hindsight_url, validate_bank_id, HindsightConfig,
+    HindsightProbeResult, HindsightStatus,
+};
 use workstation_core::llm::{
     extract_summary_to_txt, load_llm_config, probe_llm_endpoint, save_llm_config, url_origin,
     validate_and_normalize_base_url, LlmConfig, LlmProbeResult,
@@ -73,6 +78,52 @@ impl From<LlmConfig> for LlmConfigView {
             auto_extract: cfg.auto_extract,
             timeout_secs: cfg.timeout_secs,
         }
+    }
+}
+
+#[derive(Serialize)]
+pub struct HindsightConfigView {
+    pub enabled: bool,
+    pub base_url: String,
+    pub bank_id: String,
+    pub has_api_key: bool,
+    pub auto_retain: bool,
+    pub include_transcript: bool,
+    pub include_summary: bool,
+    pub timeout_secs: u64,
+}
+
+impl From<HindsightConfig> for HindsightConfigView {
+    fn from(cfg: HindsightConfig) -> Self {
+        let has_api_key = cfg
+            .api_key
+            .as_deref()
+            .map(str::trim)
+            .map(|s| !s.is_empty())
+            .unwrap_or(false);
+        Self {
+            enabled: cfg.enabled,
+            base_url: cfg.base_url,
+            bank_id: cfg.bank_id,
+            has_api_key,
+            auto_retain: cfg.auto_retain,
+            include_transcript: cfg.include_transcript,
+            include_summary: cfg.include_summary,
+            timeout_secs: cfg.timeout_secs,
+        }
+    }
+}
+
+fn inherit_hindsight_api_key_if_same_origin(
+    existing: &HindsightConfig,
+    target_base_url: &str,
+) -> Option<String> {
+    let existing_origin = hindsight_url_origin(&existing.base_url).ok()?;
+    let target_origin = hindsight_url_origin(target_base_url).ok()?;
+    if existing_origin == target_origin {
+        existing.api_key.clone()
+    } else {
+        None
     }
 }
 
@@ -292,10 +343,10 @@ async fn process_session_command(
 
     let llm_cfg = load_llm_config(&state.config_dir)
         .map_err(|e| format!("Transcribed to Archive, but failed to load LLM config: {e}"))?;
+    let archive_dir = root_for_extract
+        .join("Archive")
+        .join(sanitize_segment(&session_id_for_extract));
     if llm_cfg.auto_extract && !llm_cfg.model.trim().is_empty() {
-        let archive_dir = root_for_extract
-            .join("Archive")
-            .join(sanitize_segment(&session_id_for_extract));
         extract_summary_to_txt(&archive_dir, &session_id_for_extract, &llm_cfg)
             .await
             .map_err(|e| {
@@ -304,6 +355,13 @@ async fn process_session_command(
                 )
             })?;
     }
+    maybe_auto_retain(
+        &state.active_jobs,
+        &state.config_dir,
+        &archive_dir,
+        &session_id_for_extract,
+    )
+    .await;
     Ok(result.stage)
 }
 
@@ -369,6 +427,127 @@ async fn probe_llm_connection(
     probe_llm_endpoint(&cfg).await.map_err(|e| e.to_string())
 }
 
+async fn maybe_auto_retain(
+    active_jobs: &Arc<Mutex<HashSet<String>>>,
+    config_dir: &Path,
+    archive_dir: &Path,
+    session_id: &str,
+) {
+    let cfg = match load_hindsight_config(config_dir) {
+        Ok(c) => c,
+        Err(err) => {
+            eprintln!("Warning: failed to load Memory config during auto-retain: {err}");
+            return;
+        }
+    };
+    if !cfg.enabled || !cfg.auto_retain {
+        return;
+    }
+    let Ok(_mem_job) = ActiveJobGuard::try_acquire(active_jobs, format!("memory:{session_id}"))
+    else {
+        return;
+    };
+    if let Err(err) = retain_session_memory(archive_dir, session_id, &cfg).await {
+        eprintln!("Warning: auto-retain to Memory failed for '{session_id}': {err}");
+    }
+}
+
+#[tauri::command]
+fn get_hindsight_config(state: State<'_, AppState>) -> Result<HindsightConfigView, String> {
+    load_hindsight_config(&state.config_dir)
+        .map(HindsightConfigView::from)
+        .map_err(|e| e.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+fn save_hindsight_config_command(
+    enabled: bool,
+    base_url: String,
+    bank_id: String,
+    api_key: Option<String>,
+    clear_api_key: Option<bool>,
+    auto_retain: bool,
+    include_transcript: bool,
+    include_summary: bool,
+    timeout_secs: Option<u64>,
+    state: State<'_, AppState>,
+) -> Result<HindsightConfigView, String> {
+    let existing = load_hindsight_config(&state.config_dir).unwrap_or_default();
+    let normalized = validate_and_normalize_hindsight_url(&base_url).map_err(|e| e.to_string())?;
+    let normalized_bank = validate_bank_id(&bank_id).map_err(|e| e.to_string())?;
+    let resolved_key = if clear_api_key.unwrap_or(false) {
+        None
+    } else if let Some(raw) = api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw.to_string())
+    } else {
+        inherit_hindsight_api_key_if_same_origin(&existing, &normalized)
+    };
+    let cfg = HindsightConfig {
+        enabled,
+        base_url: normalized,
+        bank_id: normalized_bank,
+        api_key: resolved_key,
+        auto_retain,
+        include_transcript,
+        include_summary,
+        timeout_secs: timeout_secs.unwrap_or(existing.timeout_secs),
+    };
+    let saved = save_hindsight_config(&state.config_dir, &cfg).map_err(|e| e.to_string())?;
+    Ok(HindsightConfigView::from(saved))
+}
+
+#[tauri::command]
+async fn probe_hindsight_connection(
+    base_url: String,
+    bank_id: String,
+    api_key: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<HindsightProbeResult, String> {
+    let existing = load_hindsight_config(&state.config_dir).unwrap_or_default();
+    let normalized = validate_and_normalize_hindsight_url(&base_url).map_err(|e| e.to_string())?;
+    let normalized_bank = validate_bank_id(&bank_id).map_err(|e| e.to_string())?;
+    let resolved_key = api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| inherit_hindsight_api_key_if_same_origin(&existing, &normalized));
+    let cfg = HindsightConfig {
+        enabled: true,
+        base_url: normalized,
+        bank_id: normalized_bank,
+        api_key: resolved_key,
+        auto_retain: existing.auto_retain,
+        include_transcript: existing.include_transcript,
+        include_summary: existing.include_summary,
+        timeout_secs: existing.timeout_secs,
+    };
+    probe_hindsight_endpoint(&cfg)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn retain_session_memory_command(
+    session_id: String,
+    state: State<'_, AppState>,
+) -> Result<HindsightStatus, String> {
+    if !is_safe_segment(&session_id) {
+        return Err("Invalid session ID".to_string());
+    }
+    let _job = ActiveJobGuard::try_acquire(&state.active_jobs, format!("memory:{session_id}"))?;
+    let root = read_lock(&state.receiver.storage_root, "storage_root")?.clone();
+    let archive_dir = root.join("Archive").join(&session_id);
+    if !archive_dir.is_dir() {
+        return Err(format!("Archived session '{session_id}' not found"));
+    }
+    let cfg = load_hindsight_config(&state.config_dir).map_err(|e| e.to_string())?;
+    retain_session_memory(&archive_dir, &session_id, &cfg)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn extract_session_summary_command(
     session_id: String,
@@ -387,6 +566,7 @@ async fn extract_session_summary_command(
     let out_path = extract_summary_to_txt(&archive_dir, &session_id, &cfg)
         .await
         .map_err(|e| e.to_string())?;
+    maybe_auto_retain(&state.active_jobs, &state.config_dir, &archive_dir, &session_id).await;
     Ok(out_path.display().to_string())
 }
 
@@ -574,6 +754,10 @@ pub fn run() {
             get_llm_config,
             save_llm_config_command,
             probe_llm_connection,
+            get_hindsight_config,
+            save_hindsight_config_command,
+            probe_hindsight_connection,
+            retain_session_memory_command,
             extract_session_summary_command,
             set_storage_root,
             rotate_token,

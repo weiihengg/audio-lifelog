@@ -217,7 +217,7 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       assert.ok(tablist, "settings tab bar must have role=tablist");
       assert.ok(tablist.getAttribute("aria-label"), "settings tablist needs aria-label");
       const tabs = dialog.querySelectorAll('[role="tab"]');
-      assert.equal(tabs.length, 4);
+      assert.equal(tabs.length, 5);
       assert.equal(tabs[0].getAttribute("aria-selected"), "true");
       assert.equal(tabs[1].getAttribute("aria-selected"), "false");
 
@@ -239,8 +239,19 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       const liveRegion = dialog.querySelector('[aria-live="polite"]');
       assert.ok(liveRegion, "AI probe/save feedback must expose aria-live=polite");
 
-      // Updates tab: feedback region announces politely
+      // Memory tab: labels bound + feedback region announces politely
       await tabs[3].click();
+      assert.equal(tabs[3].getAttribute("aria-selected"), "true");
+      const memLabels = dialog.querySelectorAll("label");
+      for (const lbl of memLabels) {
+        const targetId = lbl.getAttribute("for");
+        assert.ok(targetId, `memory label "${lbl.textContent}" must bind htmlFor`);
+        assert.ok(dialog.querySelector(`#${targetId}`), `missing control #${targetId}`);
+      }
+      assert.ok(dialog.querySelector('[aria-live="polite"]'), "memory status must expose aria-live=polite");
+
+      // Updates tab: feedback region announces politely
+      await tabs[4].click();
       assert.ok(dialog.querySelector('[aria-live="polite"]'), "update status must expose aria-live=polite");
     } finally {
       restore();

@@ -264,6 +264,37 @@ pub struct SessionSummary {
     pub has_processing_error: bool,
     pub has_extraction_error: bool,
     pub error_preview: Option<String>,
+    #[serde(default)]
+    pub hindsight_status: Option<String>,
+    #[serde(default)]
+    pub hindsight_error: Option<String>,
+    #[serde(default)]
+    pub has_hindsight_error: bool,
+}
+
+fn read_hindsight_summary(path: &Path) -> (Option<String>, Option<String>, bool) {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return (None, None, false);
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return (
+            Some("failed".to_string()),
+            Some("Corrupt hindsight_status.json".to_string()),
+            true,
+        );
+    };
+    let state = val
+        .get("state")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let err = val
+        .get("last_error")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(240).collect());
+    let has_err = state.as_deref() == Some("failed");
+    (state, err, has_err)
 }
 
 fn read_error_preview(path: &Path) -> Option<String> {
@@ -305,6 +336,9 @@ pub fn list_sessions(root: &Path) -> std::io::Result<Vec<SessionSummary>> {
             let mut has_processing_error = false;
             let mut has_extraction_error = false;
             let mut error_preview = None;
+            let mut hindsight_status = None;
+            let mut hindsight_error = None;
+            let mut has_hindsight_error = false;
             if let Ok(file_entries) = fs::read_dir(&path) {
                 for f in file_entries.flatten() {
                     let Ok(fft) = f.file_type() else {
@@ -330,6 +364,12 @@ pub fn list_sessions(root: &Path) -> std::io::Result<Vec<SessionSummary>> {
                             has_extraction_error = true;
                             error_preview = read_error_preview(&f.path()).or(error_preview);
                         }
+                        "hindsight_status.json" => {
+                            let (st, err, has_err) = read_hindsight_summary(&f.path());
+                            hindsight_status = st;
+                            hindsight_error = err;
+                            has_hindsight_error = has_err;
+                        }
                         _ => {}
                     }
                     let size_bytes = f.metadata().map(|m| m.len()).unwrap_or(0);
@@ -349,6 +389,9 @@ pub fn list_sessions(root: &Path) -> std::io::Result<Vec<SessionSummary>> {
                 has_processing_error,
                 has_extraction_error,
                 error_preview,
+                hindsight_status,
+                hindsight_error,
+                has_hindsight_error,
             });
         }
     }

@@ -25,15 +25,25 @@ export const WHISPER_PROFILES = [
 export function stageLabel(session) {
   if (session.has_processing_error) return "Transcription failed";
   if (session.has_extraction_error) return "Notes failed";
+  if (session.has_hindsight_error) return "Sync failed";
   if (session.has_summary_txt) return "Notes ready";
   if (session.has_transcript) return "Transcribed";
   if (session.stage === "Processing") return "In progress";
   return "Ready to transcribe";
 }
 
+export function memoryStatusMeta(status) {
+  if (status === "indexed") return { label: "Indexed", tone: "ok" };
+  if (status === "pending") return { label: "Pending", tone: "amber" };
+  if (status === "failed") return { label: "Sync failed", tone: "live" };
+  return null;
+}
+
 export function sessionDotTone(session, activeJob) {
   if (activeJob) return "amber";
-  if (session.has_processing_error || session.has_extraction_error) return "live";
+  if (session.has_processing_error || session.has_extraction_error || session.has_hindsight_error) {
+    return "live";
+  }
   if (session.has_summary_txt || session.has_transcript) return "ok";
   if (session.stage === "Processing") return "amber";
   return "";

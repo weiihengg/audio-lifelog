@@ -32,6 +32,9 @@ function statusSummary(state, nowMs) {
   if (jobs.includes("transcribing")) {
     return { key: "working", dot: "amber", label: "Transcribing…", sub: "Working locally" };
   }
+  if (jobs.includes("indexing")) {
+    return { key: "working", dot: "amber", label: "Indexing…", sub: "Saving to memory" };
+  }
   const lastSeen = st.last_peer_seen_at_ms;
   if (typeof lastSeen === "number" && lastSeen > 0) {
     const ageMs = Math.max(0, nowMs - lastSeen);

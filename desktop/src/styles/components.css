@@ -132,6 +132,33 @@
   background: var(--live);
 }
 
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.status-pill.is-ok {
+  color: var(--ok);
+}
+
+.status-pill.is-amber {
+  color: var(--amber);
+}
+
+.status-pill.is-live {
+  color: var(--live);
+  background: var(--live-bg);
+  border-color: #fecdd3;
+}
+
 /* Recordings list row */
 .session-row {
   display: flex;

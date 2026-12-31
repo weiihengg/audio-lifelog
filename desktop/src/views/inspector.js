@@ -4,6 +4,7 @@ import {
   formatBytes,
   formatTranscript,
   humanSessionTitle,
+  memoryStatusMeta,
   pluralize,
   stageLabel,
 } from "../core/copy.js";
@@ -64,7 +65,7 @@ export function mountOnboarding(status, { onImport, onOpenSettings }) {
 export function mountInspector(
   container,
   store,
-  { onTranscribe, onSummarize, onImport, onOpenSettings, audioPlayerOptions = {} }
+  { onTranscribe, onSummarize, onRetainMemory = () => {}, onImport, onOpenSettings, audioPlayerOptions = {} }
 ) {
   let loadedKey = "";
   let loadedText = "";
@@ -195,6 +196,24 @@ export function mountInspector(
           : "Summarize";
       sumBtn.addEventListener("click", () => onSummarize(session.session_id));
       acts.push(sumBtn);
+
+      const memoryEnabled = Boolean(state.hindsightConfig?.enabled);
+      if (memoryEnabled || session.hindsight_status) {
+        const memBtn = document.createElement("button");
+        memBtn.type = "button";
+        memBtn.className = session.has_hindsight_error ? "btn primary" : "btn";
+        memBtn.disabled = Boolean(activeJob) || !memoryEnabled;
+        memBtn.textContent =
+          activeJob === "indexing"
+            ? "Indexing…"
+            : session.has_hindsight_error
+            ? "Retry Sync"
+            : session.hindsight_status === "indexed"
+            ? "Re-index"
+            : "Save to Memory";
+        memBtn.addEventListener("click", () => onRetainMemory(session.session_id));
+        acts.push(memBtn);
+      }
     }
 
     if (
@@ -242,7 +261,21 @@ export function mountInspector(
 
     const meta = document.createElement("p");
     meta.className = "doc-meta tabular";
-    meta.textContent = `${stageLabel(session)} · ${pluralize(session.files.length, "file")}`;
+    const metaText = document.createElement("span");
+    metaText.textContent = `${stageLabel(session)} · ${pluralize(session.files.length, "file")} `;
+    meta.appendChild(metaText);
+    const memMeta = memoryStatusMeta(session.hindsight_status);
+    if (memMeta) {
+      const pill = document.createElement("span");
+      pill.className = `status-pill is-${memMeta.tone}`;
+      const dot = document.createElement("span");
+      dot.className = `status-dot ${memMeta.tone}`;
+      dot.setAttribute("aria-hidden", "true");
+      const pillText = document.createElement("span");
+      pillText.textContent = memMeta.label;
+      pill.append(dot, pillText);
+      meta.appendChild(pill);
+    }
     article.append(h, meta);
 
     const primaryAudio = findPrimaryAudioFile(session.files);
@@ -267,6 +300,13 @@ export function mountInspector(
       callout.setAttribute("role", "alert");
       callout.textContent = session.error_preview;
       article.appendChild(callout);
+    }
+    if (session.has_hindsight_error && session.hindsight_error) {
+      const memCallout = document.createElement("div");
+      memCallout.className = "doc-callout";
+      memCallout.setAttribute("role", "alert");
+      memCallout.textContent = `Memory sync failed: ${session.hindsight_error}`;
+      article.appendChild(memCallout);
     }
 
     if (state.inspectorTab === "files") {

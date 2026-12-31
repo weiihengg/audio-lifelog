@@ -8,6 +8,10 @@ export const ipc = {
   getLlmConfig: () => invoke("get_llm_config"),
   saveLlmConfig: (payload) => invoke("save_llm_config_command", payload),
   probeLlm: (payload) => invoke("probe_llm_connection", payload),
+  getHindsightConfig: () => invoke("get_hindsight_config"),
+  saveHindsightConfig: (payload) => invoke("save_hindsight_config_command", payload),
+  probeHindsight: (payload) => invoke("probe_hindsight_connection", payload),
+  retainSessionMemory: (sessionId) => invoke("retain_session_memory_command", { sessionId }),
   processSession: (sessionId, whisperModel) =>
     invoke("process_session_command", { sessionId, whisperModel }),
   extractSummary: (sessionId) =>

@@ -1,3 +1,5 @@
+pub mod hindsight;
+pub mod http_policy;
 pub mod llm;
 pub mod network;
 pub mod processor;
