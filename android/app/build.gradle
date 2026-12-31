@@ -75,6 +75,11 @@ android {
 }
 
 dependencies {
+    // Optional proprietary Nothing Glyph Matrix SDK (never committed; gitignored in libs/).
+    def glyphSdkAar = file('libs/GlyphMatrixSDK.aar')
+    if (glyphSdkAar.exists()) {
+        compileOnly files(glyphSdkAar)
+    }
     implementation 'com.google.android.material:material:1.12.0'
     // Ticket 07: periodic 24 h offload with charging + unmetered constraints.
     implementation 'androidx.work:work-runtime:2.9.1'
