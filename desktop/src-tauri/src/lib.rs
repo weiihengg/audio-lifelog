@@ -460,8 +460,8 @@ fn get_hindsight_config(state: State<'_, AppState>) -> Result<HindsightConfigVie
 }
 
 #[allow(clippy::too_many_arguments)]
-#[tauri::command]
-fn save_hindsight_config_command(
+fn save_hindsight_config_in_dir(
+    config_dir: &Path,
     enabled: bool,
     base_url: String,
     bank_id: String,
@@ -471,9 +471,8 @@ fn save_hindsight_config_command(
     include_transcript: bool,
     include_summary: bool,
     timeout_secs: Option<u64>,
-    state: State<'_, AppState>,
 ) -> Result<HindsightConfigView, String> {
-    let existing = load_hindsight_config(&state.config_dir).unwrap_or_default();
+    let existing = load_hindsight_config(config_dir).map_err(|e| e.to_string())?;
     let normalized = validate_and_normalize_hindsight_url(&base_url).map_err(|e| e.to_string())?;
     let normalized_bank = validate_bank_id(&bank_id).map_err(|e| e.to_string())?;
     let resolved_key = if clear_api_key.unwrap_or(false) {
@@ -493,8 +492,63 @@ fn save_hindsight_config_command(
         include_summary,
         timeout_secs: timeout_secs.unwrap_or(existing.timeout_secs),
     };
-    let saved = save_hindsight_config(&state.config_dir, &cfg).map_err(|e| e.to_string())?;
+    let saved = save_hindsight_config(config_dir, &cfg).map_err(|e| e.to_string())?;
     Ok(HindsightConfigView::from(saved))
+}
+
+fn build_hindsight_probe_config(
+    config_dir: &Path,
+    base_url: String,
+    bank_id: String,
+    api_key: Option<String>,
+) -> Result<HindsightConfig, String> {
+    let existing = load_hindsight_config(config_dir).map_err(|e| e.to_string())?;
+    let normalized = validate_and_normalize_hindsight_url(&base_url).map_err(|e| e.to_string())?;
+    let normalized_bank = validate_bank_id(&bank_id).map_err(|e| e.to_string())?;
+    let resolved_key = api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| inherit_hindsight_api_key_if_same_origin(&existing, &normalized));
+    Ok(HindsightConfig {
+        enabled: true,
+        base_url: normalized,
+        bank_id: normalized_bank,
+        api_key: resolved_key,
+        auto_retain: existing.auto_retain,
+        include_transcript: existing.include_transcript,
+        include_summary: existing.include_summary,
+        timeout_secs: existing.timeout_secs,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+fn save_hindsight_config_command(
+    enabled: bool,
+    base_url: String,
+    bank_id: String,
+    api_key: Option<String>,
+    clear_api_key: Option<bool>,
+    auto_retain: bool,
+    include_transcript: bool,
+    include_summary: bool,
+    timeout_secs: Option<u64>,
+    state: State<'_, AppState>,
+) -> Result<HindsightConfigView, String> {
+    save_hindsight_config_in_dir(
+        &state.config_dir,
+        enabled,
+        base_url,
+        bank_id,
+        api_key,
+        clear_api_key,
+        auto_retain,
+        include_transcript,
+        include_summary,
+        timeout_secs,
+    )
 }
 
 #[tauri::command]
@@ -504,25 +558,7 @@ async fn probe_hindsight_connection(
     api_key: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<HindsightProbeResult, String> {
-    let existing = load_hindsight_config(&state.config_dir).unwrap_or_default();
-    let normalized = validate_and_normalize_hindsight_url(&base_url).map_err(|e| e.to_string())?;
-    let normalized_bank = validate_bank_id(&bank_id).map_err(|e| e.to_string())?;
-    let resolved_key = api_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| inherit_hindsight_api_key_if_same_origin(&existing, &normalized));
-    let cfg = HindsightConfig {
-        enabled: true,
-        base_url: normalized,
-        bank_id: normalized_bank,
-        api_key: resolved_key,
-        auto_retain: existing.auto_retain,
-        include_transcript: existing.include_transcript,
-        include_summary: existing.include_summary,
-        timeout_secs: existing.timeout_secs,
-    };
+    let cfg = build_hindsight_probe_config(&state.config_dir, base_url, bank_id, api_key)?;
     probe_hindsight_endpoint(&cfg)
         .await
         .map_err(|e| e.to_string())
@@ -768,5 +804,101 @@ pub fn run() {
     {
         eprintln!("Fatal: error while running tauri application: {err}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod hindsight_command_tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique_temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("audio-lifelog-hs-{label}-{nanos}"));
+        let _ = fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn corrupt_config_fails_loud_on_save_and_probe_without_overwriting() {
+        let dir = unique_temp_dir("corrupt");
+        let cfg_path = dir.join("hindsight_config.json");
+        let raw = r#"{"api_key":"secret-keep","bank_id":"bad/bank"}"#;
+        fs::write(&cfg_path, raw).expect("write corrupt config");
+
+        let save_res = save_hindsight_config_in_dir(
+            &dir,
+            true,
+            "http://127.0.0.1:8888".to_string(),
+            "lifelog".to_string(),
+            None,
+            Some(false),
+            false,
+            true,
+            true,
+            None,
+        );
+        assert!(save_res.is_err(), "save must fail loud on corrupt config");
+        assert_eq!(
+            fs::read_to_string(&cfg_path).expect("read config"),
+            raw,
+            "corrupt config must not be overwritten"
+        );
+
+        let probe_res = build_hindsight_probe_config(
+            &dir,
+            "http://127.0.0.1:8888".to_string(),
+            "lifelog".to_string(),
+            None,
+        );
+        assert!(probe_res.is_err(), "probe must fail loud on corrupt config");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn auto_retain_respects_manual_memory_job_guard_and_corrupt_config() {
+        let config_dir = unique_temp_dir("guard-cfg");
+        let archive_dir = unique_temp_dir("guard-arch");
+        fs::write(archive_dir.join("summary.txt"), "Notes").expect("write summary");
+
+        let cfg = HindsightConfig {
+            enabled: true,
+            base_url: "http://127.0.0.1:9".to_string(),
+            bank_id: "lifelog".to_string(),
+            auto_retain: true,
+            ..Default::default()
+        };
+        save_hindsight_config(&config_dir, &cfg).expect("save config");
+
+        let jobs: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+        let manual_guard = ActiveJobGuard::try_acquire(&jobs, "memory:s1".to_string())
+            .expect("acquire manual guard");
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        rt.block_on(maybe_auto_retain(&jobs, &config_dir, &archive_dir, "s1"));
+        assert!(
+            !archive_dir.join("hindsight_status.json").exists(),
+            "auto-retain must skip when manual memory:s1 guard is active"
+        );
+        drop(manual_guard);
+
+        // Corrupt config must return early without writing status.
+        fs::write(config_dir.join("hindsight_config.json"), "{bad json").expect("write bad json");
+        rt.block_on(maybe_auto_retain(&jobs, &config_dir, &archive_dir, "s1"));
+        assert!(
+            !archive_dir.join("hindsight_status.json").exists(),
+            "auto-retain must not run on corrupt config"
+        );
+
+        let _ = fs::remove_dir_all(&config_dir);
+        let _ = fs::remove_dir_all(&archive_dir);
     }
 }

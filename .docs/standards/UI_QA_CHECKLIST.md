@@ -31,6 +31,15 @@ Persistent single-source scorecard for agents and reviewers verifying **ease of 
 | UX-FLO-06 | **Plain-English copy** — zero engineer jargon (`Incoming`/`Processing`/`Archive`, `cert_sha256`, `WF · MO · PO`) on primary surfaces; technical credentials stay under *Connection details*. | `PASS` | `PASS` | `tests/unit/test_ui_qa_gate.py`, `desktop/tests/store.test.mjs`. |
 | UX-FLO-07 | **True microphone honesty (room-distance readability)** — `DISARMED` renders all rear LEDs off (0 PWM); `RECORDING`, `IDLE`, and `SUSPENDED` have distinct form-only silhouettes on the rear 137-LED & 489-LED Glyph Matrix, while on-screen surfaces show clean typographic status + micro-dots with zero simulated LED matrix. | `PASS` | `PASS` | `desktop/tests/views_a11y_ux.test.mjs`, `GlyphMatrixRendererTest`, `GlyphMatrixFramesTest`, `MainActivityUiQaTest`. |
 
+## 2b. Long-Term Memory (Hindsight) — Desktop Phase 1
+
+| ID | User-Facing Expectation | Desktop | Android | Automated Seam |
+|---|---|---|---|---|
+| UX-MEM-01 | **Quiet by default** — when Memory sync is disabled and a session has no prior status, no pill or Memory button appears in the Inspector. | `PASS` | `N/A` | `desktop/tests/hindsight_ui.test.mjs`. |
+| UX-MEM-02 | **Settings Memory tab & key hygiene** — 5th **Memory** tab exposes `enabled`, `base_url`, `bank_id`, optional API key + `Clear Key`, `Test Connection`, and `Save`; raw key never returns over IPC; corrupt config fails loud without overwriting. | `PASS` | `N/A` | `desktop/tests/hindsight_ui.test.mjs`, `hindsight_command_tests` (`src-tauri/src/lib.rs`), `hindsight.rs`. |
+| UX-MEM-03 | **Status pill, retry & duplicate-click guard** — Inspector displays `Indexed` / `Pending` / `Sync failed`, `role="alert"` error callout, `Needs Retry` count/filter inclusion, `Indexing…` disabled button during active retain, and `Re-index` after clearing. | `PASS` | `N/A` | `desktop/tests/hindsight_ui.test.mjs`, `desktop/tests/store.test.mjs`. |
+| UX-MEM-04 | **Live self-hosted Hindsight server & native WebView** — end-to-end retain against a running Hindsight server on macOS/Windows packaged apps. | `NOT EXECUTED (OS/hardware gap)` | `N/A` | Manual verification required with a running Hindsight server. |
+
 ## 3. High-Quality Visual Design, Accessibility & Anti-Slop Gates
 
 | ID | Standard | Status | Automated Seam |

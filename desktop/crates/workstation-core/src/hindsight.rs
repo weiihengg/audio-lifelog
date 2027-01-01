@@ -1,7 +1,7 @@
 use crate::http_policy::{
     truncate_str, url_origin as shared_url_origin, validate_base_url, MAX_ERROR_BODY_BYTES,
 };
-use crate::storage::write_atomic_bytes;
+use crate::storage::{is_safe_segment, write_atomic_bytes};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -322,6 +322,11 @@ pub fn extract_session_memory(
     config: &HindsightConfig,
 ) -> Result<SessionMemoryDoc, HindsightError> {
     let bank_id = validate_bank_id(&config.bank_id)?;
+    if !is_safe_segment(session_id) {
+        return Err(HindsightError::InvalidConfig(
+            "Invalid session ID".to_string(),
+        ));
+    }
     let mut parts = Vec::new();
     let mut has_transcript = false;
     let mut has_summary = false;
@@ -419,28 +424,48 @@ impl HindsightClient {
     }
 }
 
-async fn read_capped_body(mut resp: reqwest::Response, max_bytes: usize) -> String {
+fn redact_secret(text: &str, api_key: Option<&str>) -> String {
+    match api_key.filter(|k| !k.is_empty()) {
+        Some(secret) => text.replace(secret, "[REDACTED]"),
+        None => text.to_string(),
+    }
+}
+
+async fn read_capped_body(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<String, HindsightError> {
     let mut buf = Vec::with_capacity(max_bytes.min(4096));
     let mut truncated = false;
-    while let Ok(Some(chunk)) = resp.chunk().await {
-        let remaining = max_bytes.saturating_sub(buf.len());
-        if remaining == 0 {
-            truncated = true;
-            break;
+    loop {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                let remaining = max_bytes.saturating_sub(buf.len());
+                if remaining == 0 {
+                    truncated = true;
+                    break;
+                }
+                if chunk.len() > remaining {
+                    buf.extend_from_slice(&chunk[..remaining]);
+                    truncated = true;
+                    break;
+                }
+                buf.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(err) => {
+                return Err(HindsightError::Unreachable(format!(
+                    "Incomplete response body: {err}"
+                )));
+            }
         }
-        if chunk.len() > remaining {
-            buf.extend_from_slice(&chunk[..remaining]);
-            truncated = true;
-            break;
-        }
-        buf.extend_from_slice(&chunk);
     }
     let text = String::from_utf8_lossy(&buf);
     let trimmed = text.trim();
     if truncated {
-        format!("{trimmed}… (truncated)")
+        Ok(format!("{trimmed}… (truncated)"))
     } else {
-        trimmed.to_string()
+        Ok(trimmed.to_string())
     }
 }
 
@@ -452,13 +477,18 @@ impl MemoryProvider for HindsightClient {
         let resp = req
             .send()
             .await
-            .map_err(|e| HindsightError::Unreachable(e.to_string()))?;
+            .map_err(|e| HindsightError::Unreachable(redact_secret(&e.to_string(), self.api_key.as_deref())))?;
         let latency_ms = started.elapsed().as_millis() as u64;
         let status = resp.status();
         let code = status.as_u16();
         if code == 401 || code == 403 {
-            let body = read_capped_body(resp, MAX_ERROR_BODY_BYTES).await;
-            return Err(HindsightError::Unauthorized(body));
+            let body = read_capped_body(resp, MAX_ERROR_BODY_BYTES)
+                .await
+                .unwrap_or_else(|e| e.to_string());
+            return Err(HindsightError::Unauthorized(redact_secret(
+                &body,
+                self.api_key.as_deref(),
+            )));
         }
         if status.is_redirection() {
             return Err(HindsightError::HttpStatus {
@@ -467,8 +497,13 @@ impl MemoryProvider for HindsightClient {
             });
         }
         if !status.is_success() {
-            let body = read_capped_body(resp, MAX_ERROR_BODY_BYTES).await;
-            return Err(HindsightError::HttpStatus { status: code, body });
+            let body = read_capped_body(resp, MAX_ERROR_BODY_BYTES)
+                .await
+                .unwrap_or_else(|e| e.to_string());
+            return Err(HindsightError::HttpStatus {
+                status: code,
+                body: redact_secret(&body, self.api_key.as_deref()),
+            });
         }
         Ok(HindsightHealth {
             ok: true,
@@ -504,12 +539,17 @@ impl MemoryProvider for HindsightClient {
         let resp = req
             .send()
             .await
-            .map_err(|e| HindsightError::Unreachable(e.to_string()))?;
+            .map_err(|e| HindsightError::Unreachable(redact_secret(&e.to_string(), self.api_key.as_deref())))?;
         let status = resp.status();
         let code = status.as_u16();
         if code == 401 || code == 403 {
-            let body = read_capped_body(resp, MAX_ERROR_BODY_BYTES).await;
-            return Err(HindsightError::Unauthorized(body));
+            let body = read_capped_body(resp, MAX_ERROR_BODY_BYTES)
+                .await
+                .unwrap_or_else(|e| e.to_string());
+            return Err(HindsightError::Unauthorized(redact_secret(
+                &body,
+                self.api_key.as_deref(),
+            )));
         }
         if status.is_redirection() {
             return Err(HindsightError::HttpStatus {
@@ -518,10 +558,19 @@ impl MemoryProvider for HindsightClient {
             });
         }
         if !status.is_success() {
-            let body = read_capped_body(resp, MAX_ERROR_BODY_BYTES).await;
-            return Err(HindsightError::HttpStatus { status: code, body });
+            let body = read_capped_body(resp, MAX_ERROR_BODY_BYTES)
+                .await
+                .unwrap_or_else(|e| e.to_string());
+            return Err(HindsightError::HttpStatus {
+                status: code,
+                body: redact_secret(&body, self.api_key.as_deref()),
+            });
         }
-        let raw = read_capped_body(resp, MAX_SUCCESS_BODY_BYTES).await;
+        let raw = read_capped_body(resp, MAX_SUCCESS_BODY_BYTES)
+            .await
+            .map_err(|e| {
+                HindsightError::Unreachable(redact_secret(&e.to_string(), self.api_key.as_deref()))
+            })?;
         let remote_id = if raw.is_empty() {
             None
         } else {
@@ -603,6 +652,7 @@ pub async fn retain_session_memory(
             Ok(status)
         }
         Err(err) => {
+            let redacted = redact_secret(&err.to_string(), client.api_key.as_deref());
             let status = HindsightStatus {
                 state: HindsightSyncState::Failed,
                 bank_id: doc.bank_id,
@@ -612,7 +662,7 @@ pub async fn retain_session_memory(
                 last_attempt_at_ms: now_ms,
                 indexed_at_ms: None,
                 attempt_count,
-                last_error: Some(truncate_str(&err.to_string(), 512)),
+                last_error: Some(truncate_str(&redacted, 512)),
             };
             write_hindsight_status(archive_dir, &status)?;
             Err(err)
@@ -852,5 +902,90 @@ mod tests {
             .unwrap();
         assert_eq!(skipped.attempt_count, 2);
         assert_eq!(*ok_state.retain_calls.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn extract_session_memory_rejects_unsafe_session_ids() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("summary.txt"), "Notes").unwrap();
+        let cfg = HindsightConfig::default();
+        for bad in ["", " ", "..", "a/b", "a\\b", "s1\n# injected", "s1\r\nheader"] {
+            assert!(
+                matches!(
+                    extract_session_memory(dir.path(), bad, &cfg),
+                    Err(HindsightError::InvalidConfig(_))
+                ),
+                "expected InvalidConfig for session_id={bad:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn retain_redacts_api_key_in_persisted_error_body() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("summary.txt"), "Notes").unwrap();
+        let secret = "sk-super-secret-token-999";
+        let app = Router::new().route(
+            "/v1/default/banks/:bank_id/memories",
+            post(move || async move {
+                (
+                    StatusCode::BAD_GATEWAY,
+                    format!("upstream rejected key {secret} verbatim"),
+                )
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let cfg = HindsightConfig {
+            enabled: true,
+            base_url: format!("http://{addr}"),
+            api_key: Some(secret.to_string()),
+            ..Default::default()
+        };
+        let err = retain_session_memory(dir.path(), "s_redact", &cfg)
+            .await
+            .unwrap_err();
+        assert!(!err.to_string().contains(secret));
+        let status = read_hindsight_status(dir.path()).unwrap().unwrap();
+        let saved_err = status.last_error.unwrap_or_default();
+        assert!(!saved_err.contains(secret));
+        assert!(saved_err.contains("[REDACTED]"));
+    }
+
+    #[tokio::test]
+    async fn read_capped_body_errors_on_truncated_chunk_stream() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut req_buf = [0u8; 1024];
+                let _ = sock.read(&mut req_buf).await;
+                // Advertise Content-Length: 200, send only partial JSON, then abort TCP.
+                let _ = sock
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 200\r\n\r\n{\"id\":\"part",
+                    )
+                    .await;
+                let _ = sock.flush().await;
+                drop(sock);
+            }
+        });
+
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("summary.txt"), "Notes").unwrap();
+        let cfg = HindsightConfig {
+            enabled: true,
+            base_url: format!("http://{addr}"),
+            ..Default::default()
+        };
+        let res = retain_session_memory(dir.path(), "s_trunc", &cfg).await;
+        assert!(res.is_err(), "expected error on aborted 2xx response body");
+        let status = read_hindsight_status(dir.path()).unwrap().unwrap();
+        assert_eq!(status.state, HindsightSyncState::Failed);
     }
 }
