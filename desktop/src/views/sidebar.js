@@ -17,20 +17,20 @@ function formatRelativeAgo(ageMs) {
 function statusSummary(state, nowMs) {
   const st = state.status;
   if (st?.receiver_error) {
-    return { key: "error", dot: "live", label: "Connection issue", sub: "Click to inspect" };
+    return { key: "error", glyph: "alert-mark", pulsing: false, label: "Connection issue", sub: "Click to inspect" };
   }
   if (!st) {
-    return { key: "starting", dot: "", label: "Starting…", sub: "Initializing receiver" };
+    return { key: "starting", glyph: "hollow-dot", pulsing: false, label: "Starting…", sub: "Initializing receiver" };
   }
   if ((st.active_uploads ?? 0) > 0) {
-    return { key: "transferring", dot: "amber", label: "Receiving audio…", sub: "Transferring from phone" };
+    return { key: "transferring", glyph: "pulse-ring", pulsing: true, label: "Receiving audio…", sub: "Transferring from phone" };
   }
   const jobs = Array.from(state.inFlight.values());
   if (jobs.includes("summarizing")) {
-    return { key: "working", dot: "amber", label: "Writing notes…", sub: "Running local AI" };
+    return { key: "working", glyph: "active-dot", pulsing: true, label: "Writing notes…", sub: "Running local AI" };
   }
   if (jobs.includes("transcribing")) {
-    return { key: "working", dot: "amber", label: "Transcribing…", sub: "Working locally" };
+    return { key: "working", glyph: "active-dot", pulsing: true, label: "Transcribing…", sub: "Working locally" };
   }
   if (jobs.includes("indexing")) {
     return { key: "working", dot: "amber", label: "Indexing…", sub: "Saving to memory" };
@@ -43,14 +43,14 @@ function statusSummary(state, nowMs) {
       const sub = st.last_upload_at_ms
         ? `Last upload ${formatRelativeAgo(Math.max(0, nowMs - st.last_upload_at_ms))}`
         : `Seen ${ago}`;
-      return { key: "connected", dot: "ok", label: "Phone connected", sub };
+      return { key: "connected", glyph: "solid-ring", pulsing: false, label: "Phone connected", sub };
     }
-    return { key: "offline", dot: "", label: "Phone offline", sub: `Last seen ${ago}` };
+    return { key: "offline", glyph: "slashed-ring", pulsing: false, label: "Phone offline", sub: `Last seen ${ago}` };
   }
   const realIps = st.addresses?.length ?? 0;
   return realIps > 0
-    ? { key: "waiting", dot: "", label: "Waiting for phone", sub: "Pair in Settings" }
-    : { key: "local", dot: "", label: "Local mode", sub: "Local import ready" };
+    ? { key: "waiting", glyph: "dashed-ring", pulsing: false, label: "Waiting for phone", sub: "Pair in Settings" }
+    : { key: "local", glyph: "local-square", pulsing: false, label: "Local mode", sub: "Local import ready" };
 }
 
 export function mountSidebar(container, store, { onImport, onOpenSettings, now = () => Date.now() }) {
@@ -110,10 +110,10 @@ export function mountSidebar(container, store, { onImport, onOpenSettings, now =
   statusBtn.type = "button";
   statusBtn.className = "sidebar-status";
   statusBtn.setAttribute("aria-label", "Connection status — open settings");
-  const statusDot = document.createElement("span");
-  statusDot.className = "status-dot";
-  statusDot.setAttribute("aria-hidden", "true");
-  const copyWrap = document.createElement("div");
+  const statusGlyph = document.createElement("span");
+  statusGlyph.className = "connection-glyph";
+  statusGlyph.setAttribute("aria-hidden", "true");
+  const copyWrap = document.createElement("span");
   copyWrap.className = "sidebar-status-copy";
   copyWrap.setAttribute("role", "status");
   copyWrap.setAttribute("aria-live", "polite");
@@ -122,7 +122,11 @@ export function mountSidebar(container, store, { onImport, onOpenSettings, now =
   const stSub = document.createElement("span");
   stSub.className = "sidebar-status-sub";
   copyWrap.append(stLabel, stSub);
-  statusBtn.append(statusDot, copyWrap);
+  const chevron = document.createElement("span");
+  chevron.className = "sidebar-status-chevron";
+  chevron.setAttribute("aria-hidden", "true");
+  chevron.textContent = "›";
+  statusBtn.append(statusGlyph, copyWrap, chevron);
   statusBtn.addEventListener("click", () => onOpenSettings("phone"));
 
   actions.append(importBtn, settingsBtn, statusBtn);
@@ -139,11 +143,13 @@ export function mountSidebar(container, store, { onImport, onOpenSettings, now =
     }
     const summary = statusSummary(state, now());
     statusBtn.setAttribute("data-connection-state", summary.key);
+    statusBtn.classList.toggle("is-pulsing", Boolean(summary.pulsing));
     statusBtn.setAttribute(
       "aria-label",
       `${summary.label}. ${summary.sub}. Open connection settings.`
     );
-    statusDot.className = summary.dot ? `status-dot ${summary.dot}` : "status-dot";
+    statusGlyph.setAttribute("data-glyph", summary.glyph);
+    statusGlyph.className = `connection-glyph is-${summary.glyph}`;
     if (stLabel.textContent !== summary.label) stLabel.textContent = summary.label;
     if (stSub.textContent !== summary.sub) stSub.textContent = summary.sub;
   };
