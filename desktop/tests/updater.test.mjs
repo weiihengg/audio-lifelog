@@ -168,4 +168,42 @@ describe("checkLatestDesktopRelease", () => {
     });
     assert.equal(stableRes.status, "up-to-date");
   });
+
+  it("extracts expectedSha256 from asset digest and keeps releaseUrl without falling back downloadUrl to html_url", async () => {
+    const digest = `sha256:${"a".repeat(64)}`;
+    const fetchFn = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => [
+        {
+          tag_name: "v0.0.50",
+          draft: false,
+          prerelease: false,
+          html_url: "https://github.com/weiihengg/audio-lifelog/releases/tag/v0.0.50",
+          assets: [
+            {
+              name: "Audio-Lifelog_0.0.50_aarch64.dmg",
+              browser_download_url: "https://github.com/weiihengg/audio-lifelog/releases/download/v0.0.50/Audio-Lifelog_0.0.50_aarch64.dmg",
+              digest,
+            },
+          ],
+        },
+      ],
+    });
+    const macRes = await checkLatestDesktopRelease({
+      currentVersion: "0.0.42",
+      platform: "macos",
+      fetchFn,
+    });
+    assert.equal(macRes.expectedSha256, digest);
+    assert.equal(macRes.releaseUrl, "https://github.com/weiihengg/audio-lifelog/releases/tag/v0.0.50");
+
+    const linuxRes = await checkLatestDesktopRelease({
+      currentVersion: "0.0.42",
+      platform: "linux",
+      fetchFn,
+    });
+    assert.equal(linuxRes.downloadUrl, null);
+    assert.equal(linuxRes.releaseUrl, "https://github.com/weiihengg/audio-lifelog/releases/tag/v0.0.50");
+  });
 });
