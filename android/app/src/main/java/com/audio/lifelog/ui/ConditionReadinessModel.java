@@ -144,9 +144,21 @@ public final class ConditionReadinessModel {
             LifelogStatusSnapshot snapshot,
             boolean quietScheduleActive,
             boolean micPermissionGranted) {
+        return "Place your phone flat on a desk and keep it still...\n\n"
+                + formatDryRunConditions(snapshot, quietScheduleActive, micPermissionGranted);
+    }
+
+    /**
+     * Format the 6-item per-condition readiness lines and {@code Blocked by:} summary without
+     * the instruction header (for custom dialog layouts that render their own header/subtitle).
+     */
+    public static String formatDryRunConditions(
+            LifelogStatusSnapshot snapshot,
+            boolean quietScheduleActive,
+            boolean micPermissionGranted) {
         List<Item> items = evaluate(snapshot, quietScheduleActive, micPermissionGranted);
         List<String> blockers = new ArrayList<>();
-        StringBuilder body = new StringBuilder("Place your phone flat on a desk and keep it still...\n\n");
+        StringBuilder body = new StringBuilder();
         for (Item item : items) {
             body.append(item.label()).append(": ").append(item.readout()).append('\n');
             if (item.tone() == ReadinessTone.BLOCKED) {

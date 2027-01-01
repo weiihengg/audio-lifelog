@@ -36,7 +36,6 @@ import com.audio.lifelog.permissions.FirstRunGate;
 import com.audio.lifelog.permissions.OnboardingFlagStore;
 import com.audio.lifelog.permissions.PermissionChecks;
 import com.audio.lifelog.permissions.ServiceStartPolicy;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -526,7 +525,7 @@ public final class MainActivity extends Activity {
         if (!gate.shouldShowBatteryPrompt()) {
             return;
         }
-        new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
+        LifelogDialogs.builder(this)
                 .setTitle(R.string.battery_title)
                 .setMessage(R.string.battery_message)
                 .setPositiveButton(R.string.battery_allow, (dialog, which) -> {

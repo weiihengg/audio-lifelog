@@ -29,6 +29,21 @@ ANDROID_COLORS_XML = (
 ANDROID_THEMES_XML = (
     REPO_ROOT / "android" / "app" / "src" / "main" / "res" / "values" / "themes.xml"
 )
+ANDROID_MAIN_JAVA = (
+    REPO_ROOT / "android" / "app" / "src" / "main" / "java"
+)
+ANDROID_DIALOG_HELPER_JAVA = (
+    ANDROID_MAIN_JAVA / "com" / "audio" / "lifelog" / "ui" / "LifelogDialogs.java"
+)
+ANDROID_DROPDOWN_ADAPTER_JAVA = (
+    ANDROID_MAIN_JAVA / "com" / "audio" / "lifelog" / "ui" / "LifelogDropdownAdapter.java"
+)
+ANDROID_DROPDOWN_XML = (
+    REPO_ROOT / "android" / "app" / "src" / "main" / "res" / "layout" / "item_lifelog_dropdown.xml"
+)
+ANDROID_TRIGGER_DIALOG_XML = (
+    REPO_ROOT / "android" / "app" / "src" / "main" / "res" / "layout" / "dialog_trigger_test.xml"
+)
 AUDIT_DASHBOARD_JAVA = (
     REPO_ROOT
     / "android"
@@ -343,6 +358,89 @@ class UiQaGateTest(unittest.TestCase):
                 "@drawable/bg_popup_surface",
                 f"{style_name} must use the monochrome popup surface drawable",
             )
+
+    def test_android_dialogs_share_surface_helper_and_polished_dropdowns(self) -> None:
+        self.assertTrue(ANDROID_DIALOG_HELPER_JAVA.is_file(), "Missing LifelogDialogs helper")
+        helper = ANDROID_DIALOG_HELPER_JAVA.read_text(encoding="utf-8")
+        for token in (
+            "MaterialAlertDialogBuilder",
+            "ThemeOverlay_Lifelog_Dialog",
+            "lifelog_canvas",
+            "lifelog_outline_strong",
+            "setStroke",
+        ):
+            self.assertIn(token, helper, f"LifelogDialogs must enforce {token}")
+
+        for java_file in sorted(ANDROID_MAIN_JAVA.rglob("*.java")):
+            source = java_file.read_text(encoding="utf-8")
+            if java_file != ANDROID_DIALOG_HELPER_JAVA:
+                self.assertNotIn(
+                    "new MaterialAlertDialogBuilder",
+                    source,
+                    f"{java_file.name} must use LifelogDialogs.builder so transient surfaces "
+                    "cannot drift from the monochrome canvas",
+                )
+
+        trigger_xml = ANDROID_TRIGGER_DIALOG_XML.read_text(encoding="utf-8")
+        trigger_root = ET.fromstring(trigger_xml)
+        trigger_ids = {
+            el.attrib[f"{ANDROID_NS}id"].split("/")[-1]
+            for el in trigger_root.iter()
+            if f"{ANDROID_NS}id" in el.attrib
+        }
+        required_trigger_ids = {
+            "trigger_test_summary_dot",
+            "trigger_test_summary",
+            "trigger_test_subtitle",
+            "trigger_test_posture_dot",
+            "trigger_test_posture_value",
+            "trigger_test_stillness_dot",
+            "trigger_test_stillness_value",
+            "trigger_test_progress",
+            "trigger_test_conditions",
+        }
+        missing = required_trigger_ids - trigger_ids
+        self.assertFalse(
+            missing, f"dialog_trigger_test.xml missing live condition IDs: {sorted(missing)}"
+        )
+        for element_id in ("trigger_test_summary", "trigger_test_posture_value",
+                           "trigger_test_stillness_value", "trigger_test_conditions"):
+            element = next(
+                el
+                for el in trigger_root.iter()
+                if el.attrib.get(f"{ANDROID_NS}id", "").endswith(f"/{element_id}")
+            )
+            self.assertEqual(
+                element.attrib.get(f"{ANDROID_NS}accessibilityLiveRegion"),
+                "polite",
+                f"{element_id} must announce live readiness updates",
+            )
+        progress = next(
+            el
+            for el in trigger_root.iter()
+            if el.attrib.get(f"{ANDROID_NS}id", "").endswith("/trigger_test_progress")
+        )
+        self.assertEqual(progress.attrib.get(f"{ANDROID_NS}importantForAccessibility"), "no")
+        self.assertIn("bg_popup_surface", trigger_xml)
+        self.assertIn("bg_dropdown_row", ANDROID_DROPDOWN_XML.read_text(encoding="utf-8"))
+
+        self.assertTrue(ANDROID_DROPDOWN_ADAPTER_JAVA.is_file(), "Missing LifelogDropdownAdapter")
+        adapter = ANDROID_DROPDOWN_ADAPTER_JAVA.read_text(encoding="utf-8")
+        for token in (
+            "getDropDownView",
+            "getSelectedItemPosition",
+            "dropdown_selected_check",
+            "setActivated",
+            "setContentDescription",
+        ):
+            self.assertIn(token, adapter, f"LifelogDropdownAdapter must use {token}")
+
+        dropdown = ET.parse(ANDROID_DROPDOWN_XML).getroot()
+        dropdown_text = ANDROID_DROPDOWN_XML.read_text(encoding="utf-8")
+        self.assertIn("@android:id/text1", dropdown_text)
+        self.assertIn("@+id/dropdown_selected_check", dropdown_text)
+        self.assertIn("@+id/dropdown_divider", dropdown_text)
+        self.assertEqual(dropdown.attrib.get(f"{ANDROID_NS}background"), "@drawable/bg_dropdown_row")
 
     def test_android_main_activity_has_six_semantic_condition_readiness_indicators(self) -> None:
         root = ET.parse(ACTIVITY_MAIN_XML).getroot()

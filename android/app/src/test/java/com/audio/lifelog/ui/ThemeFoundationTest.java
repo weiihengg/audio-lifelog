@@ -115,6 +115,22 @@ public class ThemeFoundationTest {
     }
 
     @Test
+    public void lifelogDialogsBuilder_appliesCanvasFillAndHairlineOutline() {
+        Context app = RuntimeEnvironment.getApplication();
+        app.setTheme(R.style.Theme_Lifelog);
+        Context themed = new ContextThemeWrapper(app, R.style.Theme_Lifelog);
+
+        Drawable background = LifelogDialogs.builder(themed).getBackground();
+        assertTrue("LifelogDialogs must return a MaterialShapeDrawable surface",
+                background instanceof MaterialShapeDrawable);
+        MaterialShapeDrawable shape = (MaterialShapeDrawable) background;
+        assertEquals(Color.parseColor("#FFFFFF"), shape.getFillColor().getDefaultColor());
+        assertNotNull("Dialogs must draw a hairline outline stroke", shape.getStrokeColor());
+        assertEquals(Color.parseColor("#D1D5DB"), shape.getStrokeColor().getDefaultColor());
+        assertEquals(themed.getResources().getDisplayMetrics().density, shape.getStrokeWidth(), 0.01f);
+    }
+
+    @Test
     public void allCoreActivities_inflateCleanlyUnderLifelogTheme() {
         assertInflates(MainActivity.class);
         assertInflates(AuditDashboardActivity.class);

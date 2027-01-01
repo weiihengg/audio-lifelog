@@ -4,9 +4,9 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
 import androidx.appcompat.app.AlertDialog;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.os.Bundle;
@@ -19,6 +19,7 @@ import android.widget.AdapterView;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.EditText;
+import android.widget.ProgressBar;
 import android.widget.RadioGroup;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -37,6 +38,9 @@ import com.audio.lifelog.offload.WorkManagerOffloadScheduler;
 import com.audio.lifelog.sync.HttpSyncTransport;
 import com.audio.lifelog.sync.ProbeResult;
 import com.audio.lifelog.sync.SyncTarget;
+import com.audio.lifelog.ui.ConditionReadinessModel;
+import com.audio.lifelog.ui.LifelogDialogs;
+import com.audio.lifelog.ui.LifelogDropdownAdapter;
 import com.audio.lifelog.updates.LaunchUpdateCheck;
 import com.audio.lifelog.permissions.PermissionChecks;
 import com.audio.lifelog.wifi.WifiSsidReader;
@@ -80,6 +84,10 @@ public final class SettingsActivity extends Activity {
     };
     private static final int[] SYNC_FREQ_RADIO_IDS = {
             R.id.sync_freq_off, R.id.sync_freq_daily, R.id.sync_freq_weekly
+    };
+    private static final int[] QUIET_DAY_IDS = {
+            R.id.quiet_day_mon, R.id.quiet_day_tue, R.id.quiet_day_wed, R.id.quiet_day_thu,
+            R.id.quiet_day_fri, R.id.quiet_day_sat, R.id.quiet_day_sun
     };
 
     private SettingsRepository repository;
@@ -429,26 +437,20 @@ public final class SettingsActivity extends Activity {
                 ? new HapticCuePlayer(new AndroidVibratorOutput(vibrator))
                 : new HapticCuePlayer(pattern -> { });
 
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
-                .setTitle("Testing Trigger & Sensors")
-                .setMessage("Place your phone flat on a desk and keep it still...\n\n"
-                        + "Posture: Waiting\nStillness: 0.0 / 3.0s")
-                .setNegativeButton("Close", null)
+        View content = getLayoutInflater().inflate(R.layout.dialog_trigger_test, null);
+        AlertDialog dialog = LifelogDialogs.builder(this)
+                .setTitle(R.string.trigger_test_title)
+                .setView(content)
+                .setNegativeButton(R.string.trigger_test_close, null)
                 .create();
 
         TriggerTestSession session = new TriggerTestSession(mode, sampler, cuePlayer, snapshot ->
                 runOnUiThread(() -> {
-                    if (!dialog.isShowing()) {
-                        return;
-                    }
-                    if (snapshot.state() == com.audio.lifelog.debounce.State.RECORDING) {
-                        dialog.setTitle("✓ System Working");
-                        dialog.setMessage("Trigger verified (" + snapshot.postureLabel()
-                                + ").\n\nNo audio file was saved (dry-run test).");
-                    } else {
-                        dialog.setMessage(formatTestStatus(snapshot));
+                    if (dialog.isShowing()) {
+                        renderTriggerTest(dialog, content, snapshot);
                     }
                 }));
+        renderTriggerTest(dialog, content, session.snapshot());
 
         SensorListenerController testSensors = new SensorListenerController(this, event -> {
             long ts = event.timestamp;
@@ -478,12 +480,63 @@ public final class SettingsActivity extends Activity {
         testSensors.setArmed(true);
     }
 
-    private String formatTestStatus(LifelogStatusSnapshot snapshot) {
-        boolean quietActive = com.audio.lifelog.settings.QuietScheduleEvaluator.isQuietAt(
-                repository.load().quietSchedules(), java.time.ZonedDateTime.now());
-        boolean micGranted = com.audio.lifelog.permissions.PermissionChecks.hasRecordAudio(this);
-        return com.audio.lifelog.ui.ConditionReadinessModel.formatDryRunMessage(
-                snapshot, quietActive, micGranted);
+    private void renderTriggerTest(AlertDialog dialog, View content, LifelogStatusSnapshot snapshot) {
+        boolean passed = snapshot.state() == com.audio.lifelog.debounce.State.RECORDING;
+        boolean postureReady = snapshot.postureReady();
+        boolean stillnessReady = snapshot.stillnessReady();
+        int green = getColor(R.color.lifelog_accent_synced);
+        int amber = getColor(R.color.lifelog_accent_armed);
+
+        dialog.setTitle(passed ? R.string.trigger_test_verified_title : R.string.trigger_test_title);
+        TextView summary = content.findViewById(R.id.trigger_test_summary);
+        TextView subtitle = content.findViewById(R.id.trigger_test_subtitle);
+        View summaryDot = content.findViewById(R.id.trigger_test_summary_dot);
+        View postureDot = content.findViewById(R.id.trigger_test_posture_dot);
+        View stillnessDot = content.findViewById(R.id.trigger_test_stillness_dot);
+        TextView postureValue = content.findViewById(R.id.trigger_test_posture_value);
+        TextView stillnessValue = content.findViewById(R.id.trigger_test_stillness_value);
+        ProgressBar progress = content.findViewById(R.id.trigger_test_progress);
+        TextView conditions = content.findViewById(R.id.trigger_test_conditions);
+
+        if (passed) {
+            summary.setText(R.string.trigger_test_summary_verified);
+            subtitle.setText(R.string.trigger_test_instruction_verified);
+        } else if (postureReady) {
+            summary.setText(R.string.trigger_test_summary_settling);
+            subtitle.setText(R.string.trigger_test_instruction);
+        } else {
+            summary.setText(R.string.trigger_test_summary_waiting);
+            subtitle.setText(R.string.trigger_test_instruction);
+        }
+
+        summaryDot.setBackgroundTintList(ColorStateList.valueOf(passed ? green : amber));
+        postureDot.setBackgroundTintList(ColorStateList.valueOf(postureReady ? green : amber));
+        stillnessDot.setBackgroundTintList(ColorStateList.valueOf(stillnessReady ? green : amber));
+
+        postureValue.setText(postureReady
+                ? "✓ " + snapshot.postureLabel()
+                : snapshot.postureLabel());
+        double required = Math.max(0.0, snapshot.stillnessRequiredSeconds());
+        double elapsed = Math.max(0.0, Math.min(snapshot.stillnessSeconds(), required));
+        stillnessValue.setText(stillnessReady
+                ? "✓ " + getString(R.string.trigger_test_ready)
+                : String.format(java.util.Locale.US, "%.1f / %.1fs", elapsed, required));
+
+        int progressPercent = required > 0.0
+                ? (int) Math.round(100.0 * elapsed / required) : 0;
+        if (stillnessReady) {
+            progressPercent = 100;
+        }
+        progress.setProgress(Math.max(0, Math.min(100, progressPercent)));
+        progress.setProgressTintList(ColorStateList.valueOf(stillnessReady ? green : amber));
+
+        if (conditions != null) {
+            boolean quietActive = com.audio.lifelog.settings.QuietScheduleEvaluator.isQuietAt(
+                    repository.load().quietSchedules(), java.time.ZonedDateTime.now());
+            boolean micGranted = PermissionChecks.hasRecordAudio(this);
+            conditions.setText(ConditionReadinessModel.formatDryRunConditions(
+                    snapshot, quietActive, micGranted));
+        }
     }
 
     private static int deskModeIndex(DeskTriggerMode mode) {
@@ -616,7 +669,7 @@ public final class SettingsActivity extends Activity {
             saveFromViews(); // already granted: an OS prompt would be pointless
             return;
         }
-        new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
+        LifelogDialogs.builder(this)
                 .setTitle(R.string.wifi_permission_title)
                 .setMessage(R.string.wifi_permission_message)
                 .setPositiveButton(R.string.wifi_permission_continue,
@@ -645,7 +698,7 @@ public final class SettingsActivity extends Activity {
     private void onAddCurrentNetwork() {
         String ssid = ssidReader.currentSsid(locationGranted());
         if (ssid == null) {
-            new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
+            LifelogDialogs.builder(this)
                     .setTitle(R.string.wifi_ssid_unavailable_title)
                     .setMessage(R.string.wifi_ssid_unavailable_message)
                     .setPositiveButton(android.R.string.ok, null)
@@ -699,15 +752,10 @@ public final class SettingsActivity extends Activity {
     }
 
     private void showPairingJsonPasteDialog(String message) {
-        EditText input = new EditText(this);
-        input.setHint(R.string.settings_pairing_qr_paste_hint);
-        int padH = Math.round(24 * getResources().getDisplayMetrics().density);
-        int padV = Math.round(8 * getResources().getDisplayMetrics().density);
-        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
-        container.setPadding(padH, padV, padH, 0);
-        container.addView(input);
-        MaterialAlertDialogBuilder builder =
-                new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
+        View container = getLayoutInflater().inflate(R.layout.dialog_pairing_paste, null);
+        EditText input = container.findViewById(R.id.pairing_paste_input);
+        com.google.android.material.dialog.MaterialAlertDialogBuilder builder =
+                LifelogDialogs.builder(this)
                         .setTitle(R.string.settings_pairing_qr_paste_title)
                         .setView(container)
                         .setPositiveButton(android.R.string.ok,
@@ -740,7 +788,7 @@ public final class SettingsActivity extends Activity {
             }
             return true;
         } catch (IllegalArgumentException invalid) {
-            new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
+            LifelogDialogs.builder(this)
                     .setTitle(R.string.settings_pairing_qr_invalid_title)
                     .setMessage(invalid.getMessage())
                     .setPositiveButton(android.R.string.ok, null)
@@ -757,11 +805,7 @@ public final class SettingsActivity extends Activity {
         if (spinner == null) {
             return;
         }
-        android.widget.ArrayAdapter<CharSequence> adapter =
-                android.widget.ArrayAdapter.createFromResource(
-                        this, arrayResId, R.layout.item_lifelog_spinner);
-        adapter.setDropDownViewResource(R.layout.item_lifelog_dropdown);
-        spinner.setAdapter(adapter);
+        spinner.setAdapter(new LifelogDropdownAdapter(this, spinner, arrayResId));
     }
 
     private boolean motionAccessGranted() {
@@ -798,7 +842,7 @@ public final class SettingsActivity extends Activity {
             saveFromViews(); // already granted: an OS prompt would be pointless
             return;
         }
-        new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
+        LifelogDialogs.builder(this)
                 .setTitle(R.string.transit_permission_title)
                 .setMessage(R.string.transit_permission_message)
                 .setPositiveButton(R.string.transit_permission_continue,
@@ -1207,39 +1251,26 @@ public final class SettingsActivity extends Activity {
     }
 
     private void openAddQuietScheduleDialog() {
-        android.widget.LinearLayout body = new android.widget.LinearLayout(this);
-        body.setOrientation(android.widget.LinearLayout.VERTICAL);
-        body.setPadding(dp(16), dp(8), dp(16), dp(8));
-
-        EditText labelInput = new EditText(this);
-        labelInput.setHint("Label (e.g. Sleep, Commute)");
+        View body = getLayoutInflater().inflate(R.layout.dialog_quiet_schedule, null);
+        EditText labelInput = body.findViewById(R.id.quiet_label_input);
+        EditText startInput = body.findViewById(R.id.quiet_start_input);
+        EditText endInput = body.findViewById(R.id.quiet_end_input);
         labelInput.setText("Sleep");
-        body.addView(labelInput);
-
-        EditText startInput = new EditText(this);
-        startInput.setHint("Start HH:mm (e.g. 22:30)");
         startInput.setText("22:30");
-        body.addView(startInput);
-
-        EditText endInput = new EditText(this);
-        endInput.setHint("End HH:mm (e.g. 06:30)");
         endInput.setText("06:30");
-        body.addView(endInput);
 
         java.time.DayOfWeek[] allDays = java.time.DayOfWeek.values();
-        android.widget.CheckBox[] dayBoxes = new android.widget.CheckBox[allDays.length];
+        android.widget.CompoundButton[] dayBoxes =
+                new android.widget.CompoundButton[allDays.length];
         for (int i = 0; i < allDays.length; i++) {
-            android.widget.CheckBox cb = new android.widget.CheckBox(this);
-            cb.setText(allDays[i].name().substring(0, 3));
-            cb.setChecked(true);
-            dayBoxes[i] = cb;
-            body.addView(cb);
+            dayBoxes[i] = body.findViewById(QUIET_DAY_IDS[i]);
+            dayBoxes[i].setChecked(true);
         }
 
-        new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
-                .setTitle("Add Quiet Schedule")
+        LifelogDialogs.builder(this)
+                .setTitle(R.string.quiet_schedule_title)
                 .setView(body)
-                .setPositiveButton("Add", (d, w) -> {
+                .setPositiveButton(R.string.quiet_schedule_add, (d, w) -> {
                     int startMin = parseHhMm(startInput.getText().toString(), 22 * 60 + 30);
                     int endMin = parseHhMm(endInput.getText().toString(), 6 * 60 + 30);
                     java.util.Set<java.time.DayOfWeek> days =
