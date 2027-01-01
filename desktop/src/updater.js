@@ -147,11 +147,17 @@ export async function checkLatestDesktopRelease({
     }
 
     const asset = selectInstallerAsset(latest, platform);
+    const expectedSha256 =
+      typeof asset?.digest === "string" && asset.digest.trim().toLowerCase().startsWith("sha256:")
+        ? asset.digest.trim().toLowerCase()
+        : null;
     return {
       status: "update-available",
       latestVersion: latest.tag_name,
       assetName: asset?.name ?? null,
-      downloadUrl: asset?.browser_download_url ?? latest.html_url ?? null,
+      downloadUrl: asset?.browser_download_url ?? null,
+      releaseUrl: latest.html_url ?? null,
+      expectedSha256,
       message: `Update available (${channel}): ${latest.tag_name}`,
     };
   } catch (err) {

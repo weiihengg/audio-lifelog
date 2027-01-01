@@ -72,6 +72,14 @@ _Avoid_: Skin, dark theme, styling
 The linear resonant actuator haptic subsystem that synthesizes crisp mechanical clicks, ticks, and escalating waveforms across state transitions and UI controls.
 _Avoid_: Buzzer, vibrator, vibration profile
 
+**Condition Readiness Indicator**:
+A compact on-screen status indicator (semantic micro-dot + `✓`/`✗`/progress text + TalkBack label) for each trigger condition (**Wi-Fi, Motion, Desk, Still, Private, Mic**) derived from the authoritative trigger state machine. Distinct from simulated physical Glyph Matrix hardware views.
+_Avoid_: Glyph bar, LED simulator
+
+**Transient Surface**:
+Any floating or modal UI surface rendered above the primary canvas — dialogs, alert sheets, popup menus, Spinner dropdowns, and list popups. Must share the exact `#FFFFFF` monochrome canvas (`lifelog_canvas`) with hairline outline and zero Material 3 lavender tint.
+_Avoid_: Stock popup, system overlay
+
 ## Release & Distribution
 
 **Stable Release**:
