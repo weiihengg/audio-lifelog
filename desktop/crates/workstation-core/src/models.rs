@@ -17,7 +17,11 @@ pub const SELECTION_FILE_NAME: &str = "transcription_model.json";
 /// Safety margin added to total download bytes when checking free disk space (64 MiB).
 pub const DISK_SAFETY_MARGIN_BYTES: u64 = 64 * 1024 * 1024;
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(120);
+const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(60);
 const TEMP_ROOT_DIR: &str = ".tmp";
+const BACKUP_ROOT_DIR: &str = ".backups";
+const ALLOWED_HF_HOST: &str = "huggingface.co";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -56,6 +60,52 @@ impl ModelFileSpec {
             self.repo_id, self.revision, self.filename
         )
     }
+}
+
+/// Validates that a model download base URL uses HTTPS on the allowed Hugging Face host.
+/// In unit tests (`cfg(test)`), plain HTTP loopback URLs are allowed for local mock servers.
+pub fn validate_base_url(base_url: &str) -> Result<String, String> {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|e| format!("Invalid model download base URL '{trimmed}': {e}"))?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| format!("Model download base URL '{trimmed}' is missing a host"))?;
+    let scheme = parsed.scheme();
+
+    #[cfg(test)]
+    if scheme == "http" && (host == "127.0.0.1" || host == "localhost") {
+        return Ok(trimmed.to_string());
+    }
+
+    if scheme != "https" {
+        return Err(format!(
+            "Model download base URL must use HTTPS (got '{scheme}://')"
+        ));
+    }
+    if !host.eq_ignore_ascii_case(ALLOWED_HF_HOST) {
+        return Err(format!(
+            "Model download host '{host}' is not allowed (expected '{ALLOWED_HF_HOST}')"
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Guards the active transcription command (`verify_audio.py`) against receiving an
+/// incompatible GGML Hugging Face catalog ID until `transcribe-rs` is wired.
+pub fn validate_legacy_whisper_model(
+    requested: Option<&str>,
+    catalog: &[ModelCatalogEntry],
+) -> Result<Option<String>, String> {
+    let Some(raw) = requested.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if catalog.iter().any(|m| m.id == raw) {
+        return Err(format!(
+            "Model '{raw}' is a GGML catalog download for the upcoming native engine and cannot be passed to faster-whisper (verify_audio.py). Select a legacy profile (tiny, base, small, medium) in Settings → Transcription."
+        ));
+    }
+    Ok(Some(raw.to_string()))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -137,7 +187,7 @@ impl EngineStatus {
             update_strategy:
                 "Pinned crate/runtime versions updated through normal app releases; model weights are managed independently in-app with SHA-256 verification."
                     .to_string(),
-            note: "Local model download and verification are active. Native Rust inference is wired behind the AudioTranscriber seam; standalone backend/verify_audio.py remains available."
+            note: "Local GGML model download and verification are active for the upcoming native engine. Active transcription still uses backend/verify_audio.py (faster-whisper) with legacy profiles (tiny, base, small, medium) until transcribe-rs is linked."
                 .to_string(),
         }
     }
@@ -189,7 +239,8 @@ impl ModelProgressSink for NoopProgressSink {
     fn emit(&self, _event: ModelProgressEvent) {}
 }
 
-/// Curated static Hugging Face catalog matching `.docs/specs/inhouse-transcription/spec.md`.
+/// Curated static Hugging Face catalog (Whisper GGML weights are content-hash-pinned
+/// at revision `main`; Parakeet weights remain honestly unverified/fail-closed).
 pub fn curated_catalog() -> Vec<ModelCatalogEntry> {
     let whisper_repo = "ggerganov/whisper.cpp";
     let whisper_rev = "main";
@@ -713,16 +764,70 @@ pub fn default_models_dir(app_data_dir: &Path) -> PathBuf {
 
 #[derive(Debug)]
 struct ActiveDownload {
+    id: u64,
     model_id: String,
     cancel: Arc<AtomicBool>,
+    cancel_notify: Arc<tokio::sync::Notify>,
     progress: ModelProgressEvent,
 }
 
 #[derive(Debug, Default)]
 struct RuntimeState {
+    next_download_id: u64,
     active_download: Option<ActiveDownload>,
     failed: HashMap<String, (String, String)>,
-    transcribing_model_id: Option<String>,
+    transcribing_models: HashMap<String, usize>,
+}
+
+/// RAII guard preventing deletion of a model while a transcription job is using it.
+pub struct TranscribingGuard {
+    manager: Arc<ModelManager>,
+    model_id: String,
+}
+
+impl Drop for TranscribingGuard {
+    fn drop(&mut self) {
+        self.manager.release_transcribing_model(&self.model_id);
+    }
+}
+
+struct TempDirGuard {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl TempDirGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        if self.armed && self.path.exists() {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+fn dir_size_bytes(path: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total: u64 = 0;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            total = total.saturating_add(dir_size_bytes(&p));
+        } else if let Ok(meta) = entry.metadata() {
+            total = total.saturating_add(meta.len());
+        }
+    }
+    total
 }
 
 pub struct ModelManager {
@@ -757,20 +862,26 @@ impl ModelManager {
         hardware_probe: Arc<dyn HardwareProbe>,
     ) -> Result<Self, String> {
         validate_catalog(&catalog)?;
+        let validated_base_url = validate_base_url(&base_url)?;
         let http_client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(15))
+            .connect_timeout(DOWNLOAD_CONNECT_TIMEOUT)
+            .read_timeout(DOWNLOAD_READ_TIMEOUT)
             .build()
             .map_err(|e| format!("Failed to initialize model download client: {e}"))?;
         Ok(Self {
             models_dir,
             config_dir,
-            base_url,
+            base_url: validated_base_url,
             catalog,
             free_space,
             hardware_probe,
             runtime: Mutex::new(RuntimeState::default()),
             http_client,
         })
+    }
+
+    pub fn catalog(&self) -> &[ModelCatalogEntry] {
+        &self.catalog
     }
 
     pub fn models_dir(&self) -> &Path {
@@ -788,8 +899,47 @@ impl ModelManager {
         self.models_dir.join(TEMP_ROOT_DIR)
     }
 
-    /// Best-effort cleanup of stale temp directories left by interrupted runs.
+    fn backup_root(&self) -> PathBuf {
+        self.models_dir.join(BACKUP_ROOT_DIR)
+    }
+
+    /// Restores any interrupted replace-existing swap backups stored outside `.tmp`.
+    pub fn recover_interrupted_swaps(&self) {
+        let backup_root = self.backup_root();
+        if !backup_root.exists() {
+            return;
+        }
+        if let Ok(entries) = fs::read_dir(&backup_root) {
+            for entry in entries.flatten() {
+                let bak_path = entry.path();
+                let Some(name) = bak_path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                let Some((model_id, _nonce)) = name.split_once(".bak-") else {
+                    continue;
+                };
+                if !is_safe_segment(model_id) {
+                    continue;
+                }
+                let final_dir = self.models_dir.join(model_id);
+                if !final_dir.exists() {
+                    let _ = fs::rename(&bak_path, &final_dir);
+                } else {
+                    let _ = if bak_path.is_dir() {
+                        fs::remove_dir_all(&bak_path)
+                    } else {
+                        fs::remove_file(&bak_path)
+                    };
+                }
+            }
+        }
+        let _ = fs::remove_dir(&backup_root);
+    }
+
+    /// Best-effort cleanup of stale temp directories left by interrupted runs,
+    /// plus recovery of any interrupted swap backups kept outside `.tmp`.
     pub fn cleanup_stale_temp_dirs(&self) {
+        self.recover_interrupted_swaps();
         let tmp_root = self.temp_root();
         if !tmp_root.exists() {
             return;
@@ -808,8 +958,92 @@ impl ModelManager {
 
     pub fn set_transcribing_model(&self, model_id: Option<String>) {
         if let Ok(mut rt) = self.runtime.lock() {
-            rt.transcribing_model_id = model_id;
+            rt.transcribing_models.clear();
+            if let Some(id) = model_id {
+                rt.transcribing_models.insert(id, 1);
+            }
         }
+    }
+
+    pub fn acquire_transcribing_guard(self: &Arc<Self>, model_id: &str) -> TranscribingGuard {
+        if let Ok(mut rt) = self.runtime.lock() {
+            *rt.transcribing_models
+                .entry(model_id.to_string())
+                .or_insert(0) += 1;
+        }
+        TranscribingGuard {
+            manager: Arc::clone(self),
+            model_id: model_id.to_string(),
+        }
+    }
+
+    fn release_transcribing_model(&self, model_id: &str) {
+        if let Ok(mut rt) = self.runtime.lock() {
+            if let Some(count) = rt.transcribing_models.get_mut(model_id) {
+                if *count <= 1 {
+                    rt.transcribing_models.remove(model_id);
+                } else {
+                    *count -= 1;
+                }
+            }
+        }
+    }
+
+    pub fn is_transcribing(&self, model_id: &str) -> bool {
+        self.runtime
+            .lock()
+            .map(|rt| rt.transcribing_models.get(model_id).copied().unwrap_or(0) > 0)
+            .unwrap_or(false)
+    }
+
+    /// Re-hashes all installed files of a model against its pinned SHA-256 digests.
+    pub fn verify_installed_model(&self, model_id: &str) -> Result<bool, String> {
+        let entry = self
+            .catalog
+            .iter()
+            .find(|m| m.id == model_id)
+            .ok_or_else(|| format!("Unknown transcription model '{model_id}'"))?;
+        if !entry.hashes_verified || entry.files.iter().any(|f| f.sha256.is_none()) {
+            return Err(format!(
+                "{} cannot be verified because its SHA-256 checksums are pending live verification.",
+                entry.display_name
+            ));
+        }
+        let dir = self.model_dir(model_id)?;
+        if !dir.is_dir() {
+            return Ok(false);
+        }
+        for file in &entry.files {
+            let expected = file.sha256.as_deref().unwrap_or_default();
+            let path = dir.join(&file.filename);
+            let mut f = match File::open(&path) {
+                Ok(f) => f,
+                Err(_) => return Ok(false),
+            };
+            let mut hasher = Sha256::new();
+            let mut buf = [0u8; 64 * 1024];
+            let mut total: u64 = 0;
+            loop {
+                match std::io::Read::read(&mut f, &mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        total = total.saturating_add(n as u64);
+                        hasher.update(&buf[..n]);
+                    }
+                    Err(e) => {
+                        return Err(format!("Failed to read '{}': {e}", file.filename));
+                    }
+                }
+            }
+            if total != file.size_bytes {
+                return Ok(false);
+            }
+            let actual = hex::encode(hasher.finalize());
+            if !actual.eq_ignore_ascii_case(expected) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn selection_path(&self) -> PathBuf {
@@ -970,13 +1204,17 @@ impl ModelManager {
     }
 
     pub fn cancel_download(&self, model_id: &str) -> Result<(), String> {
-        let rt = self
+        let mut rt = self
             .runtime
             .lock()
             .map_err(|_| "Model manager state lock poisoned".to_string())?;
         if let Some(active) = &rt.active_download {
             if active.model_id == model_id {
                 active.cancel.store(true, Ordering::SeqCst);
+                active.cancel_notify.notify_waiters();
+                // Release the active slot immediately so a follow-up retry does not race
+                // the cooperative stream loop and see "already in progress".
+                rt.active_download = None;
                 return Ok(());
             }
         }
@@ -1003,7 +1241,7 @@ impl ModelManager {
                     ));
                 }
             }
-            if rt.transcribing_model_id.as_deref() == Some(model_id) {
+            if rt.transcribing_models.get(model_id).copied().unwrap_or(0) > 0 {
                 return Err(format!(
                     "Cannot delete '{}' while it is actively transcribing.",
                     entry.display_name
@@ -1049,6 +1287,7 @@ impl ModelManager {
         }
 
         let cancel_flag = Arc::new(AtomicBool::new(false));
+        let cancel_notify = Arc::new(tokio::sync::Notify::new());
         let initial_event = ModelProgressEvent {
             model_id: entry.id.clone(),
             state: ModelDownloadState::Downloading,
@@ -1061,7 +1300,7 @@ impl ModelManager {
             error_message: None,
         };
 
-        {
+        let my_download_id = {
             let mut rt = self
                 .runtime
                 .lock()
@@ -1072,24 +1311,35 @@ impl ModelManager {
                     active.model_id
                 ));
             }
+            rt.next_download_id = rt.next_download_id.wrapping_add(1);
+            let id = rt.next_download_id;
             rt.failed.remove(&entry.id);
             rt.active_download = Some(ActiveDownload {
+                id,
                 model_id: entry.id.clone(),
                 cancel: cancel_flag.clone(),
+                cancel_notify: cancel_notify.clone(),
                 progress: initial_event.clone(),
             });
-        }
+            id
+        };
 
         // Emit immediate start feedback.
         sink.emit(initial_event);
 
-        let result = self
-            .run_download_inner(&entry, &cancel_flag, sink.as_ref())
-            .await;
+        let result = tokio::select! {
+            biased;
+            _ = cancel_notify.notified() => {
+                Err(("cancelled".to_string(), "Download cancelled.".to_string()))
+            }
+            res = self.run_download_inner(&entry, &cancel_flag, sink.as_ref()) => res,
+        };
 
         {
             if let Ok(mut rt) = self.runtime.lock() {
-                rt.active_download = None;
+                if rt.active_download.as_ref().map(|d| d.id) == Some(my_download_id) {
+                    rt.active_download = None;
+                }
                 match &result {
                     Ok(_) => {
                         rt.failed.remove(&entry.id);
@@ -1175,8 +1425,15 @@ impl ModelManager {
         fs::create_dir_all(&self.models_dir)
             .map_err(|e| ("io_error".to_string(), format!("Failed to create models folder: {e}")))?;
 
+        let final_dir = self.models_dir.join(&entry.id);
+        let existing_bytes = if final_dir.exists() {
+            dir_size_bytes(&final_dir)
+        } else {
+            0
+        };
         let required = entry
             .total_bytes
+            .saturating_add(existing_bytes)
             .saturating_add(DISK_SAFETY_MARGIN_BYTES);
         if let Some(free) = self.free_space.available_bytes(&self.models_dir) {
             if free < required {
@@ -1196,22 +1453,21 @@ impl ModelManager {
             .map_err(|e| ("io_error".to_string(), format!("Failed to create staging folder: {e}")))?;
         let mut nonce = [0u8; 6];
         rand::thread_rng().fill_bytes(&mut nonce);
-        let staging_dir = tmp_root.join(format!("{}-{}", entry.id, hex::encode(nonce)));
+        let nonce_hex = hex::encode(nonce);
+        let staging_dir = tmp_root.join(format!("{}-{nonce_hex}", entry.id));
         fs::create_dir_all(&staging_dir)
             .map_err(|e| ("io_error".to_string(), format!("Failed to create temp directory: {e}")))?;
+        let mut staging_guard = TempDirGuard::new(staging_dir.clone());
 
         let result = self
             .stream_and_verify_files(entry, &staging_dir, cancel, sink)
-            .await;
+            .await?;
 
-        if result.is_err() {
-            let _ = fs::remove_dir_all(&staging_dir);
-            return result;
-        }
-
-        let final_dir = self.models_dir.join(&entry.id);
+        let backup_root = self.backup_root();
         let backup_dir = if final_dir.exists() {
-            let bak = tmp_root.join(format!("{}.bak-{}", entry.id, hex::encode(nonce)));
+            fs::create_dir_all(&backup_root)
+                .map_err(|e| ("io_error".to_string(), format!("Failed to create backup folder: {e}")))?;
+            let bak = backup_root.join(format!("{}.bak-{nonce_hex}", entry.id));
             fs::rename(&final_dir, &bak)
                 .map_err(|e| ("io_error".to_string(), format!("Failed to replace existing model: {e}")))?;
             Some(bak)
@@ -1222,18 +1478,20 @@ impl ModelManager {
         if let Err(e) = fs::rename(&staging_dir, &final_dir) {
             if let Some(bak) = backup_dir {
                 let _ = fs::rename(&bak, &final_dir);
+                let _ = fs::remove_dir(&backup_root);
             }
-            let _ = fs::remove_dir_all(&staging_dir);
             return Err((
                 "io_error".to_string(),
                 format!("Failed to finalize model directory: {e}"),
             ));
         }
+        staging_guard.disarm();
         if let Some(bak) = backup_dir {
             let _ = fs::remove_dir_all(&bak);
+            let _ = fs::remove_dir(&backup_root);
         }
 
-        result
+        Ok(result)
     }
 
     async fn stream_and_verify_files(
@@ -1730,5 +1988,236 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("pending live verification"), "unexpected err: {err}");
+    }
+
+    #[test]
+    fn validate_base_url_enforces_https_huggingface_allowlist() {
+        assert_eq!(
+            validate_base_url("https://huggingface.co/").unwrap(),
+            "https://huggingface.co"
+        );
+        assert!(validate_base_url("http://huggingface.co").is_err());
+        assert!(validate_base_url("https://evil.example.com").is_err());
+    }
+
+    #[test]
+    fn validate_legacy_whisper_model_rejects_ggml_catalog_ids() {
+        let catalog = curated_catalog();
+        assert!(validate_legacy_whisper_model(Some("whisper-large-v3-q5_0"), &catalog).is_err());
+        assert!(validate_legacy_whisper_model(Some("whisper-base"), &catalog).is_err());
+        assert_eq!(
+            validate_legacy_whisper_model(Some("base"), &catalog).unwrap(),
+            Some("base".to_string())
+        );
+        assert_eq!(
+            validate_legacy_whisper_model(None, &catalog).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn explicit_null_and_corrupt_selection_json_reload() {
+        let tmp = TempDir::new().unwrap();
+        let cfg = tmp.path().join("config");
+        fs::create_dir_all(&cfg).unwrap();
+        let manager = ModelManager::with_dependencies(
+            tmp.path().join("models"),
+            cfg.clone(),
+            "http://127.0.0.1:9".to_string(),
+            curated_catalog(),
+            Arc::new(FakeFreeSpace(None)),
+            Arc::new(SystemHardwareProbe),
+        )
+        .unwrap();
+
+        fs::write(
+            cfg.join(SELECTION_FILE_NAME),
+            r#"{"selected_model_id": null}"#,
+        )
+        .unwrap();
+        let null_sel = manager.load_selection();
+        assert!(null_sel.selected_model_id.is_none());
+        assert!(null_sel.needs_reselect);
+
+        fs::write(cfg.join(SELECTION_FILE_NAME), "{corrupt json").unwrap();
+        let corrupt_sel = manager.load_selection();
+        assert_eq!(
+            corrupt_sel.selected_model_id.as_deref(),
+            Some(DEFAULT_MODEL_ID)
+        );
+    }
+
+    #[test]
+    fn verify_installed_model_detects_same_size_corruption() {
+        let payload = b"authentic-weights".to_vec();
+        let tmp = TempDir::new().unwrap();
+        let models_dir = tmp.path().join("models");
+        let dir = models_dir.join("test-model");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("model.bin"), &payload).unwrap();
+
+        let manager = ModelManager::with_dependencies(
+            models_dir,
+            tmp.path().join("config"),
+            "http://127.0.0.1:9".to_string(),
+            sample_catalog(&payload, Some(sha256_hex(&payload))),
+            Arc::new(FakeFreeSpace(None)),
+            Arc::new(SystemHardwareProbe),
+        )
+        .unwrap();
+
+        assert!(manager.verify_installed_model("test-model").unwrap());
+
+        let mut corrupted = payload.clone();
+        corrupted[0] ^= 0x01;
+        fs::write(dir.join("model.bin"), &corrupted).unwrap();
+        assert!(!manager.verify_installed_model("test-model").unwrap());
+    }
+
+    #[tokio::test]
+    async fn replace_existing_swap_checks_combined_disk_space_and_recovers_backup_outside_tmp() {
+        let old_payload = b"old-model-bytes-1234".to_vec();
+        let new_payload = b"new-model-bytes-5678".to_vec();
+        let (base_url, server) = spawn_mock_server(new_payload.clone()).await;
+
+        let tmp = TempDir::new().unwrap();
+        let models_dir = tmp.path().join("models");
+        let existing_dir = models_dir.join("test-model");
+        fs::create_dir_all(&existing_dir).unwrap();
+        fs::write(existing_dir.join("model.bin"), &old_payload).unwrap();
+
+        // Enough for new + margin, NOT enough for old + new + margin.
+        let just_new_plus_margin =
+            (new_payload.len() as u64) + DISK_SAFETY_MARGIN_BYTES + 1;
+        let mgr_tight = ModelManager::with_dependencies(
+            models_dir.clone(),
+            tmp.path().join("config"),
+            base_url.clone(),
+            sample_catalog(&new_payload, Some(sha256_hex(&new_payload))),
+            Arc::new(FakeFreeSpace(Some(just_new_plus_margin))),
+            Arc::new(SystemHardwareProbe),
+        )
+        .unwrap();
+        let err = mgr_tight
+            .download_model("test-model", Arc::new(NoopProgressSink))
+            .await
+            .unwrap_err();
+        assert!(err.contains("Not enough disk space"), "unexpected err: {err}");
+        assert_eq!(fs::read(existing_dir.join("model.bin")).unwrap(), old_payload);
+
+        // Enough for old + new + margin -> swap succeeds cleanly.
+        let enough = (old_payload.len() as u64)
+            + (new_payload.len() as u64)
+            + DISK_SAFETY_MARGIN_BYTES
+            + 1024;
+        let mgr_ok = ModelManager::with_dependencies(
+            models_dir.clone(),
+            tmp.path().join("config"),
+            base_url,
+            sample_catalog(&new_payload, Some(sha256_hex(&new_payload))),
+            Arc::new(FakeFreeSpace(Some(enough))),
+            Arc::new(SystemHardwareProbe),
+        )
+        .unwrap();
+        let done = mgr_ok
+            .download_model("test-model", Arc::new(NoopProgressSink))
+            .await
+            .expect("swap should succeed");
+        assert_eq!(done.state, ModelDownloadState::Downloaded);
+        assert_eq!(fs::read(existing_dir.join("model.bin")).unwrap(), new_payload);
+        assert!(!models_dir.join(BACKUP_ROOT_DIR).exists());
+
+        // Simulated crash between rename #1 and rename #2: backup lives in .backups (outside .tmp).
+        let backup_dir = models_dir.join(BACKUP_ROOT_DIR).join("test-model.bak-abc123");
+        fs::create_dir_all(&backup_dir).unwrap();
+        fs::remove_dir_all(&existing_dir).unwrap();
+        fs::write(backup_dir.join("model.bin"), &old_payload).unwrap();
+
+        mgr_ok.cleanup_stale_temp_dirs();
+        assert!(existing_dir.exists(), "backup must be restored on startup");
+        assert_eq!(fs::read(existing_dir.join("model.bin")).unwrap(), old_payload);
+        assert!(!backup_dir.exists());
+
+        server.abort();
+    }
+
+    async fn spawn_slow_mock_server() -> (String, tokio::task::JoinHandle<()>) {
+        let app = Router::new().route(
+            "/org/repo/resolve/rev1/:file",
+            get(|| async {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .body(Body::from(b"slow".to_vec()))
+                    .unwrap()
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    #[tokio::test]
+    async fn concurrent_download_rejected_and_cancel_releases_slot_immediately() {
+        let payload = b"slow".to_vec();
+        let (base_url, server) = spawn_slow_mock_server().await;
+        let tmp = TempDir::new().unwrap();
+        let manager = Arc::new(
+            ModelManager::with_dependencies(
+                tmp.path().join("models"),
+                tmp.path().join("config"),
+                base_url,
+                sample_catalog(&payload, Some(sha256_hex(&payload))),
+                Arc::new(FakeFreeSpace(None)),
+                Arc::new(SystemHardwareProbe),
+            )
+            .unwrap(),
+        );
+
+        let mgr1 = Arc::clone(&manager);
+        let t1 = tokio::spawn(async move {
+            mgr1.download_model("test-model", Arc::new(NoopProgressSink))
+                .await
+        });
+
+        // Wait until the first download acquires the active slot.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // Second concurrent download must be rejected while first is active.
+        let concurrent_err = manager
+            .download_model("test-model", Arc::new(NoopProgressSink))
+            .await
+            .unwrap_err();
+        assert!(
+            concurrent_err.contains("already in progress"),
+            "unexpected err: {concurrent_err}"
+        );
+
+        // Cancel immediately releases the slot so a follow-up retry can start without racing.
+        manager.cancel_download("test-model").unwrap();
+        let mgr2 = Arc::clone(&manager);
+        let t2 = tokio::spawn(async move {
+            mgr2.download_model("test-model", Arc::new(NoopProgressSink))
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // Cancel retry too so the test completes immediately.
+        manager.cancel_download("test-model").unwrap();
+
+        let res1 = t1.await.unwrap();
+        let res2 = t2.await.unwrap();
+        assert!(
+            res1.unwrap_err().to_lowercase().contains("cancel"),
+            "first task should be cancelled"
+        );
+        assert!(
+            res2.unwrap_err().to_lowercase().contains("cancel"),
+            "retry task should have started and then been cancelled, not rejected as already in progress"
+        );
+
+        server.abort();
     }
 }

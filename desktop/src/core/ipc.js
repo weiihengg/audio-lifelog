@@ -53,6 +53,8 @@ export const ipc = {
     invoke("cancel_transcription_model_download", { modelId }),
   deleteTranscriptionModel: (modelId) =>
     invoke("delete_transcription_model", { modelId }),
+  verifyTranscriptionModel: (modelId) =>
+    invoke("verify_transcription_model", { modelId }),
   onTranscriptionModelProgress: (handler) =>
     listen("transcription-model-progress", (event) => handler(event.payload)),
 };

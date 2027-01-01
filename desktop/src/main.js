@@ -11,12 +11,20 @@ let pollingBusy = false;
 let lastReceiverError = "";
 
 async function refreshAll() {
+  store.setState({ modelCatalogLoading: true });
   try {
-    const [status, llmConfig, hindsightConfig, modelCatalog, sessions] = await Promise.all([
+    const [status, llmConfig, hindsightConfig, modelCatalogResult, sessions] = await Promise.all([
       ipc.getStatus(),
       ipc.getLlmConfig(),
       ipc.getHindsightConfig().catch(() => null),
-      ipc.listTranscriptionModels().catch(() => null),
+      ipc
+        .listTranscriptionModels()
+        .then((data) => ({ ok: true, data, error: "" }))
+        .catch((err) => ({
+          ok: false,
+          data: store.getState().modelCatalog,
+          error: `Could not load local model catalog: ${err}`,
+        })),
       ipc.getSessions(),
     ]);
     lastReceiverError = status?.receiver_error || "";
@@ -24,13 +32,17 @@ async function refreshAll() {
       status,
       llmConfig,
       hindsightConfig,
-      modelCatalog,
-      whisperModel: modelCatalog?.selection?.selected_model_id ?? store.getState().whisperModel,
+      modelCatalog: modelCatalogResult.data,
+      modelCatalogError: modelCatalogResult.error,
+      modelCatalogLoading: false,
       sessions,
       globalError: lastReceiverError,
     });
   } catch (err) {
-    store.setState({ globalError: `Could not connect to workstation service: ${err}` });
+    store.setState({
+      modelCatalogLoading: false,
+      globalError: `Could not connect to workstation service: ${err}`,
+    });
   }
 }
 
@@ -134,7 +146,43 @@ const renderInspector = mountInspector(document.getElementById("inspector-pane")
   onOpenSettings: (tab) => settingsModal.open(tab),
 });
 
+let prevAppSlice = null;
+function hasAppSliceChanged(state) {
+  const prev = prevAppSlice;
+  const next = {
+    globalError: state.globalError,
+    nav: state.nav,
+    search: state.search,
+    selectedId: state.selectedId,
+    inspectorTab: state.inspectorTab,
+    status: state.status,
+    sessions: state.sessions,
+    llmConfig: state.llmConfig,
+    hindsightConfig: state.hindsightConfig,
+    whisperModel: state.whisperModel,
+    updateChannel: state.updateChannel,
+    inFlight: state.inFlight,
+  };
+  prevAppSlice = next;
+  if (!prev) return true;
+  return (
+    prev.globalError !== next.globalError ||
+    prev.nav !== next.nav ||
+    prev.search !== next.search ||
+    prev.selectedId !== next.selectedId ||
+    prev.inspectorTab !== next.inspectorTab ||
+    prev.status !== next.status ||
+    prev.sessions !== next.sessions ||
+    prev.llmConfig !== next.llmConfig ||
+    prev.hindsightConfig !== next.hindsightConfig ||
+    prev.whisperModel !== next.whisperModel ||
+    prev.updateChannel !== next.updateChannel ||
+    prev.inFlight !== next.inFlight
+  );
+}
+
 store.subscribe((state) => {
+  if (!hasAppSliceChanged(state)) return;
   if (state.globalError) {
     bannerEl.hidden = false;
     bannerEl.textContent = state.globalError;
@@ -175,7 +223,12 @@ ipc.onTranscriptionModelProgress((event) => {
   const current = store.getState().modelCatalog;
   if (!current) return;
   store.setState({ modelCatalog: applyProgressEvent(current, event) });
-}).catch(() => {});
+}).catch((err) => {
+  console.error("Failed to subscribe to transcription model progress events:", err);
+  store.setState({
+    modelCatalogError: `Live download progress updates are unavailable: ${err}`,
+  });
+});
 
 refreshAll();
 setInterval(refreshSessionsOnly, 3000);

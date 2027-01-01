@@ -39,6 +39,7 @@ export class FakeElement {
     this.children = [];
     this.parentNode = null;
     this.attributes = new Map();
+    this.dataset = {};
     this.listeners = new Map();
     this.style = {};
     this.classList = new FakeClassList();

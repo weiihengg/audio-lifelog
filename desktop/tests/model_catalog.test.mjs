@@ -84,8 +84,19 @@ describe("core/model_catalog", () => {
     assert.equal(downloaded.showDelete, true);
 
     const active = cardActionState(sampleEntry({ state: "downloaded", is_selected: true }), null);
-    assert.equal(active.primaryDisabled, true);
+    assert.equal(active.isActiveState, true);
+    assert.equal(active.primaryAction, null);
+    assert.equal(active.primaryLabel, null);
+    assert.equal(active.showVerify, true);
     assert.equal(active.statusLabel, "Active");
+
+    const lockedForTranscribe = cardActionState(
+      sampleEntry({ state: "downloaded", is_selected: true }),
+      null,
+      { isTranscribing: true }
+    );
+    assert.equal(lockedForTranscribe.deleteDisabled, true);
+    assert.match(lockedForTranscribe.deleteDisabledReason, /transcription job is active/i);
 
     const unverified = cardActionState(
       sampleEntry({ spec: { hashes_verified: false } }),
@@ -93,6 +104,7 @@ describe("core/model_catalog", () => {
     );
     assert.equal(unverified.primaryDisabled, true);
     assert.equal(unverified.primaryLabel, "Checksum pending");
+    assert.match(unverified.disabledReason, /verification/i);
   });
 
   it("applies progress events cleanly without mutating previous snapshots", () => {

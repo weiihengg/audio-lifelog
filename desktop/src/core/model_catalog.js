@@ -47,11 +47,16 @@ export function accuracyBarMeta(spec = {}) {
   return { widthPercent, acc, wer, label, caption, caveat };
 }
 
-export function cardActionState(entry, activeDownloadModelId = null) {
+export function cardActionState(entry, activeDownloadModelId = null, options = {}) {
   const state = entry?.state ?? "not_downloaded";
   const otherDownloading =
     Boolean(activeDownloadModelId) && activeDownloadModelId !== entry?.spec?.id;
   const unverified = entry?.spec?.hashes_verified === false;
+  const isTranscribing = Boolean(options?.isTranscribing);
+  const deleteDisabled = isTranscribing;
+  const deleteDisabledReason = isTranscribing
+    ? "Cannot delete while a transcription job is active."
+    : null;
 
   if (state === "downloading") {
     return {
@@ -61,7 +66,11 @@ export function cardActionState(entry, activeDownloadModelId = null) {
       primaryDisabled: false,
       disabledReason: null,
       showDelete: false,
+      deleteDisabled: false,
+      deleteDisabledReason: null,
+      showVerify: false,
       showProgress: true,
+      isActiveState: false,
     };
   }
   if (state === "verifying") {
@@ -72,18 +81,27 @@ export function cardActionState(entry, activeDownloadModelId = null) {
       primaryDisabled: true,
       disabledReason: null,
       showDelete: false,
+      deleteDisabled: false,
+      deleteDisabledReason: null,
+      showVerify: false,
       showProgress: true,
+      isActiveState: false,
     };
   }
   if (state === "downloaded") {
+    const isActive = Boolean(entry?.is_selected);
     return {
-      statusLabel: entry?.is_selected ? "Active" : "Downloaded",
-      primaryAction: entry?.is_selected ? null : "select",
-      primaryLabel: entry?.is_selected ? "Active model" : "Use Model",
-      primaryDisabled: Boolean(entry?.is_selected),
+      statusLabel: isActive ? "Active" : "Downloaded",
+      primaryAction: isActive ? null : "select",
+      primaryLabel: isActive ? null : "Use Model",
+      primaryDisabled: false,
       disabledReason: null,
       showDelete: true,
+      deleteDisabled,
+      deleteDisabledReason,
+      showVerify: true,
       showProgress: false,
+      isActiveState: isActive,
     };
   }
   if (state === "failed") {
@@ -93,12 +111,16 @@ export function cardActionState(entry, activeDownloadModelId = null) {
       primaryLabel: unverified ? "Checksum pending" : "Retry",
       primaryDisabled: otherDownloading || unverified,
       disabledReason: unverified
-        ? "SHA-256 checksums are pending live verification."
+        ? "SHA-256 checksums are pending live verification (follow-up task required before enabling downloads)."
         : otherDownloading
           ? "Wait for the current download to finish."
           : null,
       showDelete: false,
+      deleteDisabled: false,
+      deleteDisabledReason: null,
+      showVerify: false,
       showProgress: false,
+      isActiveState: false,
     };
   }
   return {
@@ -107,12 +129,16 @@ export function cardActionState(entry, activeDownloadModelId = null) {
     primaryLabel: unverified ? "Checksum pending" : "Download",
     primaryDisabled: otherDownloading || unverified,
     disabledReason: unverified
-      ? "SHA-256 checksums are pending live verification."
+      ? "SHA-256 checksums are pending live verification (follow-up task required before enabling downloads)."
       : otherDownloading
         ? "Another model is downloading. Only one download runs at a time."
         : null,
     showDelete: false,
+    deleteDisabled: false,
+    deleteDisabledReason: null,
+    showVerify: false,
     showProgress: false,
+    isActiveState: false,
   };
 }
 
