@@ -87,7 +87,8 @@ export function mountSessionList(
       syncAllBtn.disabled = syncActive;
       syncAllBtn.textContent = syncActive
         ? "Syncing from Phone…"
-        : `Sync All from Phone (${unimportedCount})`;
+        : `Queue Phone Sync (${unimportedCount})`;
+      syncAllBtn.title = "Queues recordings for your phone to upload on its next sync cycle.";
     } else {
       syncAllBtn.hidden = true;
     }
@@ -238,6 +239,9 @@ export function mountSessionList(
           importBtn.className = "btn on-phone-import-btn";
           importBtn.disabled = syncActive;
           importBtn.textContent = syncActive ? "Waiting…" : "Import";
+          importBtn.title = syncActive
+            ? "Waiting for current phone sync to finish."
+            : "Queue this recording for upload from your phone.";
           importBtn.setAttribute(
             "aria-label",
             `Import ${session.display_name || humanSessionTitle(session.session_id)} from phone`

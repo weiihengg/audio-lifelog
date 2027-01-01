@@ -5,7 +5,9 @@ use crate::storage::{
     PhoneManifestSaveOptions, PhoneRecordingMeta, PhoneRecordingView, SessionSummary,
     TransferRecord,
 };
-use crate::sync_queue::{SyncCommand, SyncProgressSnapshot, SyncQueue};
+use crate::sync_queue::{
+    SyncCommand, SyncProgressSnapshot, SyncQueue, DEFAULT_ITEM_IDLE_TIMEOUT_MS,
+};
 use axum::extract::{DefaultBodyLimit, Multipart, Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -13,7 +15,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -39,9 +41,41 @@ pub struct ReceiverState {
     pub transfers: RwLock<VecDeque<TransferRecord>>,
     pub sync_queue: RwLock<SyncQueue>,
     sync_listener: RwLock<Option<SyncProgressListener>>,
+    session_locks: RwLock<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     active_uploads: AtomicUsize,
     last_peer_seen_at_ms: AtomicU64,
     last_upload: RwLock<Option<(u64, String)>>,
+}
+
+struct SyncUploadDropGuard {
+    state: Arc<ReceiverState>,
+    session_id: String,
+    disarmed: bool,
+}
+
+impl SyncUploadDropGuard {
+    fn new(state: Arc<ReceiverState>, session_id: String) -> Self {
+        Self {
+            state,
+            session_id,
+            disarmed: false,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.disarmed = true;
+    }
+}
+
+impl Drop for SyncUploadDropGuard {
+    fn drop(&mut self) {
+        if !self.disarmed {
+            self.state.report_sync_item_failed(
+                &self.session_id,
+                "Upload interrupted before completion.".to_string(),
+            );
+        }
+    }
 }
 
 struct ActiveUploadGuard<'a> {
@@ -84,10 +118,21 @@ impl ReceiverState {
             transfers: RwLock::new(VecDeque::new()),
             sync_queue: RwLock::new(SyncQueue::new()),
             sync_listener: RwLock::new(None),
+            session_locks: RwLock::new(HashMap::new()),
             active_uploads: AtomicUsize::new(0),
             last_peer_seen_at_ms: AtomicU64::new(0),
             last_upload: RwLock::new(None),
         }
+    }
+
+    fn session_lock(&self, session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        if let Some(lock) = read_recover(&self.session_locks).get(session_id) {
+            return lock.clone();
+        }
+        let mut map = write_recover(&self.session_locks);
+        map.entry(session_id.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
     }
 
     pub fn set_sync_progress_listener(&self, listener: SyncProgressListener) {
@@ -102,7 +147,14 @@ impl ReceiverState {
     }
 
     pub fn phone_sync_status(&self) -> SyncProgressSnapshot {
-        read_recover(&self.sync_queue).snapshot(now_epoch_ms())
+        let now = now_epoch_ms();
+        let expired = write_recover(&self.sync_queue)
+            .expire_stale_downloads(now, DEFAULT_ITEM_IDLE_TIMEOUT_MS);
+        if let Some(snap) = expired {
+            self.emit_sync_progress(snap.clone());
+            return snap;
+        }
+        read_recover(&self.sync_queue).snapshot(now)
     }
 
     pub fn pending_sync_command(&self) -> SyncCommand {
@@ -132,21 +184,6 @@ impl ReceiverState {
         let snap = write_recover(&self.sync_queue).cancel(now);
         self.emit_sync_progress(snap.clone());
         snap
-    }
-
-    fn report_sync_item_started(&self, session_id: &str) {
-        let now = now_epoch_ms();
-        let changed = {
-            let mut q = write_recover(&self.sync_queue);
-            if q.mark_item_started(session_id, now) {
-                Some(q.snapshot(now))
-            } else {
-                None
-            }
-        };
-        if let Some(snap) = changed {
-            self.emit_sync_progress(snap);
-        }
     }
 
     fn report_sync_item_completed(&self, session_id: &str, bytes_received: u64, now_ms: u64) {
@@ -367,11 +404,30 @@ async fn upload_handler(
     if !is_safe_segment(&session_id) {
         return json_error(StatusCode::BAD_REQUEST, "Invalid X-Lifelog-Session-ID header");
     }
-    state.report_sync_item_started(&session_id);
+
+    // Serialize concurrent/retried uploads for the same session ID.
+    let session_mutex = state.session_lock(&session_id);
+    let _session_guard = session_mutex.lock().await;
+
+    // Authoritative cancel enforcement under the sync queue lock before reading/writing payload.
+    {
+        let mut q = write_recover(&state.sync_queue);
+        if let Err(msg) = q.check_upload_allowed(&session_id) {
+            return json_error(StatusCode::CONFLICT, msg);
+        }
+        let now = now_epoch_ms();
+        if q.mark_item_started(&session_id, now) {
+            let snap = q.snapshot(now);
+            drop(q);
+            state.emit_sync_progress(snap);
+        }
+    }
+    let mut drop_guard = SyncUploadDropGuard::new(state.clone(), session_id.clone());
 
     let audio_sha = match parse_optional_digest_header(&headers, "X-Lifelog-SHA256") {
         Ok(v) => v,
         Err(resp) => {
+            drop_guard.disarm();
             state.report_sync_item_failed(&session_id, "Invalid audio checksum header.".to_string());
             return resp;
         }
@@ -379,6 +435,7 @@ async fn upload_handler(
     let metadata_sha = match parse_optional_digest_header(&headers, "X-Lifelog-Metadata-SHA256") {
         Ok(v) => v,
         Err(resp) => {
+            drop_guard.disarm();
             state.report_sync_item_failed(&session_id, "Invalid metadata checksum header.".to_string());
             return resp;
         }
@@ -398,6 +455,7 @@ async fn upload_handler(
                 } else {
                     StatusCode::BAD_REQUEST
                 };
+                drop_guard.disarm();
                 state.report_sync_item_failed(&session_id, format!("Malformed multipart upload: {msg}"));
                 return json_error(status, format!("Malformed multipart upload: {msg}"));
             }
@@ -410,10 +468,10 @@ async fn upload_handler(
             .unwrap_or_else(|| format!("{field_name}.bin"));
         let safe_filename = sanitize_segment(&raw_filename);
         if seen_filenames.contains(&safe_filename) {
-            return json_error(
-                StatusCode::BAD_REQUEST,
-                format!("Duplicate filename in upload: {safe_filename}"),
-            );
+            let err_msg = format!("Duplicate filename in upload: {safe_filename}");
+            drop_guard.disarm();
+            state.report_sync_item_failed(&session_id, err_msg.clone());
+            return json_error(StatusCode::BAD_REQUEST, err_msg);
         }
         seen_filenames.push(safe_filename.clone());
 
@@ -426,7 +484,10 @@ async fn upload_handler(
                 } else {
                     StatusCode::BAD_REQUEST
                 };
-                return json_error(status, format!("Failed to read multipart field: {msg}"));
+                let err_msg = format!("Failed to read multipart field: {msg}");
+                drop_guard.disarm();
+                state.report_sync_item_failed(&session_id, err_msg.clone());
+                return json_error(status, err_msg);
             }
         };
 
@@ -443,6 +504,7 @@ async fn upload_handler(
                 let err_msg = format!(
                     "SHA-256 mismatch for {safe_filename}: expected {expected}, got {actual_sha}"
                 );
+                drop_guard.disarm();
                 state.report_sync_item_failed(&session_id, err_msg.clone());
                 return json_error(StatusCode::UNPROCESSABLE_ENTITY, err_msg);
             }
@@ -458,8 +520,43 @@ async fn upload_handler(
     }
 
     if staged.is_empty() {
+        drop_guard.disarm();
         state.report_sync_item_failed(&session_id, "No files found in upload.".to_string());
         return json_error(StatusCode::BAD_REQUEST, "No files found in multipart upload");
+    }
+
+    // Idempotency guard: never overwrite an already-completed import on duplicate/retried upload.
+    {
+        let root_check = read_recover(&state.storage_root).clone();
+        let incoming_dir = root_check.join("Incoming").join(&session_id);
+        let uploaded_audio_sha = staged
+            .iter()
+            .find(|p| !p.filename.ends_with(".json"))
+            .map(|p| p.sha256.as_str());
+        let already_completed_with_same_sha = uploaded_audio_sha.is_some_and(|sha| {
+            read_recover(&state.transfers).iter().any(|t| {
+                t.session_id == session_id
+                    && !t.filename.ends_with(".json")
+                    && t.sha256.eq_ignore_ascii_case(sha)
+            })
+        });
+        let queue_already_completed = read_recover(&state.sync_queue)
+            .snapshot(now_epoch_ms())
+            .items
+            .iter()
+            .any(|i| {
+                i.session_id == session_id
+                    && i.status == crate::sync_queue::SyncItemStatus::Completed
+            });
+        if (already_completed_with_same_sha && incoming_dir.is_dir())
+            || (queue_already_completed && incoming_dir.is_dir())
+        {
+            drop_guard.disarm();
+            return json_error(
+                StatusCode::CONFLICT,
+                "Session already imported; duplicate upload rejected.",
+            );
+        }
     }
 
     let root = read_recover(&state.storage_root).clone();
@@ -495,11 +592,13 @@ async fn upload_handler(
         Ok(Ok(records)) => records,
         Ok(Err(err)) => {
             let err_msg = format!("Failed to persist upload: {err}");
+            drop_guard.disarm();
             state.report_sync_item_failed(&session_id, err_msg.clone());
             return json_error(StatusCode::INTERNAL_SERVER_ERROR, err_msg);
         }
         Err(err) => {
             let err_msg = format!("Upload persistence task failed: {err}");
+            drop_guard.disarm();
             state.report_sync_item_failed(&session_id, err_msg.clone());
             return json_error(StatusCode::INTERNAL_SERVER_ERROR, err_msg);
         }
@@ -516,9 +615,15 @@ async fn upload_handler(
         .map(|f| f.sha256.clone());
 
     let upload_ts = saved_files.first().map(|f| f.timestamp_ms).unwrap_or(0);
-    let total_uploaded_bytes: u64 = saved_files.iter().map(|f| f.size_bytes).sum();
+    // Manifest size_bytes is audio-only; report audio bytes so multi-part uploads with metadata match honestly.
+    let audio_uploaded_bytes: u64 = saved_files
+        .iter()
+        .filter(|f| !f.filename.ends_with(".json"))
+        .map(|f| f.size_bytes)
+        .sum();
     state.record_upload_completed(&session_id, upload_ts);
-    state.report_sync_item_completed(&session_id, total_uploaded_bytes, upload_ts);
+    drop_guard.disarm();
+    state.report_sync_item_completed(&session_id, audio_uploaded_bytes, upload_ts);
 
     {
         let mut history = write_recover(&state.transfers);
@@ -733,7 +838,6 @@ pub fn build_router(state: Arc<ReceiverState>) -> Router {
         .route("/health", get(health_handler))
         .route("/api/v1/sessions/upload", post(upload_handler))
         .route("/api/v1/sessions", get(list_sessions_handler))
-        .route(
         .route(
             "/api/v1/phone/sync-command",
             get(get_phone_sync_command_handler),
@@ -1349,5 +1453,163 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(corrupt_get.status(), reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[tokio::test]
+    async fn upload_after_cancel_returns_conflict_and_writes_no_file() {
+        let dir = TempDir::new().unwrap();
+        let (base, state) = spawn_test_server(dir.path().to_path_buf(), "secret-token").await;
+        let client = reqwest::Client::new();
+
+        client
+            .post(format!("{base}/api/v1/phone/manifest"))
+            .header("X-Lifelog-Token", "secret-token")
+            .json(&serde_json::json!({
+                "recordings": [
+                    { "session_id": "rec_cancel", "display_name": "Cancel Me", "recorded_at_ms": 1_000, "size_bytes": 5 }
+                ]
+            }))
+            .send()
+            .await
+            .unwrap();
+
+        state.start_phone_sync(None).unwrap();
+        let c1 = state.cancel_phone_sync();
+        assert_eq!(c1.state, crate::sync_queue::SyncJobState::Idle);
+        assert_eq!(c1.cancelled_count, 1);
+
+        // Double cancel is idempotent.
+        let c2 = state.cancel_phone_sync();
+        assert_eq!(c2.state, crate::sync_queue::SyncJobState::Idle);
+        assert_eq!(c2.cancelled_count, 1);
+
+        let payload = b"hello".to_vec();
+        let sha = compute_sha256_hex(&payload);
+        let form = reqwest::multipart::Form::new().part(
+            "audio",
+            reqwest::multipart::Part::bytes(payload).file_name("part_001.m4a"),
+        );
+        let res = client
+            .post(format!("{base}/api/v1/sessions/upload"))
+            .header("X-Lifelog-Token", "secret-token")
+            .header("X-Lifelog-Session-ID", "rec_cancel")
+            .header("X-Lifelog-SHA256", &sha)
+            .multipart(form)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::CONFLICT);
+        assert!(!dir.path().join("Incoming").join("rec_cancel").exists());
+    }
+
+    #[tokio::test]
+    async fn audio_plus_metadata_upload_tracks_audio_only_bytes_and_rejects_duplicate() {
+        let dir = TempDir::new().unwrap();
+        let (base, state) = spawn_test_server(dir.path().to_path_buf(), "secret-token").await;
+        let client = reqwest::Client::new();
+
+        let audio = b"0123456789".to_vec(); // 10 bytes
+        let meta = b"{\"duration_ms\":1000}".to_vec(); // 20 bytes
+        let audio_sha = compute_sha256_hex(&audio);
+        let meta_sha = compute_sha256_hex(&meta);
+
+        client
+            .post(format!("{base}/api/v1/phone/manifest"))
+            .header("X-Lifelog-Token", "secret-token")
+            .json(&serde_json::json!({
+                "recordings": [
+                    { "session_id": "rec_meta", "display_name": "With Meta", "recorded_at_ms": 2_000, "size_bytes": audio.len() as u64 }
+                ]
+            }))
+            .send()
+            .await
+            .unwrap();
+
+        state.start_phone_sync(None).unwrap();
+
+        let form = reqwest::multipart::Form::new()
+            .part("audio", reqwest::multipart::Part::bytes(audio.clone()).file_name("part_001.m4a"))
+            .part("metadata", reqwest::multipart::Part::bytes(meta).file_name("part_001.json"));
+        let res = client
+            .post(format!("{base}/api/v1/sessions/upload"))
+            .header("X-Lifelog-Token", "secret-token")
+            .header("X-Lifelog-Session-ID", "rec_meta")
+            .header("X-Lifelog-SHA256", &audio_sha)
+            .header("X-Lifelog-Metadata-SHA256", &meta_sha)
+            .multipart(form)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::OK);
+
+        let snap = state.phone_sync_status();
+        assert_eq!(snap.state, crate::sync_queue::SyncJobState::Completed);
+        assert_eq!(snap.bytes_received, audio.len() as u64);
+        assert_eq!(snap.total_bytes, audio.len() as u64);
+
+        // Retried/duplicate upload for the same completed session returns 409 and preserves original audio.
+        let dup_audio = b"corrupted!".to_vec();
+        let dup_sha = compute_sha256_hex(&dup_audio);
+        let dup_form = reqwest::multipart::Form::new().part(
+            "audio",
+            reqwest::multipart::Part::bytes(dup_audio).file_name("part_001.m4a"),
+        );
+        let dup_res = client
+            .post(format!("{base}/api/v1/sessions/upload"))
+            .header("X-Lifelog-Token", "secret-token")
+            .header("X-Lifelog-Session-ID", "rec_meta")
+            .header("X-Lifelog-SHA256", &dup_sha)
+            .multipart(dup_form)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dup_res.status(), reqwest::StatusCode::CONFLICT);
+        let persisted = std::fs::read(
+            dir.path().join("Incoming").join("rec_meta").join("part_001.m4a"),
+        )
+        .unwrap();
+        assert_eq!(persisted, audio);
+    }
+
+    #[tokio::test]
+    async fn truncated_multipart_marks_item_failed_and_finalizes_queue() {
+        let dir = TempDir::new().unwrap();
+        let (base, state) = spawn_test_server(dir.path().to_path_buf(), "secret-token").await;
+        let client = reqwest::Client::new();
+
+        client
+            .post(format!("{base}/api/v1/phone/manifest"))
+            .header("X-Lifelog-Token", "secret-token")
+            .json(&serde_json::json!({
+                "recordings": [
+                    { "session_id": "rec_trunc", "display_name": "Truncated", "recorded_at_ms": 3_000, "size_bytes": 100 }
+                ]
+            }))
+            .send()
+            .await
+            .unwrap();
+
+        state.start_phone_sync(None).unwrap();
+
+        // Send a multipart body missing its closing boundary to simulate mid-stream truncation.
+        let truncated_body = "--BOUNDARY\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"part_001.m4a\"\r\nContent-Type: application/octet-stream\r\n\r\npartial-bytes";
+        let res = client
+            .post(format!("{base}/api/v1/sessions/upload"))
+            .header("X-Lifelog-Token", "secret-token")
+            .header("X-Lifelog-Session-ID", "rec_trunc")
+            .header("Content-Type", "multipart/form-data; boundary=BOUNDARY")
+            .body(truncated_body)
+            .send()
+            .await
+            .unwrap();
+        assert!(res.status().is_client_error());
+
+        let snap = state.phone_sync_status();
+        assert_eq!(snap.state, crate::sync_queue::SyncJobState::Failed);
+        assert_eq!(snap.failed_count, 1);
+
+        // Cancel after failure is a clean no-op, not stuck in Cancelling.
+        let after_cancel = state.cancel_phone_sync();
+        assert_eq!(after_cancel.state, crate::sync_queue::SyncJobState::Failed);
     }
 }

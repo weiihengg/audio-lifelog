@@ -10,6 +10,8 @@ export function mountSyncBanner(container, { onCancel, onDismiss }) {
 
   const statusWrap = document.createElement("div");
   statusWrap.className = "sync-banner-copy";
+  statusWrap.setAttribute("role", "status");
+  statusWrap.setAttribute("aria-live", "polite");
   const titleEl = document.createElement("span");
   titleEl.className = "sync-banner-title";
   const metricsEl = document.createElement("span");
@@ -39,6 +41,7 @@ export function mountSyncBanner(container, { onCancel, onDismiss }) {
   const track = document.createElement("div");
   track.className = "sync-progress-track";
   track.setAttribute("role", "progressbar");
+  track.setAttribute("aria-live", "off");
   track.setAttribute("aria-label", "Phone sync progress");
   track.setAttribute("aria-valuemin", "0");
   track.setAttribute("aria-valuemax", "100");
@@ -48,8 +51,6 @@ export function mountSyncBanner(container, { onCancel, onDismiss }) {
   fill.className = "sync-progress-fill";
   track.appendChild(fill);
 
-  container.setAttribute("role", "status");
-  container.setAttribute("aria-live", "polite");
   container.replaceChildren(row, track);
 
   return function render(state) {
@@ -69,8 +70,10 @@ export function mountSyncBanner(container, { onCancel, onDismiss }) {
     container.classList.toggle("is-error", summary.isError);
     titleEl.textContent = summary.title;
     metricsEl.textContent = summary.metricsText;
+    percentEl.hidden = Boolean(summary.isCancelled);
     percentEl.textContent = `${summary.percent}%`;
 
+    track.hidden = Boolean(summary.isCancelled);
     track.setAttribute("aria-valuenow", String(summary.percent));
     track.setAttribute("aria-valuetext", `${summary.percent}% — ${summary.title}`);
     fill.style.width = `${summary.percent}%`;

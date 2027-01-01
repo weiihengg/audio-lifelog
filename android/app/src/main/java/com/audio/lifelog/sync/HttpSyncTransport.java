@@ -228,6 +228,7 @@ public final class HttpSyncTransport implements SyncTransport {
         try {
             connection = opener.open(url);
             connection.setRequestMethod("GET");
+            connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(connectTimeoutMillis);
             connection.setReadTimeout(readTimeoutMillis);
             connection.setRequestProperty(HEADER_TOKEN, safeToken);

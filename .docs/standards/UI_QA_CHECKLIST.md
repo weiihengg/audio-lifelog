@@ -53,6 +53,15 @@ Persistent single-source scorecard for agents and reviewers verifying **ease of 
 | UX-DAY-03 | **`On phone` badge & disabled playback** — metadata-only phone recordings show `↗ On phone` (icon + text, never color alone) and disable Play in the Inspector with a plain-English note until imported. | `PASS` | `PASS` | `desktop/tests/views_a11y_ux.test.mjs`, `PhoneManifestBuilderTest`. |
 | UX-DAY-04 | **Day-group keyboard accessibility & reduced motion** — day headers expose `aria-expanded` and `aria-controls` pointing at a live panel `id`, toggle in place without losing focus (and restore focus across re-renders), and disable header transitions under `prefers-reduced-motion: reduce`. | `PASS` | `N/A` | `desktop/tests/views_a11y_ux.test.mjs`, `desktop/src/styles/components.css`. |
 
+## 2d. Phone Sync Queue, Progress & Cancel (#132)
+
+| ID | User-Facing Expectation | Desktop | Android | Automated Seam / Next Action |
+|---|---|---|---|---|
+| UX-SYNC-01 | **Sync queue banner & split live regions** — persistent monochrome banner shows status copy (`role="status"`, `aria-live="polite"`) separate from the `role="progressbar"` (`aria-live="off"`), file count (`X of Y`), audio-only byte progress, speed, ETA, and respects `prefers-reduced-motion`. | `PASS` | `N/A` | `desktop/tests/views_a11y_ux.test.mjs`, `desktop/src/views/sync_banner.js`, `desktop/src/styles/components.css`. |
+| UX-SYNC-02 | **Authoritative cancel & confirmation toast** — Cancel finishes the in-flight upload (kept as `Partial`) and rejects cancelled queued IDs with `409 Conflict` at the upload boundary without writing to `Incoming/`. Cancel-while-waiting returns to `Idle` with a dismissible `"Sync cancelled."` banner toast. | `PASS` | `PARTIAL` | `receiver.rs` (`upload_after_cancel_returns_conflict_and_writes_no_file`), `sync_queue.rs` (`cancel_sets_cancelled_message_and_active_percent_caps_below_100`), `desktop/tests/views_a11y_ux.test.mjs`. Android `SyncCoordinator` remains the push upload owner; polling `/api/v1/phone/sync-command` inside the worker is tracked as a follow-up. |
+| UX-SYNC-03 | **Failure terminality, watchdog & duplicate protection** — truncated multipart uploads and client disconnects fail cleanly (drop guard + explicit `field.bytes()` failure), an idle watchdog expires stuck `Downloading` items, and duplicate/retried uploads for completed sessions return `409 Conflict` without overwriting existing audio. | `PASS` | `N/A` | `receiver.rs` (`truncated_multipart_marks_item_failed_and_finalizes_queue`, `audio_plus_metadata_upload_tracks_audio_only_bytes_and_rejects_duplicate`), `sync_queue.rs` (`watchdog_expires_stale_downloading_item_and_finalizes_cancelling`, `size_mismatch_fails_item_instead_of_raising_size_bytes`). |
+| UX-SYNC-04 | **Live physical phone pull & native WebView** — end-to-end queued pull on a physical Nothing Phone against packaged `.dmg`/`.exe`/AppImage. | `NOT EXECUTED (OS/hardware gap)` | `NOT EXECUTED (OS/hardware gap)` | Requires physical Android device + native desktop installer. |
+
 ## 3. High-Quality Visual Design, Accessibility & Anti-Slop Gates
 
 | ID | Standard | Status | Automated Seam |

@@ -1026,7 +1026,7 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       const syncAllBtn = el.querySelector(".sync-all-btn");
       assert.ok(syncAllBtn);
       assert.equal(syncAllBtn.hidden, false);
-      assert.equal(syncAllBtn.textContent, "Sync All from Phone (2)");
+      assert.equal(syncAllBtn.textContent, "Queue Phone Sync (2)");
       await syncAllBtn.click();
       assert.deepEqual(syncAllCalls, ["all"]);
 
@@ -1035,13 +1035,14 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       await importBtns[0].click();
       assert.deepEqual(importCalls, [["2026-12-30_phone_a"]]);
 
-      // While syncing, buttons disable cleanly.
+      // While syncing, buttons disable cleanly with Waiting… label.
       store.setState({
         phoneSync: { state: "syncing", completed_count: 0, total_count: 2, percent: 10 },
       });
       list.render(store.getState());
       assert.equal(el.querySelector(".sync-all-btn").disabled, true);
       assert.equal(el.querySelectorAll(".on-phone-import-btn")[0].disabled, true);
+      assert.equal(el.querySelectorAll(".on-phone-import-btn")[0].textContent, "Waiting…");
     } finally {
       restore();
     }
@@ -1084,8 +1085,13 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
         phoneSyncDismissedAtMs: 0,
       });
       assert.equal(el.hidden, false);
+      assert.equal(el.getAttribute("role"), null, "outer container must not wrap progressbar in role=status");
+      const statusCopy = el.querySelector('[role="status"]');
+      assert.ok(statusCopy, "status text copy must have its own polite live region");
+      assert.equal(statusCopy.getAttribute("aria-live"), "polite");
       const bar = el.querySelector('[role="progressbar"]');
       assert.ok(bar);
+      assert.equal(bar.getAttribute("aria-live"), "off");
       assert.equal(bar.getAttribute("aria-valuenow"), "33");
       assert.equal(el.querySelector(".sync-banner-percent").textContent, "33%");
       const metrics = el.querySelector(".sync-banner-metrics").textContent;
@@ -1129,6 +1135,20 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       assert.equal(dismissBtn.hidden, false);
       await dismissBtn.click();
       assert.equal(dismissed, 1);
+
+      // Cancel-to-idle shows a dismissible confirmation toast with progress track hidden.
+      render({
+        phoneSync: {
+          state: "idle",
+          cancelled_count: 2,
+          error: "Sync cancelled.",
+          updated_at_ms: 3000,
+        },
+        phoneSyncDismissedAtMs: 0,
+      });
+      assert.equal(el.hidden, false);
+      assert.equal(el.querySelector(".sync-banner-title").textContent, "Sync cancelled.");
+      assert.equal(bar.hidden, true);
     } finally {
       restore();
     }

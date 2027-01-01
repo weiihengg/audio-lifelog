@@ -74,9 +74,15 @@ public class SyncCommandParserTest {
         assertEquals("http://192.168.1.20:8765/api/v1/phone/sync-command", okOpener.url);
         assertEquals("GET", okConn.method);
         assertEquals("secret-token", okConn.headers.get("X-Lifelog-Token"));
+        assertEquals(Boolean.FALSE, okConn.followRedirects);
         assertTrue(cmd.isUpload());
         assertEquals(Collections.singletonList("2026-12-30_new"), cmd.sessionIds());
         assertTrue(okConn.disconnected);
+
+        // Redirect response returns NONE (never follows redirect with token).
+        HttpSyncTransport redirectTransport = new HttpSyncTransport(
+                new RecordingOpener(new RecordingConnection(302, "")), 5000, 5000);
+        assertEquals(SyncCommand.NONE, redirectTransport.fetchSyncCommand(localTarget, "secret-token"));
 
         // Unauthorized returns NONE.
         HttpSyncTransport unauthTransport = new HttpSyncTransport(
@@ -95,6 +101,21 @@ public class SyncCommandParserTest {
         assertEquals(SyncCommand.NONE, blockedTransport.fetchSyncCommand(
                 SyncTarget.of("http", "example.com", 8765), "secret-token"));
         assertNull(blockedOpener.url);
+    }
+
+    @Test
+    public void rejectsOversizedJsonInput() {
+        StringBuilder sb = new StringBuilder(1024 * 1024 + 32);
+        sb.append("{\"action\":\"none\",\"session_ids\":[]}");
+        while (sb.length() <= 1024 * 1024) {
+            sb.append(' ');
+        }
+        try {
+            SyncCommandParser.parse(sb.toString());
+            fail("Expected IllegalArgumentException for oversized JSON");
+        } catch (IllegalArgumentException expected) {
+            // Expected.
+        }
     }
 
     private static final class RecordingOpener implements HttpConnectionOpener {
@@ -118,6 +139,7 @@ public class SyncCommandParserTest {
         final String body;
         String method;
         boolean disconnected;
+        Boolean followRedirects;
 
         RecordingConnection(int statusCode, String body) {
             this.statusCode = statusCode;
@@ -127,6 +149,9 @@ public class SyncCommandParserTest {
         @Override public void setRequestMethod(String method) { this.method = method; }
         @Override public void setConnectTimeout(int timeoutMillis) {}
         @Override public void setReadTimeout(int timeoutMillis) {}
+        @Override public void setInstanceFollowRedirects(boolean followRedirects) {
+            this.followRedirects = followRedirects;
+        }
         @Override public void setDoOutput(boolean doOutput) {}
         @Override public void setFixedLengthStreamingMode(int contentLength) {}
         @Override public void setFixedLengthStreamingMode(long contentLength) {}

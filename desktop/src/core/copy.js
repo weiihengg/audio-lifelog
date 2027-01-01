@@ -82,7 +82,22 @@ export function formatEtaSecs(etaSecs) {
 }
 
 export function syncBannerSummary(syncState) {
-  if (!syncState || !syncState.state || syncState.state === "idle") {
+  if (!syncState || !syncState.state) {
+    return null;
+  }
+  const cancelled = syncState.cancelled_count ?? 0;
+  if (syncState.state === "idle") {
+    if (cancelled > 0) {
+      return {
+        title: syncState.error || "Sync cancelled.",
+        percent: 0,
+        metricsText: `${pluralize(cancelled, "recording")} cancelled`,
+        isActive: false,
+        isCancelling: false,
+        isCancelled: true,
+        isError: false,
+      };
+    }
     return null;
   }
   const completed = syncState.completed_count ?? 0;

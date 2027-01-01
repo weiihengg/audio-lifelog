@@ -11,6 +11,7 @@ import java.util.List;
 public final class SyncCommandParser {
     private static final int MAX_SESSION_IDS = 5_000;
     private static final int MAX_SESSION_ID_LEN = 128;
+    private static final int MAX_INPUT_CHARS = 1024 * 1024; // 1 MiB cap against hostile responses
 
     private final String input;
     private int pos;
@@ -23,6 +24,9 @@ public final class SyncCommandParser {
     public static SyncCommand parse(String json) {
         if (json == null) {
             throw new IllegalArgumentException("sync command JSON is null");
+        }
+        if (json.length() > MAX_INPUT_CHARS) {
+            throw new IllegalArgumentException("sync command JSON exceeds maximum length");
         }
         SyncCommandParser parser = new SyncCommandParser(json);
         SyncCommand cmd = parser.parseObject();

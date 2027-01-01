@@ -1,8 +1,9 @@
 use crate::storage::{is_safe_segment, PhoneRecordingView};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const MAX_ERROR_LEN: usize = 240;
+pub const DEFAULT_ITEM_IDLE_TIMEOUT_MS: u64 = 5 * 60 * 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -84,6 +85,7 @@ pub struct SyncProgressSnapshot {
 pub struct SyncQueue {
     state: SyncJobState,
     items: Vec<SyncQueueItem>,
+    downloading_since_ms: HashMap<String, u64>,
     started_at_ms: Option<u64>,
     updated_at_ms: u64,
     error: Option<String>,
@@ -109,6 +111,7 @@ impl SyncQueue {
         Self {
             state: SyncJobState::Idle,
             items: Vec::new(),
+            downloading_since_ms: HashMap::new(),
             started_at_ms: None,
             updated_at_ms: 0,
             error: None,
@@ -197,11 +200,29 @@ impl SyncQueue {
 
         self.state = SyncJobState::WaitingForPhone;
         self.items = selected;
+        self.downloading_since_ms.clear();
         self.started_at_ms = Some(now_ms);
         self.updated_at_ms = now_ms;
         self.error = None;
 
         Ok(self.snapshot(now_ms))
+    }
+
+    /// Authoritative upload-boundary check for the "finish in-flight, reject cancelled" policy.
+    /// Returns `Err` if the session was cancelled or a cancellation is draining and this session
+    /// is not the active in-flight transfer.
+    pub fn check_upload_allowed(&self, session_id: &str) -> Result<(), &'static str> {
+        if let Some(item) = self.items.iter().find(|i| i.session_id == session_id) {
+            if item.status == SyncItemStatus::Cancelled {
+                return Err("Upload rejected: recording was cancelled by desktop user.");
+            }
+            if self.state == SyncJobState::Cancelling && item.status != SyncItemStatus::Downloading {
+                return Err("Upload rejected: sync is cancelling.");
+            }
+        } else if self.state == SyncJobState::Cancelling {
+            return Err("Upload rejected: sync is cancelling.");
+        }
+        Ok(())
     }
 
     pub fn pending_command(&self) -> SyncCommand {
@@ -252,6 +273,8 @@ impl SyncQueue {
             return false;
         }
         item.status = SyncItemStatus::Downloading;
+        self.downloading_since_ms
+            .insert(session_id.to_string(), now_ms);
         self.state = SyncJobState::Syncing;
         self.updated_at_ms = now_ms.max(self.updated_at_ms);
         true
@@ -272,8 +295,20 @@ impl SyncQueue {
         if item.status == SyncItemStatus::Completed {
             return false;
         }
-        if item.size_bytes < bytes_received {
-            item.size_bytes = bytes_received;
+        self.downloading_since_ms.remove(session_id);
+        if item.size_bytes > 0 && bytes_received != item.size_bytes {
+            let expected = item.size_bytes;
+            item.bytes_received = bytes_received;
+            item.status = SyncItemStatus::Failed;
+            item.error = Some(truncate_error(format!(
+                "Size mismatch: received {bytes_received} bytes, expected {expected} bytes."
+            )));
+            if self.state == SyncJobState::WaitingForPhone {
+                self.state = SyncJobState::Syncing;
+            }
+            self.updated_at_ms = now_ms.max(self.updated_at_ms);
+            self.finalize_if_done();
+            return true;
         }
         item.bytes_received = bytes_received;
         item.status = SyncItemStatus::Completed;
@@ -296,6 +331,7 @@ impl SyncQueue {
         if item.status == SyncItemStatus::Completed {
             return false;
         }
+        self.downloading_since_ms.remove(session_id);
         item.status = SyncItemStatus::Failed;
         item.error = Some(truncate_error(error));
         if self.state == SyncJobState::WaitingForPhone {
@@ -304,6 +340,46 @@ impl SyncQueue {
         self.updated_at_ms = now_ms.max(self.updated_at_ms);
         self.finalize_if_done();
         true
+    }
+
+    /// Watchdog that fails any `Downloading` item that has been idle beyond `idle_timeout_ms`
+    /// so a dropped client or hung transport cannot wedge the queue in `Cancelling` forever.
+    pub fn expire_stale_downloads(
+        &mut self,
+        now_ms: u64,
+        idle_timeout_ms: u64,
+    ) -> Option<SyncProgressSnapshot> {
+        if !self.state.is_active() {
+            return None;
+        }
+        let stale_ids: Vec<(String, u64)> = self
+            .items
+            .iter()
+            .filter(|i| i.status == SyncItemStatus::Downloading)
+            .filter_map(|i| {
+                let started = *self.downloading_since_ms.get(&i.session_id)?;
+                let elapsed = now_ms.saturating_sub(started);
+                if elapsed >= idle_timeout_ms {
+                    Some((i.session_id.clone(), elapsed))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if stale_ids.is_empty() {
+            return None;
+        }
+        for (session_id, elapsed_ms) in stale_ids {
+            eprintln!(
+                "sync_queue_watchdog: expiring stale download session_id={session_id} elapsed_ms={elapsed_ms} timeout_ms={idle_timeout_ms}"
+            );
+            self.mark_item_failed(
+                &session_id,
+                "Transfer timed out before completion.".to_string(),
+                now_ms,
+            );
+        }
+        Some(self.snapshot(now_ms))
     }
 
     pub fn cancel(&mut self, now_ms: u64) -> SyncProgressSnapshot {
@@ -359,7 +435,7 @@ impl SyncQueue {
                 self.error = Some("Sync cancelled after a transfer error.".to_string());
             } else {
                 self.state = SyncJobState::Idle;
-                self.error = None;
+                self.error = Some("Sync cancelled.".to_string());
             }
             return;
         }
@@ -454,7 +530,7 @@ impl SyncQueue {
             None
         };
 
-        let percent = if total_bytes > 0 {
+        let raw_percent = if total_bytes > 0 {
             let clamped = bytes_received.min(total_bytes);
             clamped
                 .saturating_mul(100)
@@ -469,6 +545,12 @@ impl SyncQueue {
                 .min(100) as u8
         } else {
             0
+        };
+        // Never report 100% while the job is still active or cancelling.
+        let percent = if self.state.is_active() {
+            raw_percent.min(99)
+        } else {
+            raw_percent
         };
 
         let current_session_id = self
@@ -510,6 +592,7 @@ mod tests {
             duration_ms: Some(60_000),
             size_bytes,
             sha256: None,
+            device_id: None,
             sync_status: status.to_string(),
             stage: if status == "imported" {
                 Some("Incoming".to_string())
@@ -676,5 +759,67 @@ mod tests {
         assert!(q
             .start(&[phone_item("ok", 1_000, 100, "on_phone")], Some(&["../x".to_string()]), 100)
             .is_err());
+    }
+
+    #[test]
+    fn size_mismatch_fails_item_instead_of_raising_size_bytes() {
+        let mut q = SyncQueue::new();
+        q.start(&[phone_item("rec", 1_000, 100, "on_phone")], None, 100)
+            .unwrap();
+        q.mark_item_started("rec", 110);
+        assert!(q.mark_item_completed("rec", 140, 200));
+        let snap = q.snapshot(200);
+        assert_eq!(snap.state, SyncJobState::Failed);
+        assert_eq!(snap.failed_count, 1);
+        assert_eq!(snap.items[0].size_bytes, 100);
+        assert!(snap.items[0].error.as_deref().unwrap_or("").contains("Size mismatch"));
+    }
+
+    #[test]
+    fn watchdog_expires_stale_downloading_item_and_finalizes_cancelling() {
+        let mut q = SyncQueue::new();
+        q.start(&[phone_item("stuck", 1_000, 500, "on_phone")], None, 1_000)
+            .unwrap();
+        q.mark_item_started("stuck", 1_500);
+        let cancelling = q.cancel(2_000);
+        assert_eq!(cancelling.state, SyncJobState::Cancelling);
+
+        // Before timeout, nothing expires.
+        assert!(q.expire_stale_downloads(2_500, 10_000).is_none());
+        assert_eq!(q.state(), SyncJobState::Cancelling);
+
+        // At timeout, item fails and queue leaves Cancelling.
+        let expired = q.expire_stale_downloads(11_500, 10_000).unwrap();
+        assert_eq!(expired.state, SyncJobState::Failed);
+        assert_eq!(expired.failed_count, 1);
+    }
+
+    #[test]
+    fn cancel_sets_cancelled_message_and_active_percent_caps_below_100() {
+        let mut q = SyncQueue::new();
+        let manifest = vec![
+            phone_item("a", 2_000, 1_000, "on_phone"),
+            phone_item("b", 1_000, 1_000, "on_phone"),
+        ];
+        q.start(&manifest, None, 100).unwrap();
+        q.mark_item_started("a", 150);
+        let cancelled_while_waiting = {
+            let mut q2 = SyncQueue::new();
+            q2.start(&[phone_item("only", 1_000, 100, "on_phone")], None, 100)
+                .unwrap();
+            q2.cancel(200)
+        };
+        assert_eq!(cancelled_while_waiting.state, SyncJobState::Idle);
+        assert_eq!(cancelled_while_waiting.cancelled_count, 1);
+        assert_eq!(
+            cancelled_while_waiting.error.as_deref(),
+            Some("Sync cancelled.")
+        );
+
+        // Even if bytes_received hits total_bytes while another item is still active, cap at 99.
+        q.mark_item_completed("a", 1_000, 300);
+        let mid = q.snapshot(300);
+        assert_eq!(mid.state, SyncJobState::Syncing);
+        assert!(mid.percent <= 99);
     }
 }
