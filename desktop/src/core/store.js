@@ -92,6 +92,12 @@ export function createStore({ storage = defaultStorage(), ...initial } = {}) {
   };
 }
 
+/**
+ * Deduplicates phone-only manifest entries against locally present sessions by `session_id`.
+ * Rust (`merge_phone_manifest_with_sessions`) additionally deduplicates by known `transfers`
+ * SHA-256 digests before returning `phoneRecordings`. Android keeps `session_id` stable for the
+ * lifetime of a recording; reinstalling the app may generate new ids unless matched by SHA-256.
+ */
 function onPhoneOnlyEntries(sessions = [], phoneRecordings = []) {
   const localIds = new Set((sessions ?? []).map((s) => s.session_id));
   const out = [];

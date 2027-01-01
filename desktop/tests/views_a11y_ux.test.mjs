@@ -356,6 +356,12 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       assert.equal(headers.length, 2);
       assert.equal(headers[0].getAttribute("aria-expanded"), "true", "most recent day expanded by default");
       assert.equal(headers[1].getAttribute("aria-expanded"), "false", "older days collapsed by default");
+      const todayPanelId = headers[0].getAttribute("aria-controls");
+      const yestPanelId = headers[1].getAttribute("aria-controls");
+      assert.ok(todayPanelId && el.querySelector(`#${todayPanelId}`), "aria-controls must reference panel id");
+      assert.ok(yestPanelId && el.querySelector(`#${yestPanelId}`), "collapsed aria-controls must reference panel id");
+      assert.equal(el.querySelector(`#${todayPanelId}`).hidden, false);
+      assert.equal(el.querySelector(`#${yestPanelId}`).hidden, true);
       assert.match(headers[0].textContent, /Today/);
       assert.match(headers[1].textContent, /Yesterday/);
 
@@ -365,11 +371,19 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       assert.match(phoneRow.querySelector(".on-phone-badge").textContent, /On phone/);
       assert.match(phoneRow.querySelector(".session-row-meta").textContent, /1:35/);
 
-      // Expand Yesterday manually and verify state survives refresh
+      // Expand Yesterday manually, verify in-place focus retention and state survives refresh
+      headers[1].focus();
       await headers[1].click();
+      assert.equal(document.activeElement, headers[1], "toggle keeps keyboard focus on same button");
       assert.equal(el.querySelectorAll(".day-group-header")[1].getAttribute("aria-expanded"), "true");
+      assert.equal(el.querySelector(`#${yestPanelId}`).hidden, false);
       list.render(store.getState());
       assert.equal(el.querySelectorAll(".day-group-header")[1].getAttribute("aria-expanded"), "true");
+      assert.equal(
+        document.activeElement?.getAttribute("data-day-toggle"),
+        "2026-12-29",
+        "re-render restores focus to focused day header"
+      );
 
       // Collapse Yesterday, then search matching yesterday auto-expands it without losing manual state
       await el.querySelectorAll(".day-group-header")[1].click();
@@ -383,6 +397,22 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       store.setState({ search: "" });
       list.render(store.getState());
       assert.equal(el.querySelectorAll(".day-group-header")[1].getAttribute("aria-expanded"), "false");
+
+      // On a fresh list where Yesterday was not manually collapsed, emptying Today auto-expands Yesterday
+      const el2 = new FakeElement("section");
+      const store2 = createStore({
+        sessions: [{ session_id: "2026-12-30_local_standup", stage: "Incoming", files: [] }],
+        phoneRecordings: [store.getState().phoneRecordings[1]],
+      });
+      const list2 = mountSessionList(el2, store2, { now: () => nowMs });
+      list2.render(store2.getState());
+      assert.equal(el2.querySelectorAll(".day-group-header")[1].getAttribute("aria-expanded"), "false");
+      store2.setState({ sessions: [] });
+      list2.render(store2.getState());
+      const onlyHeaders = el2.querySelectorAll(".day-group-header");
+      assert.equal(onlyHeaders.length, 1);
+      assert.match(onlyHeaders[0].textContent, /Yesterday/);
+      assert.equal(onlyHeaders[0].getAttribute("aria-expanded"), "true");
     } finally {
       restore();
     }

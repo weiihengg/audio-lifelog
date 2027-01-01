@@ -40,7 +40,8 @@ export function mountSessionList(
   { now = () => Date.now(), onSyncAllPhone = () => {}, onImportPhone = () => {} } = {}
 ) {
   const expandedDays = new Set();
-  let defaultExpandedApplied = false;
+  const manuallyCollapsed = new Set();
+  let lastFirstBucketKey = null;
 
   const header = document.createElement("div");
   header.className = "list-header";
@@ -106,16 +107,22 @@ export function mountSessionList(
 
     const isSearching = Boolean((state.search ?? "").trim());
     const groups = groupRecordingsByDay(visible, { now: now() });
-    if (!defaultExpandedApplied && groups.length > 0) {
-      expandedDays.add(groups[0].key);
-      defaultExpandedApplied = true;
+    if (groups.length > 0 && groups[0].key !== lastFirstBucketKey) {
+      lastFirstBucketKey = groups[0].key;
+      if (!manuallyCollapsed.has(lastFirstBucketKey)) {
+        expandedDays.add(lastFirstBucketKey);
+      }
     }
 
     const active = selectActiveSession(state);
+    const activeDayKey =
+      document.activeElement?.getAttribute?.("data-day-toggle") ?? null;
     const frag = document.createDocumentFragment();
+    let headerToRefocus = null;
 
     for (const group of groups) {
       const isExpanded = isSearching || expandedDays.has(group.key);
+      const panelId = `day-group-items-${String(group.key).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
       const section = document.createElement("div");
       section.className = "day-group";
       section.setAttribute("data-day-key", group.key);
@@ -123,7 +130,12 @@ export function mountSessionList(
       const groupHeader = document.createElement("button");
       groupHeader.type = "button";
       groupHeader.className = "day-group-header";
+      groupHeader.setAttribute("data-day-toggle", group.key);
       groupHeader.setAttribute("aria-expanded", String(isExpanded));
+      groupHeader.setAttribute("aria-controls", panelId);
+      if (activeDayKey === group.key) {
+        headerToRefocus = groupHeader;
+      }
 
       const chevron = document.createElement("span");
       chevron.className = "day-group-chevron";
@@ -139,101 +151,112 @@ export function mountSessionList(
       gCount.textContent = String(group.count);
 
       groupHeader.append(chevron, label, gCount);
+
+      const itemsWrap = document.createElement("div");
+      itemsWrap.id = panelId;
+      itemsWrap.className = "day-group-items";
+      itemsWrap.hidden = !isExpanded;
+
       groupHeader.addEventListener("click", () => {
-        if (expandedDays.has(group.key)) {
-          expandedDays.delete(group.key);
-        } else {
+        const nextExpanded = !expandedDays.has(group.key);
+        if (nextExpanded) {
           expandedDays.add(group.key);
+          manuallyCollapsed.delete(group.key);
+        } else {
+          expandedDays.delete(group.key);
+          manuallyCollapsed.add(group.key);
         }
-        render(store.getState());
+        const effectiveExpanded = Boolean((store.getState().search ?? "").trim()) || nextExpanded;
+        groupHeader.setAttribute("aria-expanded", String(effectiveExpanded));
+        chevron.textContent = effectiveExpanded ? "▾" : "▸";
+        itemsWrap.hidden = !effectiveExpanded;
       });
       section.appendChild(groupHeader);
 
-      if (isExpanded) {
-        const itemsWrap = document.createElement("div");
-        itemsWrap.className = "day-group-items";
-        for (const session of group.items) {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = session.on_phone ? "session-row is-on-phone" : "session-row";
-          btn.setAttribute("role", "option");
-          if (session.on_phone) {
-            btn.setAttribute("data-sync-status", "on_phone");
-          }
-          const isSelected = active?.session_id === session.session_id;
-          btn.classList.toggle("selected", isSelected);
-          btn.setAttribute("aria-selected", String(isSelected));
-
-          const top = document.createElement("div");
-          top.className = "session-row-top";
-          const dot = document.createElement("span");
-          const activeJob = state.inFlight.get(session.session_id);
-          const tone = session.on_phone ? "" : sessionDotTone(session, activeJob);
-          dot.className = tone ? `status-dot ${tone}` : "status-dot";
-          dot.setAttribute("aria-hidden", "true");
-
-          const name = document.createElement("span");
-          name.className = "session-row-title";
-          name.textContent = session.on_phone
-            ? (session.display_name || humanSessionTitle(session.session_id))
-            : humanSessionTitle(session.session_id);
-          top.append(dot, name);
-
-          if (session.on_phone) {
-            const badge = document.createElement("span");
-            badge.className = "on-phone-badge";
-            const badgeIcon = document.createElement("span");
-            badgeIcon.setAttribute("aria-hidden", "true");
-            badgeIcon.textContent = "↗";
-            const badgeText = document.createElement("span");
-            badgeText.textContent = "On phone";
-            badge.append(badgeIcon, badgeText);
-            top.appendChild(badge);
-          }
-
-          const meta = document.createElement("div");
-          meta.className = session.on_phone ? "session-row-meta tabular" : "session-row-meta";
-          meta.textContent = buildSessionMetaText(session, activeJob);
-
-          btn.append(top, meta);
-
-          const rowErr = session.error_preview || session.hindsight_error;
-          if (rowErr) {
-            const err = document.createElement("div");
-            err.className = "session-row-error";
-            err.textContent = rowErr;
-            btn.appendChild(err);
-          }
-
-          btn.addEventListener("click", () => {
-            store.setState({ selectedId: session.session_id });
-          });
-
-          if (session.on_phone) {
-            const rowWrap = document.createElement("div");
-            rowWrap.className = "session-row-bottom";
-            const importBtn = document.createElement("button");
-            importBtn.type = "button";
-            importBtn.className = "btn on-phone-import-btn";
-            importBtn.disabled = syncActive;
-            importBtn.textContent = syncActive ? "Queued" : "Import";
-            importBtn.setAttribute(
-              "aria-label",
-              `Import ${session.display_name || humanSessionTitle(session.session_id)} from phone`
-            );
-            importBtn.addEventListener("click", () => onImportPhone([session.session_id]));
-            rowWrap.append(btn, importBtn);
-            itemsWrap.appendChild(rowWrap);
-          } else {
-            itemsWrap.appendChild(btn);
-          }
+      for (const session of group.items) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = session.on_phone ? "session-row is-on-phone" : "session-row";
+        btn.setAttribute("role", "option");
+        if (session.on_phone) {
+          btn.setAttribute("data-sync-status", "on_phone");
         }
-        section.appendChild(itemsWrap);
+        const isSelected = active?.session_id === session.session_id;
+        btn.classList.toggle("selected", isSelected);
+        btn.setAttribute("aria-selected", String(isSelected));
+
+        const top = document.createElement("div");
+        top.className = "session-row-top";
+        const dot = document.createElement("span");
+        const activeJob = state.inFlight.get(session.session_id);
+        const tone = session.on_phone ? "" : sessionDotTone(session, activeJob);
+        dot.className = tone ? `status-dot ${tone}` : "status-dot";
+        dot.setAttribute("aria-hidden", "true");
+
+        const name = document.createElement("span");
+        name.className = "session-row-title";
+        name.textContent = session.on_phone
+          ? (session.display_name || humanSessionTitle(session.session_id))
+          : humanSessionTitle(session.session_id);
+        top.append(dot, name);
+
+        if (session.on_phone) {
+          const badge = document.createElement("span");
+          badge.className = "on-phone-badge";
+          const badgeIcon = document.createElement("span");
+          badgeIcon.setAttribute("aria-hidden", "true");
+          badgeIcon.textContent = "↗";
+          const badgeText = document.createElement("span");
+          badgeText.textContent = "On phone";
+          badge.append(badgeIcon, badgeText);
+          top.appendChild(badge);
+        }
+
+        const meta = document.createElement("div");
+        meta.className = session.on_phone ? "session-row-meta tabular" : "session-row-meta";
+        meta.textContent = buildSessionMetaText(session, activeJob);
+
+        btn.append(top, meta);
+
+        const rowErr = session.error_preview || session.hindsight_error;
+        if (rowErr) {
+          const err = document.createElement("div");
+          err.className = "session-row-error";
+          err.textContent = rowErr;
+          btn.appendChild(err);
+        }
+
+        btn.addEventListener("click", () => {
+          store.setState({ selectedId: session.session_id });
+        });
+
+        if (session.on_phone) {
+          const rowWrap = document.createElement("div");
+          rowWrap.className = "session-row-bottom";
+          const importBtn = document.createElement("button");
+          importBtn.type = "button";
+          importBtn.className = "btn on-phone-import-btn";
+          importBtn.disabled = syncActive;
+          importBtn.textContent = syncActive ? "Waiting…" : "Import";
+          importBtn.setAttribute(
+            "aria-label",
+            `Import ${session.display_name || humanSessionTitle(session.session_id)} from phone`
+          );
+          importBtn.addEventListener("click", () => onImportPhone([session.session_id]));
+          rowWrap.append(btn, importBtn);
+          itemsWrap.appendChild(rowWrap);
+        } else {
+          itemsWrap.appendChild(btn);
+        }
       }
+      section.appendChild(itemsWrap);
 
       frag.appendChild(section);
     }
     scroll.replaceChildren(frag);
+    if (headerToRefocus && typeof headerToRefocus.focus === "function") {
+      headerToRefocus.focus();
+    }
   }
 
   return {
