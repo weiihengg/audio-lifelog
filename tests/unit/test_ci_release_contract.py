@@ -234,14 +234,38 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(rc.build_version(42), "0.0.42")
         self.assertEqual(rc.build_tag(42), "v0.0.42")
         self.assertEqual(rc.build_version(42, channel="beta"), "0.0.42-beta.1")
-        self.assertEqual(rc.build_tag(42, channel="beta"), "v0.0.42-beta.1")
+        self.assertEqual(rc.build_version(12, channel="beta", beta_number=2), "0.0.12-beta.2")
+        self.assertEqual(rc.build_tag(12, channel="beta", beta_number=2), "v0.0.12-beta.2")
         self.assertEqual(rc.build_version_code(42), 100042)
         self.assertGreater(rc.build_version_code(2), rc.build_version_code(1))
         for bad in (0, -1, "42", None, True):
             with self.assertRaises(rc.ReleaseContractError):
                 rc.build_version(bad)
+        for bad in (0, -1, "2", None, True):
+            with self.assertRaises(rc.ReleaseContractError):
+                rc.build_version(12, channel="beta", beta_number=bad)
         with self.assertRaises(rc.ReleaseContractError):
             rc.build_version(42, channel="nightly")
+
+    def test_derive_beta_release_autoincrements_within_current_beta_line(self):
+        tags = ["v0.0.9", "v0.0.10-beta.1", "v0.0.11", "v0.0.12-beta.1"]
+        self.assertEqual(rc.derive_beta_release(13, tags), (12, 2))
+        self.assertEqual(
+            rc.derive_beta_release(14, [*tags, "v0.0.12-beta.2"]),
+            (12, 3),
+        )
+        # After v0.0.12 is promoted to stable, the next beta starts a fresh line at beta.1.
+        self.assertEqual(
+            rc.derive_beta_release(15, [*tags, "v0.0.12-beta.2", "v0.0.12"]),
+            (15, 1),
+        )
+        # With no tags at all, fall back to (run_number, 1).
+        self.assertEqual(rc.derive_beta_release(7, []), (7, 1))
+        # Ignores non-matching tags safely.
+        self.assertEqual(
+            rc.derive_beta_release(13, ["latest-main", "v0.0.11", "v0.0.12-beta.1"]),
+            (12, 2),
+        )
 
     def test_manifest_is_generated_from_real_apk_bytes(self):
         payload = b"unified-release deterministic digest fixture"
