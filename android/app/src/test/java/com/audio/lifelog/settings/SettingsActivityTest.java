@@ -213,7 +213,103 @@ public class SettingsActivityTest {
                 com.audio.lifelog.testing.TestDialogs.latest();
         org.junit.Assert.assertNotNull("Test Trigger dialog should open", dialog);
         org.junit.Assert.assertTrue(dialog.isShowing());
+        android.widget.TextView conditions = dialog.findViewById(R.id.trigger_test_conditions);
+        org.junit.Assert.assertNotNull("Dry-run dialog must display all 6 conditions", conditions);
+        String condText = conditions.getText().toString();
+        for (String label : new String[] {"Wi-Fi", "Motion", "Desk", "Still", "Private", "Mic"}) {
+            org.junit.Assert.assertTrue("Missing condition " + label + " in: " + condText,
+                    condText.contains(label + ":"));
+        }
         dialog.dismiss();
+    }
+
+    @Test
+    public void spinnerDropdown_rowsShowSelectedCheckAndHideItElsewhere() {
+        Activity activity = Robolectric.buildActivity(SettingsActivity.class)
+                .create().start().resume().get();
+        Spinner spinner = activity.findViewById(R.id.desk_mode_spinner);
+        assertTrue(spinner.getAdapter() instanceof com.audio.lifelog.ui.LifelogDropdownAdapter);
+        spinner.setSelection(1);
+
+        android.widget.SpinnerAdapter adapter = spinner.getAdapter();
+        android.view.View selected = adapter.getDropDownView(1, null, spinner);
+        android.view.View unselected = adapter.getDropDownView(0, null, spinner);
+        android.view.View last = adapter.getDropDownView(adapter.getCount() - 1, null, spinner);
+
+        assertEquals(android.view.View.VISIBLE,
+                selected.findViewById(R.id.dropdown_selected_check).getVisibility());
+        assertEquals(android.view.View.INVISIBLE,
+                unselected.findViewById(R.id.dropdown_selected_check).getVisibility());
+        assertTrue(selected.isActivated());
+        assertFalse(unselected.isActivated());
+        assertEquals(android.view.View.INVISIBLE,
+                last.findViewById(R.id.dropdown_divider).getVisibility());
+        assertEquals(
+                activity.getString(R.string.dropdown_selected_item,
+                        spinner.getItemAtPosition(1)),
+                selected.getContentDescription());
+    }
+
+    @Test
+    public void quietScheduleDialog_usesStyledInputsAndSelectsEveryDayByDefault() {
+        Activity activity = Robolectric.buildActivity(SettingsActivity.class)
+                .create().start().resume().get();
+        android.widget.Button addButton = findButtonByText(
+                activity.getWindow().getDecorView(), "Add Quiet Schedule");
+        org.junit.Assert.assertNotNull("Settings must expose Add Quiet Schedule", addButton);
+        addButton.performClick();
+
+        androidx.appcompat.app.AlertDialog dialog =
+                com.audio.lifelog.testing.TestDialogs.latest();
+        org.junit.Assert.assertNotNull("Quiet Schedule dialog should open", dialog);
+        EditText label = dialog.findViewById(R.id.quiet_label_input);
+        org.junit.Assert.assertNotNull("Quiet Schedule must use the styled label input", label);
+        assertEquals(android.view.View.VISIBLE, label.getVisibility());
+        for (int id : new int[] {
+                R.id.quiet_day_mon, R.id.quiet_day_tue, R.id.quiet_day_wed,
+                R.id.quiet_day_thu, R.id.quiet_day_fri, R.id.quiet_day_sat,
+                R.id.quiet_day_sun}) {
+            CompoundButton day = dialog.findViewById(id);
+            org.junit.Assert.assertNotNull("Missing quiet day checkbox", day);
+            assertTrue("Quiet schedules default to every day", day.isChecked());
+        }
+        dialog.dismiss();
+    }
+
+    @Test
+    public void pairingPasteFallback_usesStyledDialogInput() {
+        SettingsActivity activity = Robolectric.buildActivity(SettingsActivity.class)
+                .create().start().resume().get();
+        Intent data = new Intent();
+        data.putExtra(QrScannerActivity.EXTRA_FALLBACK_PASTE, true);
+        data.putExtra(QrScannerActivity.EXTRA_FALLBACK_REASON, "Camera permission denied");
+        activity.onActivityResult(9, Activity.RESULT_OK, data);
+
+        androidx.appcompat.app.AlertDialog dialog =
+                com.audio.lifelog.testing.TestDialogs.latest();
+        org.junit.Assert.assertNotNull("Pairing paste fallback should open", dialog);
+        EditText paste = dialog.findViewById(R.id.pairing_paste_input);
+        org.junit.Assert.assertNotNull("Pairing paste must use the styled dialog input", paste);
+        assertEquals(activity.getString(R.string.settings_pairing_qr_paste_hint),
+                paste.getHint().toString());
+        dialog.dismiss();
+    }
+
+    private static android.widget.Button findButtonByText(android.view.View root, String text) {
+        if (root instanceof android.widget.Button
+                && ((android.widget.Button) root).getText().toString().equals(text)) {
+            return (android.widget.Button) root;
+        }
+        if (root instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                android.widget.Button found = findButtonByText(group.getChildAt(i), text);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
     }
 
     @Test

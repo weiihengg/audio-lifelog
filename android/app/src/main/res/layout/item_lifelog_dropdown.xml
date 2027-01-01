@@ -1,15 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
-<TextView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@android:id/text1"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="?attr/selectableItemBackground"
-    android:ellipsize="end"
-    android:fontFamily="sans-serif"
-    android:gravity="center_vertical"
-    android:minHeight="48dp"
-    android:paddingHorizontal="16dp"
-    android:paddingVertical="12dp"
-    android:singleLine="true"
-    android:textColor="@color/lifelog_ink_primary"
-    android:textSize="14sp" />
+    android:background="@drawable/bg_dropdown_row"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:minHeight="48dp"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp">
+
+        <TextView
+            android:id="@android:id/text1"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif"
+            android:singleLine="true"
+            android:textColor="@color/lifelog_ink_primary"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/dropdown_selected_check"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:fontFamily="sans-serif-medium"
+            android:importantForAccessibility="no"
+            android:text="✓"
+            android:textColor="@color/lifelog_ink_primary"
+            android:textSize="14sp"
+            android:visibility="invisible" />
+    </LinearLayout>
+
+    <View
+        android:id="@+id/dropdown_divider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginHorizontal="16dp"
+        android:background="@color/lifelog_outline"
+        android:importantForAccessibility="no" />
+</LinearLayout>

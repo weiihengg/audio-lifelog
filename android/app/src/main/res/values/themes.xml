@@ -18,29 +18,53 @@
         <item name="colorOnSurfaceVariant">@color/lifelog_ink_secondary</item>
         <item name="colorOutline">@color/lifelog_outline</item>
         <item name="colorOutlineVariant">@color/lifelog_outline_strong</item>
+        <item name="colorSurfaceBright">@color/lifelog_canvas</item>
+        <item name="colorSurfaceDim">@color/lifelog_surface_elevated</item>
+        <item name="colorSurfaceContainerLowest">@color/lifelog_canvas</item>
+        <item name="colorSurfaceContainerLow">@color/lifelog_canvas</item>
+        <item name="colorSurfaceContainer">@color/lifelog_canvas</item>
+        <item name="colorSurfaceContainerHigh">@color/lifelog_canvas</item>
+        <item name="colorSurfaceContainerHighest">@color/lifelog_canvas</item>
 
         <item name="android:colorError">@color/lifelog_accent_recording</item>
         <item name="colorError">@color/lifelog_accent_recording</item>
         <item name="colorOnError">@color/lifelog_on_primary</item>
 
         <item name="android:windowBackground">@color/lifelog_canvas</item>
+        <item name="android:colorBackgroundFloating">@color/lifelog_canvas</item>
         <item name="android:statusBarColor">@color/lifelog_canvas</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:navigationBarColor">@color/lifelog_canvas</item>
 
+        <item name="alertDialogStyle">@style/Widget.Lifelog.AlertDialog</item>
         <item name="alertDialogTheme">@style/ThemeOverlay.Lifelog.Dialog</item>
         <item name="materialAlertDialogTheme">@style/ThemeOverlay.Lifelog.Dialog</item>
+        <item name="popupMenuBackground">@drawable/bg_popup_surface</item>
         <item name="popupMenuStyle">@style/Widget.Lifelog.PopupMenu</item>
+        <item name="listPopupWindowStyle">@style/Widget.Lifelog.PopupMenu.ListPopupWindow</item>
         <item name="android:spinnerDropDownItemStyle">@style/Widget.Lifelog.SpinnerDropDownItem</item>
     </style>
 
+    <style name="Widget.Lifelog.AlertDialog" parent="MaterialAlertDialog.Material3">
+        <item name="backgroundTint">@color/lifelog_canvas</item>
+    </style>
+
     <style name="ThemeOverlay.Lifelog.Dialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="alertDialogStyle">@style/Widget.Lifelog.AlertDialog</item>
         <item name="colorSurface">@color/lifelog_canvas</item>
         <item name="colorOnSurface">@color/lifelog_ink_primary</item>
         <item name="colorOnSurfaceVariant">@color/lifelog_ink_secondary</item>
         <item name="colorPrimary">@color/lifelog_ink_primary</item>
         <item name="colorOutline">@color/lifelog_outline</item>
-        <item name="backgroundTint">@color/lifelog_canvas</item>
+        <item name="colorSurfaceBright">@color/lifelog_canvas</item>
+        <item name="colorSurfaceDim">@color/lifelog_surface_elevated</item>
+        <item name="colorSurfaceContainerLowest">@color/lifelog_canvas</item>
+        <item name="colorSurfaceContainerLow">@color/lifelog_canvas</item>
+        <item name="colorSurfaceContainer">@color/lifelog_canvas</item>
+        <item name="colorSurfaceContainerHigh">@color/lifelog_canvas</item>
+        <item name="colorSurfaceContainerHighest">@color/lifelog_canvas</item>
+        <item name="android:colorBackgroundFloating">@color/lifelog_canvas</item>
+        <item name="popupMenuBackground">@drawable/bg_popup_surface</item>
         <item name="shapeAppearanceOverlay">@style/ShapeAppearance.Lifelog.Dialog</item>
         <item name="materialAlertDialogTitleTextStyle">@style/TextAppearance.Lifelog.DialogTitle</item>
         <item name="materialAlertDialogBodyTextStyle">@style/TextAppearance.Lifelog.DialogBody</item>
@@ -78,6 +102,11 @@
     </style>
 
     <style name="Widget.Lifelog.PopupMenu" parent="Widget.Material3.PopupMenu">
+        <item name="android:popupBackground">@drawable/bg_popup_surface</item>
+        <item name="android:popupElevation">2dp</item>
+    </style>
+
+    <style name="Widget.Lifelog.PopupMenu.ListPopupWindow" parent="Widget.Material3.PopupMenu.ListPopupWindow">
         <item name="android:popupBackground">@drawable/bg_popup_surface</item>
         <item name="android:popupElevation">2dp</item>
     </style>
