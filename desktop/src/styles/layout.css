@@ -103,25 +103,59 @@
 .sidebar-status {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--s-2);
   width: 100%;
-  padding: 6px 8px;
+  padding: var(--s-2) 10px;
   margin-top: var(--s-2);
-  border: none;
-  border-radius: var(--r-sm);
-  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
   cursor: pointer;
   text-align: left;
-  transition: background 0.12s ease;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.sidebar-status[data-connection-state="connected"] {
+  background: var(--canvas);
+  border-color: var(--line-strong);
+}
+
+.sidebar-status[data-connection-state="transferring"],
+.sidebar-status[data-connection-state="working"] {
+  background: var(--canvas);
+  border-color: var(--line-strong);
+}
+
+.sidebar-status[data-connection-state="waiting"],
+.sidebar-status[data-connection-state="offline"] {
+  background: var(--surface);
+  border-style: dashed;
+  border-color: var(--line-strong);
+}
+
+.sidebar-status[data-connection-state="error"] {
+  background: var(--live-bg);
+  border-color: #fecdd3;
+}
+
+.sidebar-status[data-connection-state="error"] .sidebar-status-label {
+  color: var(--live);
 }
 
 .sidebar-status:hover {
   background: var(--hover);
+  border-color: var(--line-strong);
+}
+
+.sidebar-status[data-connection-state="error"]:hover {
+  background: #ffe4e6;
+  border-color: #fda4af;
 }
 
 .sidebar-status-copy {
   display: flex;
   flex-direction: column;
+  flex: 1;
   min-width: 0;
 }
 
@@ -141,6 +175,14 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.sidebar-status-chevron {
+  font-size: 15px;
+  line-height: 1;
+  color: var(--ink-2);
+  flex-shrink: 0;
+  padding-left: var(--s-1);
 }
 
 /* Pane 2: Recordings List */

@@ -129,6 +129,169 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
     }
   });
 
+  it("sidebar gives all 6 phone connection states distinct non-color cues, pulse, and settings affordance (#120)", async () => {
+    const restore = installFakeDom();
+    try {
+      const { mountSidebar } = await import("../src/views/sidebar.js");
+      const nowMs = 1_767_000_000_000;
+      const openedTabs = [];
+      const store = createStore({
+        status: { ...sampleStatus, active_uploads: 0, last_peer_seen_at_ms: null, last_upload_at_ms: null },
+        sessions: [],
+      });
+      const el = new FakeElement("aside");
+      const render = mountSidebar(el, store, {
+        onImport() {},
+        onOpenSettings(tab) {
+          openedTabs.push(tab);
+        },
+        now: () => nowMs,
+      });
+
+      const cases = [
+        {
+          expectedState: "connected",
+          expectedLabel: /Phone connected/i,
+          expectedSub: /Last upload 1m ago/i,
+          expectedPulsing: false,
+          status: {
+            ...sampleStatus,
+            active_uploads: 0,
+            last_peer_seen_at_ms: nowMs - 10_000,
+            last_upload_at_ms: nowMs - 65_000,
+          },
+        },
+        {
+          expectedState: "transferring",
+          expectedLabel: /Receiving audio/i,
+          expectedSub: /Transferring from phone/i,
+          expectedPulsing: true,
+          status: {
+            ...sampleStatus,
+            active_uploads: 1,
+            last_peer_seen_at_ms: nowMs - 1_000,
+            last_upload_at_ms: null,
+          },
+        },
+        {
+          expectedState: "waiting",
+          expectedLabel: /Waiting for phone/i,
+          expectedSub: /Pair in Settings/i,
+          expectedPulsing: false,
+          status: {
+            ...sampleStatus,
+            active_uploads: 0,
+            last_peer_seen_at_ms: null,
+            last_upload_at_ms: null,
+          },
+        },
+        {
+          expectedState: "offline",
+          expectedLabel: /Phone offline/i,
+          expectedSub: /Last seen 2h ago/i,
+          expectedPulsing: false,
+          status: {
+            ...sampleStatus,
+            active_uploads: 0,
+            last_peer_seen_at_ms: nowMs - 2 * 60 * 60_000,
+            last_upload_at_ms: null,
+          },
+        },
+        {
+          expectedState: "error",
+          expectedLabel: /Connection issue/i,
+          expectedSub: /Click to inspect/i,
+          expectedPulsing: false,
+          status: {
+            ...sampleStatus,
+            receiver_error: "Port 8787 already in use",
+            active_uploads: 0,
+            last_peer_seen_at_ms: nowMs - 5_000,
+          },
+        },
+        {
+          expectedState: "local",
+          expectedLabel: /Local mode/i,
+          expectedSub: /Local import ready/i,
+          expectedPulsing: false,
+          status: {
+            ...sampleStatus,
+            addresses: [],
+            active_uploads: 0,
+            last_peer_seen_at_ms: null,
+            last_upload_at_ms: null,
+          },
+        },
+      ];
+
+      const seenGlyphs = new Set();
+      for (const c of cases) {
+        store.setState({ status: c.status });
+        render(store.getState());
+        const statusBtn = el.querySelector(".sidebar-status");
+        assert.equal(statusBtn.getAttribute("data-connection-state"), c.expectedState);
+        assert.match(el.querySelector(".sidebar-status-label").textContent, c.expectedLabel);
+        assert.match(el.querySelector(".sidebar-status-sub").textContent, c.expectedSub);
+
+        const glyph = statusBtn.querySelector(".connection-glyph");
+        assert.ok(glyph, `${c.expectedState} must render .connection-glyph instead of bare 7px dot`);
+        assert.equal(glyph.getAttribute("aria-hidden"), "true");
+        const glyphKey = glyph.getAttribute("data-glyph");
+        assert.ok(glyphKey, `${c.expectedState} glyph must declare data-glyph`);
+        seenGlyphs.add(glyphKey);
+
+        assert.equal(
+          statusBtn.classList.contains("is-pulsing"),
+          c.expectedPulsing,
+          `${c.expectedState} pulsing class mismatch`
+        );
+
+        const chevron = statusBtn.querySelector(".sidebar-status-chevron");
+        assert.ok(chevron, "status control must show trailing chevron affordance");
+        assert.equal(chevron.getAttribute("aria-hidden"), "true");
+
+        const liveWrap = statusBtn.querySelector('[role="status"]');
+        assert.equal(liveWrap.getAttribute("aria-live"), "polite");
+        assert.match(statusBtn.getAttribute("aria-label"), c.expectedLabel);
+        assert.match(statusBtn.getAttribute("aria-label"), /Open connection settings/i);
+      }
+
+      assert.equal(seenGlyphs.size, 6, "all 6 connection states must use distinct glyph shapes/tokens");
+
+      // Hostile edge cases: null status (starting), zero timestamp, clock skew, error over active upload
+      store.setState({ status: null });
+      render(store.getState());
+      assert.equal(el.querySelector(".sidebar-status").getAttribute("data-connection-state"), "starting");
+      assert.equal(el.querySelector(".connection-glyph").getAttribute("data-glyph"), "hollow-dot");
+      assert.equal(el.querySelector(".sidebar-status").classList.contains("is-pulsing"), false);
+
+      store.setState({
+        status: { ...sampleStatus, active_uploads: 0, last_peer_seen_at_ms: 0, last_upload_at_ms: 0 },
+      });
+      render(store.getState());
+      assert.equal(el.querySelector(".sidebar-status").getAttribute("data-connection-state"), "waiting");
+
+      store.setState({
+        status: { ...sampleStatus, active_uploads: 0, last_peer_seen_at_ms: nowMs + 60_000, last_upload_at_ms: nowMs + 30_000 },
+      });
+      render(store.getState());
+      assert.equal(el.querySelector(".sidebar-status").getAttribute("data-connection-state"), "connected");
+      assert.match(el.querySelector(".sidebar-status-sub").textContent, /just now/i);
+
+      store.setState({
+        status: { ...sampleStatus, receiver_error: "TLS failure", active_uploads: 2, last_peer_seen_at_ms: nowMs },
+      });
+      render(store.getState());
+      assert.equal(el.querySelector(".sidebar-status").getAttribute("data-connection-state"), "error");
+      assert.equal(el.querySelector(".sidebar-status").classList.contains("is-pulsing"), false);
+
+      await el.querySelector(".sidebar-status").click();
+      assert.deepEqual(openedTabs, ["phone"]);
+    } finally {
+      restore();
+    }
+  });
+
   it("session list shows clear empty copy when search matches nothing and marks active job", async () => {
     const restore = installFakeDom();
     try {

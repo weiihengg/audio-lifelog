@@ -132,6 +132,121 @@
   background: var(--live);
 }
 
+/* Distinct non-color phone connection glyph (Quiet Instrument monochrome shapes) */
+.connection-glyph {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.connection-glyph.is-solid-ring {
+  border: 1.5px solid var(--ok);
+}
+
+.connection-glyph.is-solid-ring::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.connection-glyph.is-pulse-ring {
+  border: 1.5px solid var(--amber);
+}
+
+.connection-glyph.is-pulse-ring::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+
+.sidebar-status.is-pulsing .connection-glyph.is-pulse-ring::after,
+.sidebar-status.is-pulsing .connection-glyph.is-active-dot::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1px solid var(--amber);
+  opacity: 0;
+  animation: connectionPulse 1.8s ease-out infinite;
+}
+
+@keyframes connectionPulse {
+  0% {
+    transform: scale(0.8);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+}
+
+.connection-glyph.is-active-dot {
+  border: 1.5px solid var(--line-strong);
+}
+
+.connection-glyph.is-active-dot::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+
+.connection-glyph.is-dashed-ring {
+  border: 1.5px dashed var(--ink-2);
+}
+
+.connection-glyph.is-slashed-ring {
+  border: 1.5px solid var(--ink-2);
+}
+
+.connection-glyph.is-slashed-ring::after {
+  content: "";
+  width: 10px;
+  height: 1.5px;
+  background: var(--ink-2);
+  transform: rotate(-45deg);
+}
+
+.connection-glyph.is-alert-mark {
+  border-radius: var(--r-sm);
+  border: 1.5px solid var(--live);
+}
+
+.connection-glyph.is-alert-mark::before {
+  content: "!";
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--live);
+}
+
+.connection-glyph.is-local-square {
+  border: 1.5px solid var(--ink-2);
+}
+
+.connection-glyph.is-local-square::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--ink-2);
+}
+
+.connection-glyph.is-hollow-dot {
+  border: 1.5px solid var(--line-strong);
+}
+
 /* Recordings list row */
 .session-row {
   display: flex;
@@ -586,5 +701,10 @@
 @media (prefers-reduced-motion: reduce) {
   .audio-deck.is-playing .waveform-playhead {
     animation: none;
+  }
+  .sidebar-status.is-pulsing .connection-glyph.is-pulse-ring::after,
+  .sidebar-status.is-pulsing .connection-glyph.is-active-dot::after {
+    animation: none;
+    opacity: 0;
   }
 }
