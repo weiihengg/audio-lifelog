@@ -10,9 +10,10 @@ export const NAV_ITEMS = [
 ];
 
 export const AI_PRESETS = [
-  { id: "ollama", label: "Ollama (Local)", baseUrl: "http://127.0.0.1:11434/v1" },
-  { id: "lmstudio", label: "LM Studio (Local)", baseUrl: "http://127.0.0.1:1234/v1" },
-  { id: "custom", label: "Custom Server", baseUrl: "" },
+  { id: "omlx", label: "oMLX (Apple Silicon)", baseUrl: "http://127.0.0.1:8000/v1" },
+  { id: "ollama", label: "Ollama", baseUrl: "http://127.0.0.1:11434/v1" },
+  { id: "lmstudio", label: "LM Studio", baseUrl: "http://127.0.0.1:1234/v1" },
+  { id: "custom", label: "Custom", baseUrl: "" },
 ];
 
 export const WHISPER_PROFILES = [
@@ -92,6 +93,7 @@ export function formatTime(seconds) {
 
 export function detectPresetId(baseUrl = "") {
   const norm = String(baseUrl).trim().replace(/\/+$/, "").toLowerCase();
+  if (norm === "http://127.0.0.1:8000/v1" || norm === "http://localhost:8000/v1") return "omlx";
   if (norm === "http://127.0.0.1:11434/v1" || norm === "http://localhost:11434/v1") return "ollama";
   if (norm === "http://127.0.0.1:1234/v1" || norm === "http://localhost:1234/v1") return "lmstudio";
   return "custom";

@@ -2,6 +2,7 @@ import QRCode from "qrcode";
 import { AI_PRESETS, WHISPER_PROFILES, detectPresetId } from "../core/copy.js";
 import { ipc } from "../core/ipc.js";
 import { extractOrigin, formatProbeStatus } from "../llm_ui.js";
+import { LOCAL_TOOLS, checkLocalToolUpdates, resolveToolEndpoint } from "../local_tools.js";
 import {
   isTactileSoundEnabled,
   playClick,
@@ -28,6 +29,12 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
   let probeTone = "";
   let memProbeMsg = "";
   let memProbeTone = "";
+  let llmStatusState = "idle"; // "idle" | "checking" | "ok" | "err"
+  let memStatusState = "idle"; // "idle" | "checking" | "ok" | "err"
+  let checkingToolUpdates = false;
+  let toolUpdatesMap = null;
+  let toolUpdatesMsg = "";
+  let toolUpdatesTone = "";
   let discoveredModels = [];
 
   const header = document.createElement("div");
@@ -290,6 +297,13 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     body.replaceChildren(qRow, fRow);
   }
 
+  function createStatusBadge(label, tone = "") {
+    const pill = document.createElement("span");
+    pill.className = tone ? `status-pill is-${tone}` : "status-pill";
+    pill.textContent = label;
+    return pill;
+  }
+
   function renderAiTab(state) {
     const cfg = state.llmConfig ?? {
       base_url: "http://127.0.0.1:11434/v1",
@@ -298,6 +312,34 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
       auto_extract: false,
     };
     const savedOrigin = extractOrigin(cfg.base_url);
+
+    const card = document.createElement("section");
+    card.className = "settings-card";
+    card.setAttribute("aria-label", "Summarization (Local LLM)");
+
+    const cardHeader = document.createElement("div");
+    cardHeader.className = "settings-card-header";
+    const cardTitle = document.createElement("h3");
+    cardTitle.className = "settings-card-title";
+    cardTitle.textContent = "Summarization (Local LLM)";
+    const llmBadgeText =
+      llmStatusState === "checking"
+        ? "Checking…"
+        : llmStatusState === "ok"
+          ? "Connected"
+          : llmStatusState === "err"
+            ? "Unreachable"
+            : "Not tested";
+    const llmBadgeTone =
+      llmStatusState === "ok"
+        ? "ok"
+        : llmStatusState === "err"
+          ? "live"
+          : llmStatusState === "checking"
+            ? "amber"
+            : "";
+    const statusBadge = createStatusBadge(llmBadgeText, llmBadgeTone);
+    cardHeader.append(cardTitle, statusBadge);
 
     const presetRow = document.createElement("div");
     presetRow.className = "setting-row";
@@ -312,7 +354,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     urlInput.type = "url";
     urlInput.className = "input mono";
     urlInput.value = cfg.base_url;
-    urlInput.placeholder = "http://127.0.0.1:11434/v1";
+    urlInput.placeholder = "http://127.0.0.1:8000/v1";
 
     const modelInput = document.createElement("input");
     modelInput.id = "settings-ai-model";
@@ -352,7 +394,11 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
       updateKeyHint();
     });
 
+    const adv = document.createElement("details");
+    adv.className = "details-block";
+
     const activePreset = detectPresetId(cfg.base_url);
+    adv.open = activePreset === "custom";
     for (const p of AI_PRESETS) {
       const b = document.createElement("button");
       b.type = "button";
@@ -361,7 +407,11 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
       b.addEventListener("click", () => {
         for (const el of pSeg.querySelectorAll(".seg-btn")) el.classList.remove("active");
         b.classList.add("active");
-        if (p.baseUrl) urlInput.value = p.baseUrl;
+        if (p.baseUrl) {
+          urlInput.value = p.baseUrl;
+        } else {
+          adv.open = true;
+        }
         updateKeyHint();
       });
       pSeg.appendChild(b);
@@ -387,11 +437,8 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     autoSwitch.checked = Boolean(cfg.auto_extract);
     autoRow.append(autoCopy, autoSwitch);
 
-    const adv = document.createElement("details");
-    adv.className = "details-block";
-    adv.open = activePreset === "custom";
     const advSum = document.createElement("summary");
-    advSum.textContent = "Server address & key";
+    advSum.textContent = "Advanced (Address & API key)";
     const uLbl = document.createElement("label");
     uLbl.className = "setting-label";
     uLbl.setAttribute("for", "settings-ai-url");
@@ -425,7 +472,11 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     testBtn.className = "btn";
     testBtn.textContent = "Test Connection";
     testBtn.addEventListener("click", async () => {
+      if (testBtn.disabled) return;
       testBtn.disabled = true;
+      llmStatusState = "checking";
+      statusBadge.className = "status-pill is-amber";
+      statusBadge.textContent = "Checking…";
       probeMsg = "Checking connection…";
       probeTone = "";
       feedback.textContent = probeMsg;
@@ -438,6 +489,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
         discoveredModels = res.models || [];
         probeMsg = formatProbeStatus(res);
         probeTone = res.reachable ? "ok" : "err";
+        llmStatusState = res.reachable ? "ok" : "err";
         if (!modelInput.value && discoveredModels.length) {
           modelInput.value = discoveredModels[0];
         }
@@ -447,9 +499,12 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
         discoveredModels = [];
         probeMsg = String(err);
         probeTone = "err";
+        llmStatusState = "err";
         playErrorDetent();
       } finally {
         testBtn.disabled = false;
+        statusBadge.className = llmStatusState === "ok" ? "status-pill is-ok" : "status-pill is-live";
+        statusBadge.textContent = llmStatusState === "ok" ? "Connected" : "Unreachable";
         feedback.className = probeTone === "ok" ? "feedback-ok" : "feedback-err";
         feedback.textContent = probeMsg;
       }
@@ -460,6 +515,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     saveBtn.className = "btn primary";
     saveBtn.textContent = "Save";
     saveBtn.addEventListener("click", async () => {
+      if (saveBtn.disabled) return;
       saveBtn.disabled = true;
       try {
         const saved = await ipc.saveLlmConfig({
@@ -488,7 +544,41 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     });
     btnRow.append(testBtn, saveBtn);
 
-    body.replaceChildren(presetRow, mRow, autoRow, adv, btnRow, feedback);
+    card.append(cardHeader, presetRow, mRow, autoRow, adv, btnRow, feedback);
+
+    // Compact summary card pointing to the dedicated Memory (Hindsight) tab
+    const memCard = document.createElement("section");
+    memCard.className = "settings-card";
+    memCard.setAttribute("aria-label", "Long-Term Memory (Hindsight)");
+    const memHeader = document.createElement("div");
+    memHeader.className = "settings-card-header";
+    const memTitle = document.createElement("h3");
+    memTitle.className = "settings-card-title";
+    memTitle.textContent = "Long-Term Memory (Hindsight)";
+    const memEnabled = Boolean(state.hindsightConfig?.enabled);
+    memHeader.append(
+      memTitle,
+      createStatusBadge(memEnabled ? "Enabled" : "Off", memEnabled ? "ok" : "")
+    );
+    const memDesc = document.createElement("p");
+    memDesc.className = "setting-hint";
+    memDesc.textContent = memEnabled
+      ? `Syncing recordings to ${state.hindsightConfig?.base_url ?? "http://127.0.0.1:8888"}.`
+      : "Optionally sync transcripts and notes to a self-hosted Hindsight server.";
+    const memBtnRow = document.createElement("div");
+    memBtnRow.className = "btn-row";
+    const openMemBtn = document.createElement("button");
+    openMemBtn.type = "button";
+    openMemBtn.className = "btn";
+    openMemBtn.textContent = "Configure Memory…";
+    openMemBtn.addEventListener("click", () => {
+      activeTab = "memory";
+      render();
+    });
+    memBtnRow.appendChild(openMemBtn);
+    memCard.append(memHeader, memDesc, memBtnRow);
+
+    body.replaceChildren(card, memCard);
   }
 
   function renderMemoryTab(state) {
@@ -503,6 +593,38 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
       timeout_secs: 30,
     };
     const savedOrigin = extractOrigin(cfg.base_url);
+
+    const card = document.createElement("section");
+    card.className = "settings-card";
+    card.setAttribute("aria-label", "Long-Term Memory (Hindsight)");
+
+    const cardHeader = document.createElement("div");
+    cardHeader.className = "settings-card-header";
+    const cardTitle = document.createElement("h3");
+    cardTitle.className = "settings-card-title";
+    cardTitle.textContent = "Long-Term Memory (Hindsight)";
+    const memBadgeText =
+      memStatusState === "checking"
+        ? "Checking…"
+        : memStatusState === "ok"
+          ? "Connected"
+          : memStatusState === "err"
+            ? "Unreachable"
+            : cfg.enabled
+              ? "Enabled"
+              : "Off";
+    const memBadgeTone =
+      memStatusState === "ok"
+        ? "ok"
+        : memStatusState === "err"
+          ? "live"
+          : memStatusState === "checking"
+            ? "amber"
+            : cfg.enabled
+              ? "ok"
+              : "";
+    const statusBadge = createStatusBadge(memBadgeText, memBadgeTone);
+    cardHeader.append(cardTitle, statusBadge);
 
     const makeSwitch = (labelText, checked, id) => {
       const row = document.createElement("label");
@@ -560,8 +682,11 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     bankInput.placeholder = "lifelog";
     bankRow.append(bLbl, bankInput);
 
-    const keyRow = document.createElement("div");
-    keyRow.className = "setting-row";
+    const keyDetails = document.createElement("details");
+    keyDetails.className = "details-block";
+    keyDetails.open = Boolean(cfg.has_api_key && !clearMemKeyPending);
+    const keySum = document.createElement("summary");
+    keySum.textContent = "Advanced (API key)";
     const kLbl = document.createElement("label");
     kLbl.className = "setting-label";
     kLbl.setAttribute("for", "settings-mem-key");
@@ -593,7 +718,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     const kInline = document.createElement("div");
     kInline.className = "btn-row";
     kInline.append(keyInput, clearBtn);
-    keyRow.append(kLbl, kInline);
+    keyDetails.append(keySum, kLbl, kInline);
     updateKeyHint();
 
     const feedback = document.createElement("p");
@@ -610,7 +735,11 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     testBtn.className = "btn";
     testBtn.textContent = "Test Connection";
     testBtn.addEventListener("click", async () => {
+      if (testBtn.disabled) return;
       testBtn.disabled = true;
+      memStatusState = "checking";
+      statusBadge.className = "status-pill is-amber";
+      statusBadge.textContent = "Checking…";
       memProbeMsg = "Checking connection…";
       memProbeTone = "";
       feedback.textContent = memProbeMsg;
@@ -622,13 +751,17 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
         });
         memProbeMsg = `Connected (${res.latency_ms} ms) — bank "${res.bank_id}" ready.`;
         memProbeTone = "ok";
+        memStatusState = "ok";
         playLockIn();
       } catch (err) {
         memProbeMsg = String(err);
         memProbeTone = "err";
+        memStatusState = "err";
         playErrorDetent();
       } finally {
         testBtn.disabled = false;
+        statusBadge.className = memStatusState === "ok" ? "status-pill is-ok" : "status-pill is-live";
+        statusBadge.textContent = memStatusState === "ok" ? "Connected" : "Unreachable";
         feedback.className = memProbeTone === "ok" ? "feedback-ok" : "feedback-err";
         feedback.textContent = memProbeMsg;
       }
@@ -639,6 +772,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     saveBtn.className = "btn primary";
     saveBtn.textContent = "Save";
     saveBtn.addEventListener("click", async () => {
+      if (saveBtn.disabled) return;
       saveBtn.disabled = true;
       try {
         const saved = await ipc.saveHindsightConfig({
@@ -670,17 +804,20 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     });
     btnRow.append(testBtn, saveBtn);
 
-    body.replaceChildren(
+    card.append(
+      cardHeader,
       enabledCtrl.row,
       urlRow,
       bankRow,
-      keyRow,
       txCtrl.row,
       sumCtrl.row,
       autoCtrl.row,
+      keyDetails,
       btnRow,
       feedback
     );
+
+    body.replaceChildren(card);
   }
 
   function renderUpdatesTab(state) {
@@ -824,6 +961,112 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     updStatus.setAttribute("aria-live", "polite");
     updStatus.textContent = updateMsg || `Version ${state.status?.version ?? "—"}`;
 
+    const toolsCard = document.createElement("section");
+    toolsCard.className = "settings-card";
+    toolsCard.setAttribute("aria-label", "Local Tools & Updates");
+    const toolsHeader = document.createElement("div");
+    toolsHeader.className = "settings-card-header";
+    const toolsTitle = document.createElement("h3");
+    toolsTitle.className = "settings-card-title";
+    toolsTitle.textContent = "Local Tools & Updates";
+    const checkToolsBtn = document.createElement("button");
+    checkToolsBtn.type = "button";
+    checkToolsBtn.className = "btn";
+    checkToolsBtn.textContent = checkingToolUpdates ? "Checking…" : "Check Tool Updates";
+    checkToolsBtn.disabled = checkingToolUpdates;
+    checkToolsBtn.addEventListener("click", async () => {
+      if (checkingToolUpdates) return;
+      checkingToolUpdates = true;
+      toolUpdatesMsg = "Checking official upstream releases…";
+      toolUpdatesTone = "";
+      render();
+      try {
+        toolUpdatesMap = await checkLocalToolUpdates();
+        const okCount = Object.values(toolUpdatesMap).filter((r) => r.status === "ok").length;
+        toolUpdatesMsg =
+          okCount === LOCAL_TOOLS.length
+            ? "Checked latest releases for all local tools."
+            : okCount > 0
+              ? `Checked ${okCount} of ${LOCAL_TOOLS.length} tools.`
+              : "Could not reach GitHub Releases. Use official links below when online.";
+        toolUpdatesTone = okCount > 0 ? "ok" : "err";
+      } catch {
+        toolUpdatesMsg = "Could not check tool updates right now.";
+        toolUpdatesTone = "err";
+      } finally {
+        checkingToolUpdates = false;
+        render();
+      }
+    });
+    toolsHeader.append(toolsTitle, checkToolsBtn);
+
+    const toolsHint = document.createElement("p");
+    toolsHint.className = toolUpdatesTone === "err" ? "feedback-err" : "setting-hint";
+    toolsHint.setAttribute("role", "status");
+    toolsHint.setAttribute("aria-live", "polite");
+    toolsHint.textContent =
+      toolUpdatesMsg ||
+      "Checks run only when you click above. External tools are never auto-downloaded or modified silently.";
+
+    const toolList = document.createElement("div");
+    toolList.className = "tool-update-list";
+    for (const tool of LOCAL_TOOLS) {
+      const { endpoint, configured } = resolveToolEndpoint(tool, {
+        llmConfig: state.llmConfig,
+        hindsightConfig: state.hindsightConfig,
+      });
+      const result = toolUpdatesMap?.[tool.id] ?? null;
+
+      const row = document.createElement("div");
+      row.className = "tool-update-row";
+      const meta = document.createElement("div");
+      meta.className = "tool-update-meta";
+
+      const titleLine = document.createElement("div");
+      titleLine.className = "btn-row";
+      const nameEl = document.createElement("span");
+      nameEl.className = "setting-label";
+      nameEl.textContent = tool.name;
+      titleLine.appendChild(nameEl);
+      if (configured) {
+        titleLine.appendChild(createStatusBadge("Configured", "ok"));
+      }
+      const endpointEl = document.createElement("code");
+      endpointEl.className = "mono setting-hint";
+      endpointEl.textContent = endpoint;
+      meta.append(titleLine, endpointEl);
+
+      if (result) {
+        const resEl = document.createElement("span");
+        resEl.className = result.status === "ok" ? "feedback-ok" : "setting-hint";
+        resEl.textContent = result.message;
+        meta.appendChild(resEl);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "btn-row";
+      if (tool.homebrewCommand) {
+        const cmdEl = document.createElement("code");
+        cmdEl.className = "mono tool-update-cmd";
+        cmdEl.textContent = tool.homebrewCommand;
+        actions.appendChild(cmdEl);
+      }
+      const openRelBtn = document.createElement("button");
+      openRelBtn.type = "button";
+      openRelBtn.className = "btn";
+      openRelBtn.textContent = "Releases";
+      openRelBtn.addEventListener("click", () => {
+        const targetUrl = result?.releaseUrl ?? tool.releasesUrl;
+        ipc.openExternalUrl(targetUrl).catch((err) => {
+          store.setState({ globalError: `Could not open release page: ${err}` });
+        });
+      });
+      actions.appendChild(openRelBtn);
+      row.append(meta, actions);
+      toolList.appendChild(row);
+    }
+    toolsCard.append(toolsHeader, toolsHint, toolList);
+
     const soundRow = document.createElement("label");
     soundRow.className = "setting-inline";
     soundRow.style.borderTop = "1px solid var(--line)";
@@ -848,7 +1091,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     privacy.textContent =
       "Privacy: Audio Lifelog stays strictly local — sandboxed storage, encrypted phone sync over LAN or Tailscale, and zero cloud telemetry.";
 
-    body.replaceChildren(chRow, updRow, updStatus, soundRow, privacy);
+    body.replaceChildren(chRow, updRow, updStatus, toolsCard, soundRow, privacy);
   }
 
   function render() {
