@@ -2,6 +2,8 @@ import QRCode from "qrcode";
 import { createAudioPlayer } from "../components/audio_player.js";
 import {
   formatBytes,
+  formatDurationMs,
+  formatTimeOfDay,
   formatTranscript,
   humanSessionTitle,
   memoryStatusMeta,
@@ -149,7 +151,7 @@ export function mountInspector(
       disposeActivePlayer();
       topbar.style.display = "none";
       footerRight.textContent = "";
-      if (!state.sessions.length) {
+      if (!state.sessions.length && !(state.phoneRecordings ?? []).some((r) => r.sync_status === "on_phone")) {
         scroll.replaceChildren(mountOnboarding(state.status, { onImport, onOpenSettings }));
       } else {
         const empty = document.createElement("p");
@@ -157,6 +159,61 @@ export function mountInspector(
         empty.textContent = "Select a recording on the left to read its notes and transcript.";
         scroll.replaceChildren(empty);
       }
+      return;
+    }
+
+    if (session.on_phone) {
+      disposeActivePlayer();
+      topbar.style.display = "none";
+      const article = document.createElement("article");
+      article.className = "inspector-article";
+
+      const h = document.createElement("h2");
+      h.className = "doc-title";
+      h.textContent = session.display_name || humanSessionTitle(session.session_id);
+
+      const meta = document.createElement("p");
+      meta.className = "doc-meta tabular";
+      const badge = document.createElement("span");
+      badge.className = "on-phone-badge";
+      const badgeIcon = document.createElement("span");
+      badgeIcon.setAttribute("aria-hidden", "true");
+      badgeIcon.textContent = "↗";
+      const badgeText = document.createElement("span");
+      badgeText.textContent = "On phone";
+      badge.append(badgeIcon, badgeText);
+      meta.appendChild(badge);
+
+      const parts = [];
+      const timeStr = formatTimeOfDay(session.recorded_at_ms);
+      if (timeStr) parts.push(timeStr);
+      const durStr = formatDurationMs(session.duration_ms);
+      if (durStr) parts.push(durStr);
+      if (typeof session.size_bytes === "number" && session.size_bytes > 0) {
+        parts.push(formatBytes(session.size_bytes));
+      }
+      if (parts.length) {
+        const detail = document.createElement("span");
+        detail.textContent = ` · ${parts.join(" · ")}`;
+        meta.appendChild(detail);
+      }
+
+      const disabledDeck = document.createElement("div");
+      disabledDeck.className = "audio-disabled-note";
+      disabledDeck.setAttribute("role", "note");
+      const playBtn = document.createElement("button");
+      playBtn.type = "button";
+      playBtn.className = "play-toggle";
+      playBtn.disabled = true;
+      playBtn.textContent = "Play";
+      playBtn.setAttribute("aria-disabled", "true");
+      const noteText = document.createElement("span");
+      noteText.textContent = "Audio is still on your phone. Import this recording to play and transcribe it.";
+      disabledDeck.append(playBtn, noteText);
+
+      article.append(h, meta, disabledDeck);
+      scroll.replaceChildren(article);
+      footerRight.textContent = session.session_id;
       return;
     }
 

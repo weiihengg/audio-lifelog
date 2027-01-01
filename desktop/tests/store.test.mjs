@@ -9,8 +9,10 @@ import {
 import {
   detectPresetId,
   formatBytes,
+  formatDurationMs,
   formatTime,
   formatTranscript,
+  groupRecordingsByDay,
   humanSessionTitle,
   stageLabel,
 } from "../src/core/copy.js";
@@ -78,6 +80,28 @@ describe("core/store", () => {
     assert.equal(store.getState().inFlight.size, 0);
   });
 
+  it("merges on_phone manifest entries into Inbox counts and search without duplicating local sessions (#131)", () => {
+    const counts = selectNavCounts(sample, [
+      { session_id: "remote_1", display_name: "Park walk", sync_status: "on_phone" },
+      { session_id: "import_1700_team_sync", display_name: "Dup local", sync_status: "on_phone" },
+      { session_id: "already_imported", display_name: "Done", sync_status: "imported" },
+    ]);
+    assert.deepEqual(counts, { inbox: 3, notes: 1, retry: 1 });
+
+    const store = createStore({
+      sessions: sample,
+      phoneRecordings: [
+        { session_id: "remote_1", display_name: "Park walk", recorded_at_ms: 1_798_600_000_000, sync_status: "on_phone" },
+      ],
+      nav: "inbox",
+      search: "park",
+    });
+    const visible = selectVisibleSessions(store.getState());
+    assert.equal(visible.length, 1);
+    assert.equal(visible[0].on_phone, true);
+    assert.equal(selectActiveSession(store.getState())?.session_id, "remote_1");
+  });
+
   it("persists updateChannel across restarts and falls back to stable on invalid values", () => {
     const mem = new Map();
     const storage = {
@@ -112,5 +136,41 @@ describe("core/copy", () => {
       formatTranscript(JSON.stringify({ segments: [{ start: 65, text: "Hello" }] })),
       "1:05  Hello"
     );
+  });
+
+  it("groups recordings by day newest-first with Today, Yesterday, formatted date, and accurate counts (#131)", () => {
+    const now = new Date(2026, 11, 30, 15, 0, 0).getTime(); // Dec 30, 2026 local
+    const todayMorning = new Date(2026, 11, 30, 9, 30, 0).getTime();
+    const todayNoon = new Date(2026, 11, 30, 12, 0, 0).getTime();
+    const yesterday = new Date(2026, 11, 29, 18, 0, 0).getTime();
+    const older = new Date(2026, 11, 20, 10, 0, 0).getTime();
+
+    const groups = groupRecordingsByDay(
+      [
+        { session_id: "s_old", recorded_at_ms: older },
+        { session_id: "s_today_1", recorded_at_ms: todayMorning },
+        { session_id: "s_yest", recorded_at_ms: yesterday },
+        { session_id: "s_today_2", recorded_at_ms: todayNoon },
+        { session_id: "s_undated" },
+      ],
+      { now }
+    );
+
+    assert.equal(groups.length, 4);
+    assert.equal(groups[0].label, "Today");
+    assert.equal(groups[0].count, 2);
+    assert.deepEqual(
+      groups[0].items.map((i) => i.session_id),
+      ["s_today_2", "s_today_1"]
+    );
+    assert.equal(groups[1].label, "Yesterday");
+    assert.equal(groups[1].count, 1);
+    assert.equal(groups[2].count, 1);
+    assert.equal(groups[2].key, "2026-12-20");
+    assert.equal(groups[3].label, "Earlier");
+    assert.equal(groups[3].count, 1);
+    assert.equal(formatDurationMs(125_000), "2:05");
+    assert.equal(formatDurationMs(3_665_000), "1:01:05");
+    assert.equal(formatDurationMs(null), "");
   });
 });

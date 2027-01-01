@@ -19,6 +19,7 @@ import java.util.regex.Pattern;
 public final class HttpSyncTransport implements SyncTransport {
     public static final String UPLOAD_PATH = "/api/v1/sessions/upload";
     public static final String HEALTH_PATH = "/health";
+    public static final String PHONE_MANIFEST_PATH = "/api/v1/phone/manifest";
     private static final Pattern VERSION_FIELD = Pattern.compile("\"version\"\\s*:\\s*\"([^\"]+)\"");
     private static final Pattern FILE_ENTRY_PATTERN = Pattern.compile("\\{[^{}]*\\}");
     public static final String HEADER_TOKEN = "X-Lifelog-Token";
@@ -153,6 +154,52 @@ public final class HttpSyncTransport implements SyncTransport {
             return ProbeResult.unreachable("HTTP " + statusCode);
         } catch (IOException e) {
             return ProbeResult.unreachable(e.getMessage());
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    /**
+     * Best-effort {@code POST /api/v1/phone/manifest} metadata push. Never sends audio bytes and
+     * fails closed on unresolved or disallowed destinations without opening a socket.
+     */
+    public boolean pushPhoneManifest(SyncTarget target, String token, String manifestJson) {
+        Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(manifestJson, "manifestJson");
+        if (!target.resolved()) {
+            return false;
+        }
+        String safeToken = token == null ? "" : token;
+        if (safeToken.isEmpty() || !LocalHostPolicy.isAllowed(target.scheme(), target.host(), safeToken)) {
+            return false;
+        }
+        byte[] body = manifestJson.getBytes(StandardCharsets.UTF_8);
+        String url = target.scheme() + "://" + authority(target.host()) + ":"
+                + target.port() + PHONE_MANIFEST_PATH;
+        HttpConnection connection = null;
+        try {
+            connection = opener.open(url);
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(connectTimeoutMillis);
+            connection.setReadTimeout(readTimeoutMillis);
+            connection.setDoOutput(true);
+            connection.setFixedLengthStreamingMode(body.length);
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            connection.setRequestProperty(HEADER_TOKEN, safeToken);
+            try (OutputStream out = connection.getOutputStream()) {
+                out.write(body);
+            }
+            int statusCode = connection.getResponseCode();
+            if (statusCode >= 200 && statusCode < 300) {
+                consume(connection.getInputStream());
+                return true;
+            }
+            consume(connection.getErrorStream());
+            return false;
+        } catch (IOException e) {
+            return false;
         } finally {
             if (connection != null) {
                 connection.disconnect();

@@ -5,6 +5,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 export const ipc = {
   getStatus: () => invoke("get_status"),
   getSessions: () => invoke("get_sessions"),
+  listPhoneRecordings: () => invoke("list_phone_recordings"),
   getLlmConfig: () => invoke("get_llm_config"),
   saveLlmConfig: (payload) => invoke("save_llm_config_command", payload),
   probeLlm: (payload) => invoke("probe_llm_connection", payload),

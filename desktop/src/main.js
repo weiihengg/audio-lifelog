@@ -11,11 +11,12 @@ let lastReceiverError = "";
 
 async function refreshAll() {
   try {
-    const [status, llmConfig, hindsightConfig, sessions] = await Promise.all([
+    const [status, llmConfig, hindsightConfig, sessions, phoneRecordings] = await Promise.all([
       ipc.getStatus(),
       ipc.getLlmConfig(),
       ipc.getHindsightConfig().catch(() => null),
       ipc.getSessions(),
+      ipc.listPhoneRecordings().catch(() => []),
     ]);
     lastReceiverError = status?.receiver_error || "";
     store.setState({
@@ -23,6 +24,7 @@ async function refreshAll() {
       llmConfig,
       hindsightConfig,
       sessions,
+      phoneRecordings,
       globalError: lastReceiverError,
     });
   } catch (err) {
@@ -34,11 +36,12 @@ async function refreshSessionsOnly() {
   if (pollingBusy) return;
   pollingBusy = true;
   try {
-    const [status, sessions] = await Promise.all([
+    const [status, sessions, phoneRecordings] = await Promise.all([
       ipc.getStatus(),
       ipc.getSessions(),
+      ipc.listPhoneRecordings().catch(() => []),
     ]);
-    const patch = { status, sessions };
+    const patch = { status, sessions, phoneRecordings };
     const nextReceiverError = status?.receiver_error || "";
     if (nextReceiverError) {
       lastReceiverError = nextReceiverError;

@@ -1,15 +1,17 @@
 use crate::storage::{
     compute_sha256_hex, ensure_layout, is_safe_segment, is_valid_sha256_hex, list_sessions,
-    resolve_session_file, sanitize_segment, write_atomic_bytes, SessionSummary, TransferRecord,
+    load_phone_manifest, merge_phone_manifest_with_sessions, resolve_session_file,
+    sanitize_segment, save_phone_manifest, write_atomic_bytes, PhoneRecordingMeta,
+    PhoneRecordingView, SessionSummary, TransferRecord,
 };
 use axum::extract::{DefaultBodyLimit, Multipart, Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -155,6 +157,25 @@ struct UploadResponse {
 #[derive(Serialize)]
 struct SessionsResponse {
     sessions: Vec<SessionSummary>,
+}
+
+#[derive(Deserialize)]
+struct PhoneManifestRequest {
+    recordings: Vec<PhoneRecordingMeta>,
+}
+
+#[derive(Serialize)]
+struct PhoneManifestPostResponse {
+    status: &'static str,
+    count: usize,
+    updated_at_ms: u64,
+}
+
+#[derive(Serialize)]
+struct PhoneManifestGetResponse {
+    recordings: Vec<PhoneRecordingView>,
+    count: usize,
+    updated_at_ms: u64,
 }
 
 fn json_error(status: StatusCode, msg: impl Into<String>) -> Response {
@@ -482,12 +503,94 @@ async fn download_session_file_handler(
     (StatusCode::OK, resp_headers, bytes).into_response()
 }
 
+async fn post_phone_manifest_handler(
+    State(state): State<Arc<ReceiverState>>,
+    headers: HeaderMap,
+    payload: Result<Json<PhoneManifestRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    if !state.validate_token(&headers) {
+        return unauthorized();
+    }
+    state.record_peer_seen();
+    let Json(req) = match payload {
+        Ok(p) => p,
+        Err(err) => {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                format!("Invalid phone manifest payload: {err}"),
+            );
+        }
+    };
+    let root = read_recover(&state.storage_root).clone();
+    match tokio::task::spawn_blocking(move || save_phone_manifest(&root, &req.recordings)).await {
+        Ok(Ok(saved)) => (
+            StatusCode::OK,
+            Json(PhoneManifestPostResponse {
+                status: "ok",
+                count: saved.recordings.len(),
+                updated_at_ms: saved.updated_at_ms,
+            }),
+        )
+            .into_response(),
+        Ok(Err(err)) => json_error(StatusCode::BAD_REQUEST, err),
+        Err(err) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Phone manifest persistence task failed: {err}"),
+        ),
+    }
+}
+
+async fn get_phone_manifest_handler(
+    State(state): State<Arc<ReceiverState>>,
+    headers: HeaderMap,
+) -> Response {
+    if !state.validate_token(&headers) {
+        return unauthorized();
+    }
+    state.record_peer_seen();
+    let root = read_recover(&state.storage_root).clone();
+    let known_shas: HashSet<String> = read_recover(&state.transfers)
+        .iter()
+        .map(|t| t.sha256.to_ascii_lowercase())
+        .collect();
+    match tokio::task::spawn_blocking(move || -> Result<(u64, Vec<PhoneRecordingView>), String> {
+        let manifest = load_phone_manifest(&root)?;
+        let local = list_sessions(&root).map_err(|e| format!("Failed to list sessions: {e}"))?;
+        let merged = merge_phone_manifest_with_sessions(&manifest, &local, &known_shas);
+        Ok((manifest.updated_at_ms, merged))
+    })
+    .await
+    {
+        Ok(Ok((updated_at_ms, recordings))) => {
+            let count = recordings.len();
+            (
+                StatusCode::OK,
+                Json(PhoneManifestGetResponse {
+                    recordings,
+                    count,
+                    updated_at_ms,
+                }),
+            )
+                .into_response()
+        }
+        Ok(Err(err)) => json_error(StatusCode::INTERNAL_SERVER_ERROR, err),
+        Err(err) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Phone manifest load task failed: {err}"),
+        ),
+    }
+}
+
 pub fn build_router(state: Arc<ReceiverState>) -> Router {
     Router::new()
         .route("/api/v1/health", get(health_handler))
         .route("/health", get(health_handler))
         .route("/api/v1/sessions/upload", post(upload_handler))
         .route("/api/v1/sessions", get(list_sessions_handler))
+        .route(
+            "/api/v1/phone/manifest",
+            post(post_phone_manifest_handler).get(get_phone_manifest_handler),
+        )
         .route(
             "/api/v1/sessions/:session_id/files/:filename",
             get(download_session_file_handler),
@@ -755,5 +858,119 @@ mod tests {
             after_upload.last_upload_session_id.as_deref(),
             Some("sess-telemetry")
         );
+    }
+
+    #[tokio::test]
+    async fn phone_manifest_endpoints_require_auth_validate_and_merge_with_local_sessions() {
+        let dir = TempDir::new().unwrap();
+        let (base, _state) = spawn_test_server(dir.path().to_path_buf(), "secret-token").await;
+        let client = reqwest::Client::new();
+
+        // Create one local session to verify imported deduplication.
+        crate::storage::write_verified_session_file(
+            dir.path(),
+            "2026-12-29_already_here",
+            "part_001.ogg",
+            b"audio",
+            None,
+        )
+        .unwrap();
+
+        let payload = serde_json::json!({
+            "recordings": [
+                {
+                    "session_id": "2026-12-30_on_phone",
+                    "display_name": "Lecture 12",
+                    "recorded_at_ms": 1_798_600_000_000u64,
+                    "duration_ms": 600_000u64,
+                    "size_bytes": 4_200_000u64,
+                    "sha256": "c".repeat(64)
+                },
+                {
+                    "session_id": "2026-12-29_already_here",
+                    "display_name": "Already Imported",
+                    "recorded_at_ms": 1_798_500_000_000u64,
+                    "duration_ms": 120_000u64,
+                    "size_bytes": 800_000u64
+                }
+            ]
+        });
+
+        // Unauthenticated requests are rejected.
+        let unauth_post = client
+            .post(format!("{base}/api/v1/phone/manifest"))
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth_post.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+        let unauth_get = client
+            .get(format!("{base}/api/v1/phone/manifest"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth_get.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+        // Invalid entry fails loudly with 400 and does not write manifest.
+        let bad_payload = serde_json::json!({
+            "recordings": [
+                {
+                    "session_id": "../bad",
+                    "display_name": "Evil",
+                    "recorded_at_ms": 1_798_600_000_000u64,
+                    "size_bytes": 100u64
+                }
+            ]
+        });
+        let bad_post = client
+            .post(format!("{base}/api/v1/phone/manifest"))
+            .header("X-Lifelog-Token", "secret-token")
+            .json(&bad_payload)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_post.status(), reqwest::StatusCode::BAD_REQUEST);
+        assert!(!dir.path().join(crate::storage::PHONE_MANIFEST_FILE).exists());
+
+        // Valid manifest persists atomically and returns count.
+        let ok_post = client
+            .post(format!("{base}/api/v1/phone/manifest"))
+            .header("X-Lifelog-Token", "secret-token")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok_post.status(), reqwest::StatusCode::OK);
+        let post_json: serde_json::Value = ok_post.json().await.unwrap();
+        assert_eq!(post_json["count"], 2);
+        assert!(dir.path().join(crate::storage::PHONE_MANIFEST_FILE).exists());
+
+        // GET returns merged list with on_phone vs imported.
+        let ok_get = client
+            .get(format!("{base}/api/v1/phone/manifest"))
+            .header("X-Lifelog-Token", "secret-token")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok_get.status(), reqwest::StatusCode::OK);
+        let get_json: serde_json::Value = ok_get.json().await.unwrap();
+        assert_eq!(get_json["count"], 2);
+        assert_eq!(get_json["recordings"][0]["session_id"], "2026-12-30_on_phone");
+        assert_eq!(get_json["recordings"][0]["sync_status"], "on_phone");
+        assert_eq!(get_json["recordings"][1]["session_id"], "2026-12-29_already_here");
+        assert_eq!(get_json["recordings"][1]["sync_status"], "imported");
+        assert_eq!(get_json["recordings"][1]["stage"], "Incoming");
+
+        // GET /api/v1/sessions remains backward-compatible.
+        let sessions_res = client
+            .get(format!("{base}/api/v1/sessions"))
+            .header("X-Lifelog-Token", "secret-token")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sessions_res.status(), reqwest::StatusCode::OK);
+        let sessions_json: serde_json::Value = sessions_res.json().await.unwrap();
+        assert_eq!(sessions_json["sessions"].as_array().unwrap().len(), 1);
     }
 }

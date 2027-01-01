@@ -9,6 +9,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const STAGES: [&str; 3] = ["Incoming", "Processing", "Archive"];
 pub const ALLOWED_AUDIO_EXTS: [&str; 5] = ["ogg", "opus", "m4a", "wav", "mp3"];
 pub const MAX_AUDIO_BYTES: u64 = 64 * 1024 * 1024;
+pub const PHONE_MANIFEST_FILE: &str = "phone_manifest.json";
+pub const MAX_PHONE_MANIFEST_ENTRIES: usize = 5000;
+const MAX_DISPLAY_NAME_LEN: usize = 200;
 const STORAGE_ROOT_SETTINGS_FILE: &str = "storage_root.txt";
 const MAX_SEGMENT_LEN: usize = 128;
 
@@ -477,6 +480,194 @@ pub fn read_session_audio_bytes_with_limit(
     fs::read(&path).map_err(|e| format!("Failed to read audio file: {e}"))
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PhoneRecordingMeta {
+    pub session_id: String,
+    pub display_name: String,
+    pub recorded_at_ms: u64,
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct PhoneManifest {
+    #[serde(default)]
+    pub updated_at_ms: u64,
+    #[serde(default)]
+    pub recordings: Vec<PhoneRecordingMeta>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PhoneRecordingView {
+    pub session_id: String,
+    pub display_name: String,
+    pub recorded_at_ms: u64,
+    pub duration_ms: Option<u64>,
+    pub size_bytes: u64,
+    pub sha256: Option<String>,
+    /// Either `"on_phone"` or `"imported"`.
+    pub sync_status: String,
+    pub stage: Option<String>,
+}
+
+fn sanitize_display_name(raw: &str, fallback: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(MAX_DISPLAY_NAME_LEN)
+        .collect();
+    if cleaned.is_empty() {
+        fallback.to_string()
+    } else {
+        cleaned
+    }
+}
+
+pub fn validate_phone_manifest_entry(
+    entry: &PhoneRecordingMeta,
+) -> Result<PhoneRecordingMeta, String> {
+    let session_id = entry.session_id.trim();
+    if !is_safe_segment(session_id) {
+        return Err(format!("Invalid phone manifest session_id: '{session_id}'"));
+    }
+    if entry.recorded_at_ms == 0 {
+        return Err(format!(
+            "Phone manifest entry '{session_id}' must have recorded_at_ms > 0"
+        ));
+    }
+    let sha256 = match entry.sha256.as_deref() {
+        None => None,
+        Some(raw) => {
+            let norm = raw.trim().to_ascii_lowercase();
+            if norm.is_empty() {
+                None
+            } else if is_valid_sha256_hex(&norm) {
+                Some(norm)
+            } else {
+                return Err(format!(
+                    "Invalid SHA-256 digest for phone manifest entry '{session_id}'"
+                ));
+            }
+        }
+    };
+    Ok(PhoneRecordingMeta {
+        session_id: session_id.to_string(),
+        display_name: sanitize_display_name(&entry.display_name, session_id),
+        recorded_at_ms: entry.recorded_at_ms,
+        duration_ms: entry.duration_ms,
+        size_bytes: entry.size_bytes,
+        sha256,
+    })
+}
+
+pub fn save_phone_manifest(
+    root: &Path,
+    entries: &[PhoneRecordingMeta],
+) -> Result<PhoneManifest, String> {
+    if entries.len() > MAX_PHONE_MANIFEST_ENTRIES {
+        return Err(format!(
+            "Phone manifest exceeds max entry count ({MAX_PHONE_MANIFEST_ENTRIES})"
+        ));
+    }
+    ensure_layout(root).map_err(|e| format!("Failed to initialize storage layout: {e}"))?;
+
+    let mut by_id = std::collections::BTreeMap::<String, PhoneRecordingMeta>::new();
+    for entry in entries {
+        let valid = validate_phone_manifest_entry(entry)?;
+        let replace = by_id
+            .get(&valid.session_id)
+            .map(|existing| valid.recorded_at_ms >= existing.recorded_at_ms)
+            .unwrap_or(true);
+        if replace {
+            by_id.insert(valid.session_id.clone(), valid);
+        }
+    }
+
+    let mut recordings: Vec<PhoneRecordingMeta> = by_id.into_values().collect();
+    recordings.sort_by(|a, b| {
+        b.recorded_at_ms
+            .cmp(&a.recorded_at_ms)
+            .then_with(|| b.session_id.cmp(&a.session_id))
+    });
+
+    let updated_at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let manifest = PhoneManifest {
+        updated_at_ms,
+        recordings,
+    };
+    let bytes = serde_json::to_vec_pretty(&manifest)
+        .map_err(|e| format!("Failed to serialize phone manifest: {e}"))?;
+    write_atomic_bytes(&root.join(PHONE_MANIFEST_FILE), &bytes, false)
+        .map_err(|e| format!("Failed to write phone manifest: {e}"))?;
+    Ok(manifest)
+}
+
+pub fn load_phone_manifest(root: &Path) -> Result<PhoneManifest, String> {
+    let path = root.join(PHONE_MANIFEST_FILE);
+    if !path.exists() {
+        return Ok(PhoneManifest::default());
+    }
+    let raw = fs::read_to_string(&path)
+        .map_err(|e| format!("Failed to read phone manifest: {e}"))?;
+    serde_json::from_str::<PhoneManifest>(&raw)
+        .map_err(|e| format!("Corrupt phone_manifest.json: {e}"))
+}
+
+pub fn merge_phone_manifest_with_sessions(
+    manifest: &PhoneManifest,
+    local_sessions: &[SessionSummary],
+    known_sha256s: &std::collections::HashSet<String>,
+) -> Vec<PhoneRecordingView> {
+    let local_by_id: std::collections::HashMap<&str, &SessionSummary> = local_sessions
+        .iter()
+        .map(|s| (s.session_id.as_str(), s))
+        .collect();
+
+    let mut merged: Vec<PhoneRecordingView> = manifest
+        .recordings
+        .iter()
+        .map(|entry| {
+            let local_match = local_by_id.get(entry.session_id.as_str()).copied();
+            let sha_match = entry
+                .sha256
+                .as_deref()
+                .map(|h| known_sha256s.contains(&h.to_ascii_lowercase()))
+                .unwrap_or(false);
+            let is_imported = local_match.is_some() || sha_match;
+            PhoneRecordingView {
+                session_id: entry.session_id.clone(),
+                display_name: entry.display_name.clone(),
+                recorded_at_ms: entry.recorded_at_ms,
+                duration_ms: entry.duration_ms,
+                size_bytes: entry.size_bytes,
+                sha256: entry.sha256.clone(),
+                sync_status: if is_imported {
+                    "imported".to_string()
+                } else {
+                    "on_phone".to_string()
+                },
+                stage: local_match.map(|s| s.stage.clone()),
+            }
+        })
+        .collect();
+
+    merged.sort_by(|a, b| {
+        b.recorded_at_ms
+            .cmp(&a.recorded_at_ms)
+            .then_with(|| b.session_id.cmp(&a.session_id))
+    });
+    merged
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,5 +740,94 @@ mod tests {
             .is_err());
         assert!(read_session_audio_bytes_with_limit(dir.path(), "../sess-audio", "part_001.ogg", 64)
             .is_err());
+    }
+
+    #[test]
+    fn phone_manifest_validates_persists_atomically_and_dedups_against_local_sessions() {
+        let dir = TempDir::new().unwrap();
+        let sha_imported = "a".repeat(64);
+        let sha_phone = "b".repeat(64);
+
+        let entries = vec![
+            PhoneRecordingMeta {
+                session_id: "2026-12-30_morning".to_string(),
+                display_name: "Morning standup\n".to_string(),
+                recorded_at_ms: 1_798_600_000_000,
+                duration_ms: Some(125_000),
+                size_bytes: 1_024_000,
+                sha256: Some(sha_phone.clone()),
+            },
+            PhoneRecordingMeta {
+                session_id: "2026-12-29_review".to_string(),
+                display_name: "  ".to_string(),
+                recorded_at_ms: 1_798_500_000_000,
+                duration_ms: None,
+                size_bytes: 512_000,
+                sha256: Some(sha_imported.to_ascii_uppercase()),
+            },
+        ];
+
+        let saved = save_phone_manifest(dir.path(), &entries).unwrap();
+        assert_eq!(saved.recordings.len(), 2);
+        assert_eq!(saved.recordings[0].display_name, "Morning standup");
+        assert_eq!(saved.recordings[1].display_name, "2026-12-29_review");
+        assert_eq!(
+            saved.recordings[1].sha256.as_deref(),
+            Some(sha_imported.as_str())
+        );
+
+        let reloaded = load_phone_manifest(dir.path()).unwrap();
+        assert_eq!(reloaded.recordings.len(), 2);
+
+        let local_sessions = vec![SessionSummary {
+            session_id: "different_local_name".to_string(),
+            stage: "Archive".to_string(),
+            files: vec![],
+            has_transcript: true,
+            has_summary_txt: false,
+            has_processing_error: false,
+            has_extraction_error: false,
+            error_preview: None,
+            hindsight_status: None,
+            hindsight_error: None,
+            has_hindsight_error: false,
+        }];
+        let mut known_shas = std::collections::HashSet::new();
+        known_shas.insert(sha_imported);
+
+        let merged = merge_phone_manifest_with_sessions(&reloaded, &local_sessions, &known_shas);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].sync_status, "on_phone");
+        assert_eq!(merged[0].stage, None);
+        assert_eq!(merged[1].sync_status, "imported");
+
+        // Rejects invalid session_id, zero timestamp, and bad SHA-256
+        assert!(validate_phone_manifest_entry(&PhoneRecordingMeta {
+            session_id: "../escape".to_string(),
+            display_name: "bad".to_string(),
+            recorded_at_ms: 1000,
+            duration_ms: None,
+            size_bytes: 1,
+            sha256: None,
+        })
+        .is_err());
+        assert!(validate_phone_manifest_entry(&PhoneRecordingMeta {
+            session_id: "ok-id".to_string(),
+            display_name: "ok".to_string(),
+            recorded_at_ms: 0,
+            duration_ms: None,
+            size_bytes: 1,
+            sha256: None,
+        })
+        .is_err());
+        assert!(validate_phone_manifest_entry(&PhoneRecordingMeta {
+            session_id: "ok-id".to_string(),
+            display_name: "ok".to_string(),
+            recorded_at_ms: 1000,
+            duration_ms: None,
+            size_bytes: 1,
+            sha256: Some("not-a-sha".to_string()),
+        })
+        .is_err());
     }
 }

@@ -318,6 +318,114 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
     }
   });
 
+  it("session list groups recordings by day, collapses older days, auto-expands on search, and shows On phone badge (#131)", async () => {
+    const restore = installFakeDom();
+    try {
+      const { mountSessionList } = await import("../src/views/session_list.js");
+      const nowMs = new Date(2026, 11, 30, 15, 0, 0).getTime();
+      const todayMs = new Date(2026, 11, 30, 9, 15, 0).getTime();
+      const yestMs = new Date(2026, 11, 29, 17, 45, 0).getTime();
+      const store = createStore({
+        sessions: [
+          { session_id: "2026-12-30_local_standup", stage: "Incoming", files: [] },
+        ],
+        phoneRecordings: [
+          {
+            session_id: "2026-12-30_phone_memo",
+            display_name: "Walk memo",
+            recorded_at_ms: todayMs,
+            duration_ms: 95_000,
+            size_bytes: 512_000,
+            sync_status: "on_phone",
+          },
+          {
+            session_id: "2026-12-29_phone_lecture",
+            display_name: "History lecture",
+            recorded_at_ms: yestMs,
+            duration_ms: 300_000,
+            size_bytes: 2_048_000,
+            sync_status: "on_phone",
+          },
+        ],
+      });
+      const el = new FakeElement("section");
+      const list = mountSessionList(el, store, { now: () => nowMs });
+      list.render(store.getState());
+
+      const headers = el.querySelectorAll(".day-group-header");
+      assert.equal(headers.length, 2);
+      assert.equal(headers[0].getAttribute("aria-expanded"), "true", "most recent day expanded by default");
+      assert.equal(headers[1].getAttribute("aria-expanded"), "false", "older days collapsed by default");
+      assert.match(headers[0].textContent, /Today/);
+      assert.match(headers[1].textContent, /Yesterday/);
+
+      // On phone row displays badge (icon + text) and metadata
+      const phoneRow = el.querySelector('[data-sync-status="on_phone"]');
+      assert.ok(phoneRow, "on_phone row must render in Inbox");
+      assert.match(phoneRow.querySelector(".on-phone-badge").textContent, /On phone/);
+      assert.match(phoneRow.querySelector(".session-row-meta").textContent, /1:35/);
+
+      // Expand Yesterday manually and verify state survives refresh
+      await headers[1].click();
+      assert.equal(el.querySelectorAll(".day-group-header")[1].getAttribute("aria-expanded"), "true");
+      list.render(store.getState());
+      assert.equal(el.querySelectorAll(".day-group-header")[1].getAttribute("aria-expanded"), "true");
+
+      // Collapse Yesterday, then search matching yesterday auto-expands it without losing manual state
+      await el.querySelectorAll(".day-group-header")[1].click();
+      assert.equal(el.querySelectorAll(".day-group-header")[1].getAttribute("aria-expanded"), "false");
+      store.setState({ search: "History" });
+      list.render(store.getState());
+      const matchHeaders = el.querySelectorAll(".day-group-header");
+      assert.equal(matchHeaders.length, 1);
+      assert.equal(matchHeaders[0].getAttribute("aria-expanded"), "true");
+
+      store.setState({ search: "" });
+      list.render(store.getState());
+      assert.equal(el.querySelectorAll(".day-group-header")[1].getAttribute("aria-expanded"), "false");
+    } finally {
+      restore();
+    }
+  });
+
+  it("inspector disables playback for On phone metadata-only recordings (#131)", async () => {
+    const restore = installFakeDom();
+    try {
+      const { mountInspector } = await import("../src/views/inspector.js");
+      const store = createStore({
+        nav: "inbox",
+        sessions: [],
+        phoneRecordings: [
+          {
+            session_id: "2026-12-30_remote",
+            display_name: "Voice memo on phone",
+            recorded_at_ms: new Date(2026, 11, 30, 10, 0, 0).getTime(),
+            duration_ms: 60_000,
+            size_bytes: 256_000,
+            sync_status: "on_phone",
+          },
+        ],
+      });
+      const el = new FakeElement("main");
+      const render = mountInspector(el, store, {
+        onTranscribe() {},
+        onSummarize() {},
+        onImport() {},
+        onOpenSettings() {},
+      });
+      render(store.getState());
+
+      assert.match(el.querySelector(".doc-title").textContent, /Voice memo on phone/);
+      assert.match(el.querySelector(".on-phone-badge").textContent, /On phone/);
+      const playBtn = el.querySelector(".play-toggle");
+      assert.ok(playBtn, "shows disabled Play button for On phone recording");
+      assert.equal(playBtn.disabled, true);
+      assert.match(el.querySelector(".audio-disabled-note").textContent, /still on your phone/i);
+    } finally {
+      restore();
+    }
+  });
+
   it("inspector labels its tablist, disables duplicate actions, and explains empty state", async () => {
     const restore = installFakeDom();
     try {
