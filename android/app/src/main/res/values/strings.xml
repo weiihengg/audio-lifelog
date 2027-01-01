@@ -183,4 +183,6 @@
         <item>@string/settings_retention_48</item>
         <item>@string/settings_retention_manual</item>
     </string-array>
+    <string name="settings_glyph_brightness_label">Glyph brightness</string>
+    <string name="settings_glyph_brightness_hint" formatted="false">Controls the rear Glyph Matrix intensity from ultra-dim (1%) to full discreet range (100%). Nothing OS system brightness still caps peak output.</string>
 </resources>

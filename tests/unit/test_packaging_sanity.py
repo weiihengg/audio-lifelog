@@ -86,6 +86,15 @@ class TestDesktopPackagingSanity(unittest.TestCase):
             gate_text,
         )
 
+    def test_proprietary_glyph_sdk_aar_never_committed(self) -> None:
+        aar = ROOT / "android" / "app" / "libs" / "GlyphMatrixSDK.aar"
+        self.assertFalse(
+            aar.exists(),
+            "Proprietary GlyphMatrixSDK.aar must stay gitignored and never be committed",
+        )
+        gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn("*.aar", gitignore)
+
 
 if __name__ == "__main__":
     unittest.main()

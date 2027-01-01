@@ -21,6 +21,7 @@ import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.ProgressBar;
 import android.widget.RadioGroup;
+import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 
@@ -130,6 +131,8 @@ public final class SettingsActivity extends Activity {
     private EditText preSharedToken;
     private CompoundButton autoUpdate;
     private RadioGroup updateChannelGroup;
+    private SeekBar glyphBrightnessSeekBar;
+    private TextView glyphBrightnessValue;
     private UiHapticFeedback haptics;
     private boolean suppressToggleSave;
 
@@ -172,6 +175,8 @@ public final class SettingsActivity extends Activity {
         preSharedToken = findViewById(R.id.pre_shared_token_input);
         autoUpdate = findViewById(R.id.auto_update_toggle);
         updateChannelGroup = findViewById(R.id.update_channel_group);
+        glyphBrightnessSeekBar = findViewById(R.id.glyph_brightness_seekbar);
+        glyphBrightnessValue = findViewById(R.id.glyph_brightness_value);
         TextView appVersion = findViewById(R.id.settings_app_version);
         if (appVersion != null) {
             appVersion.setText(formatInstalledVersion(this));
@@ -228,6 +233,13 @@ public final class SettingsActivity extends Activity {
                         settings.updateChannel() == UpdateChannel.BETA
                                 ? R.id.update_channel_beta_radio
                                 : R.id.update_channel_stable_radio);
+            }
+            if (glyphBrightnessSeekBar != null) {
+                int pct = settings.glyphBrightnessPercent();
+                glyphBrightnessSeekBar.setProgress(Math.max(0, Math.min(99, pct - 1)));
+                if (glyphBrightnessValue != null) {
+                    glyphBrightnessValue.setText(pct + "%");
+                }
             }
             applyAutoArmAvailability();
         } finally {
@@ -351,6 +363,30 @@ public final class SettingsActivity extends Activity {
                         haptics.performTick();
                     }
                     saveFromViews();
+                }
+            });
+        }
+        if (glyphBrightnessSeekBar != null) {
+            glyphBrightnessSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    int pct = progress + 1;
+                    if (glyphBrightnessValue != null) {
+                        glyphBrightnessValue.setText(pct + "%");
+                    }
+                    if (fromUser && !suppressToggleSave) {
+                        saveFromViews();
+                    }
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar seekBar) { }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar seekBar) {
+                    if (!suppressToggleSave && haptics != null) {
+                        haptics.performTick();
+                    }
                 }
             });
         }
@@ -590,6 +626,9 @@ public final class SettingsActivity extends Activity {
                 .updateChannel(updateChannelGroup != null
                         && updateChannelGroup.getCheckedRadioButtonId() == R.id.update_channel_beta_radio
                         ? UpdateChannel.BETA : UpdateChannel.STABLE)
+                .glyphBrightnessPercent(glyphBrightnessSeekBar != null
+                        ? glyphBrightnessSeekBar.getProgress() + 1
+                        : current.glyphBrightnessPercent())
                 .workstation(readWorkstation(current.workstation()))
                 .preSharedToken(preSharedToken.getText().toString());
         Settings updated = builder.build();

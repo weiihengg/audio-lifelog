@@ -33,6 +33,7 @@ Persistent single-source scorecard for agents and reviewers verifying **ease of 
 | UX-FLO-08 | **Live trigger-condition readiness indicators (#112)** — Android Main Control Hub and Settings dry-run dialog show live semantic readiness for all 6 items (`Wi-Fi`, `Motion`, `Desk`, `Still`, `Private`, `Mic`): **green** (`#1A6E30` / `lifelog_accent_synced`) when satisfied, **amber** (`#9A4500`) while waiting/settling, **red** (`#C40014`) when actively blocking, and **neutral** (`#9CA3AF`) when disarmed/optional-off; always paired with `✓`/`✗`/progress text and TalkBack labels (never color alone). | `N/A` | `PASS` | Shared `ConditionReadinessModel` + `ConditionReadinessModelTest`, `MainActivityUiQaTest`, `MainControlHubTest`, `tests/unit/test_ui_qa_gate.py`. |
 | UX-FLO-09 | **Transient surface parity — dialogs, popups & dropdowns (#113)** — every Android dialog, popup/list menu, Spinner dropdown, bottom sheet, and floating window renders on `#FFFFFF` (`lifelog_canvas`) with a hairline outline and app radius, matching the rest of the app; zero Material 3 baseline lavender/purple (`#ECE6F0`, `#F3EDF7`, `#E7E0EC`, `#6750A4`) or OEM stock surface tint leaks. | `PASS` | `PASS` | Desktop `.sheet-dialog` uses `var(--canvas)`; Android `ThemeFoundationTest.materialAlertDialogBuilder_usesCanvasWhiteBackgroundNotMaterialLavender` + `applicationTheme_mapsMaterial3ContainerTokensToMonochrome`; `tests/unit/test_ui_qa_gate.py`. Physical device check in `UX-HW-03`. |
 | UX-CON-01 | **Phone-to-Desktop connection state visuals** — unmistakably distinguishes `Connected`, `Receiving audio…`, `Waiting for phone`, `Disconnected` / `Offline`, `Connection issue`, and `Local mode` with crisp Quiet Instrument hierarchy (not just a bare 7px dot), `tabular-nums` last-seen/upload text, reduced-motion-safe transfer pulse, dynamic `aria-label` + `role="status"`, and click-to-manage action. | `PASS` | `PASS` | Desktop sidebar uses `.connection-glyph` (6 distinct shapes), state-specific borders/surfaces, pulsing ring under `is-pulsing` paused by `prefers-reduced-motion`, trailing chevron, and dynamic `aria-label` (`desktop/tests/views_a11y_ux.test.mjs`, `tests/unit/test_ui_qa_gate.py`). Android `workstation_link_row` verified in `MainActivityUiQaTest`. |
+| UX-GLYPH-05 | **Glyph brightness slider & dynamic rim animations** — `Settings → Glyph brightness` (`1%–100%`, default `15%`) persists cleanly and scales rear PWM ceiling; `RECORDING` lights only the 12-dot outer-rim snake (`3.0 s/dot`, 36/68 LED rim); start/stop emit expanding/collapsing water-drop ripples (`6 × 100 ms`); `DISARMED` stays strictly `0` PWM even at `100%` brightness. Physical visual feel tracked in `UX-HW-02`. | `N/A` | `PASS` | `GlyphMatrixRendererTest`, `GlyphHardwareFactoryTest` (unit contracts pass; physical look/feel remains `NOT EXECUTED` under `UX-HW-02`). |
 
 ## 3. High-Quality Visual Design, Accessibility & Anti-Slop Gates
 
@@ -76,9 +77,10 @@ Run these checks on real hardware before promoting `beta` → `main` (cannot be 
    ```
 3. Build and install debug APK (`cd android && ./gradlew installDebug`), enable **Audio Lifelog** in *Settings → Glyph Interface → Glyph Toys*.
 4. Verify physically:
-   - `DISARMED`: all rear LEDs strictly off (`0` PWM, zero faint glow in a dark room).
-   - `IDLE` (armed, watching desk): calm corner reticle, discreet lecture-hall brightness (`≤ 512/2047` PWM).
-   - `RECORDING`: crisp REC square + outer ring; `EVENT_AOD` (Flip-to-Glyph Always-On) stays dim (`≤ 240/2047` PWM).
-   - `SUSPENDED`: twin pause bars.
+   - `DISARMED`: all rear LEDs strictly off (`0` PWM, zero faint glow in a dark room, even with `Glyph brightness` at `100%`).
+   - `IDLE` (armed, watching desk): single quiet dim outer-rim anchor dot (`0` in AOD).
+   - `RECORDING`: calm **12-LED outer-rim snake** advancing clockwise 1 dot every `3.0 s` (`108 s`/lap on Phone 4a Pro, `204 s`/lap on Phone 3); expanding water-drop ripple on start, collapsing ripple on stop/pause; `EVENT_AOD` stays dim (`≤ 240/2047` PWM).
+   - `SUSPENDED`: two subtle opposing outer-rim dots (3 & 9 o'clock).
+   - `Settings → Glyph brightness` slider (`1%–100%`, default `15%`): verify `1%` is whisper-dim and usable at night.
    - Rear Glyph Button long-press arms/disarms through `LifelogCommands` and matches on-screen status + linear haptic feel.
    - On-screen `WaveformScrubView` renders real speech vs. silence bars for a recorded `.ogg`/`.m4a` session with smooth 5s haptic ticks.
