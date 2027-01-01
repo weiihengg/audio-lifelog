@@ -135,6 +135,12 @@
     <string name="export_title">Exported event log</string>
     <string name="export_status_idle">Nothing exported yet.</string>
     <string name="export_status_done">Exported %1$d events to %2$s.</string>
+    <string name="event_log_recording_label">Recording</string>
+    <string name="event_log_expand_hint">Collapsed. Double tap to show raw events.</string>
+    <string name="event_log_collapse_hint">Expanded. Double tap to hide raw events.</string>
+    <string name="event_log_day_cd">%1$s. %2$s.</string>
+    <string name="event_log_recording_cd">Recording, %1$s, %2$s, %3$s. %4$s</string>
+    <string name="event_log_idle_cd">%1$s. %2$s</string>
 
     <string name="settings_desk_mode_either">Face-Up or Face-Down (Default)</string>
     <string-array name="desk_modes">
