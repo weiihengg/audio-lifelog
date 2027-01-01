@@ -11,7 +11,7 @@ import {
   stageLabel,
 } from "../core/copy.js";
 import { ipc } from "../core/ipc.js";
-import { selectActiveSession } from "../core/store.js";
+import { isPhoneSyncActive, selectActiveSession } from "../core/store.js";
 import { findPrimaryAudioFile } from "../core/waveform.js";
 
 export function mountOnboarding(status, { onImport, onOpenSettings }) {
@@ -67,7 +67,15 @@ export function mountOnboarding(status, { onImport, onOpenSettings }) {
 export function mountInspector(
   container,
   store,
-  { onTranscribe, onSummarize, onRetainMemory = () => {}, onImport, onOpenSettings, audioPlayerOptions = {} }
+  {
+    onTranscribe,
+    onSummarize,
+    onRetainMemory = () => {},
+    onImport,
+    onImportPhone = () => {},
+    onOpenSettings,
+    audioPlayerOptions = {},
+  }
 ) {
   let loadedKey = "";
   let loadedText = "";
@@ -209,7 +217,14 @@ export function mountInspector(
       playBtn.setAttribute("aria-disabled", "true");
       const noteText = document.createElement("span");
       noteText.textContent = "Audio is still on your phone. Import this recording to play and transcribe it.";
-      disabledDeck.append(playBtn, noteText);
+      const importBtn = document.createElement("button");
+      importBtn.type = "button";
+      importBtn.className = "btn primary";
+      const syncActive = isPhoneSyncActive(state.phoneSync);
+      importBtn.disabled = syncActive;
+      importBtn.textContent = syncActive ? "Syncing…" : "Import from Phone";
+      importBtn.addEventListener("click", () => onImportPhone([session.session_id]));
+      disabledDeck.append(playBtn, noteText, importBtn);
 
       article.append(h, meta, disabledDeck);
       scroll.replaceChildren(article);

@@ -4,6 +4,7 @@ import { mountInspector } from "./views/inspector.js";
 import { mountSessionList } from "./views/session_list.js";
 import { mountSettingsModal } from "./views/settings_modal.js";
 import { mountSidebar } from "./views/sidebar.js";
+import { mountSyncBanner } from "./views/sync_banner.js";
 
 const store = createStore();
 let pollingBusy = false;
@@ -11,13 +12,15 @@ let lastReceiverError = "";
 
 async function refreshAll() {
   try {
-    const [status, llmConfig, hindsightConfig, sessions, phoneRecordings] = await Promise.all([
-      ipc.getStatus(),
-      ipc.getLlmConfig(),
-      ipc.getHindsightConfig().catch(() => null),
-      ipc.getSessions(),
-      ipc.listPhoneRecordings().catch(() => []),
-    ]);
+    const [status, llmConfig, hindsightConfig, sessions, phoneRecordings, phoneSync] =
+      await Promise.all([
+        ipc.getStatus(),
+        ipc.getLlmConfig(),
+        ipc.getHindsightConfig().catch(() => null),
+        ipc.getSessions(),
+        ipc.listPhoneRecordings().catch(() => []),
+        ipc.getPhoneSyncStatus().catch(() => null),
+      ]);
     lastReceiverError = status?.receiver_error || "";
     store.setState({
       status,
@@ -25,6 +28,7 @@ async function refreshAll() {
       hindsightConfig,
       sessions,
       phoneRecordings,
+      phoneSync,
       globalError: lastReceiverError,
     });
   } catch (err) {
@@ -36,12 +40,13 @@ async function refreshSessionsOnly() {
   if (pollingBusy) return;
   pollingBusy = true;
   try {
-    const [status, sessions, phoneRecordings] = await Promise.all([
+    const [status, sessions, phoneRecordings, phoneSync] = await Promise.all([
       ipc.getStatus(),
       ipc.getSessions(),
       ipc.listPhoneRecordings().catch(() => []),
+      ipc.getPhoneSyncStatus().catch(() => null),
     ]);
-    const patch = { status, sessions, phoneRecordings };
+    const patch = { status, sessions, phoneRecordings, phoneSync };
     const nextReceiverError = status?.receiver_error || "";
     if (nextReceiverError) {
       lastReceiverError = nextReceiverError;
@@ -115,7 +120,34 @@ async function handleRetainMemory(sessionId) {
   }
 }
 
+async function handleImportPhone(sessionIds = null) {
+  store.setState({ globalError: "" });
+  try {
+    const snap = await ipc.startPhoneSync(sessionIds);
+    store.setState({ phoneSync: snap, phoneSyncDismissedAtMs: 0 });
+  } catch (err) {
+    store.setState({ globalError: `Could not start phone sync: ${err}` });
+  }
+}
+
+async function handleCancelPhoneSync() {
+  try {
+    const snap = await ipc.cancelPhoneSync();
+    store.setState({ phoneSync: snap });
+  } catch (err) {
+    store.setState({ globalError: `Could not cancel phone sync: ${err}` });
+  }
+}
+
 const bannerEl = document.getElementById("global-error");
+const syncBannerEl = document.getElementById("sync-banner");
+const renderSyncBanner = mountSyncBanner(syncBannerEl, {
+  onCancel: handleCancelPhoneSync,
+  onDismiss: () => {
+    const updated = store.getState().phoneSync?.updated_at_ms ?? Date.now();
+    store.setState({ phoneSyncDismissedAtMs: updated });
+  },
+});
 const settingsDialog = document.getElementById("settings-dialog");
 const settingsModal = mountSettingsModal(settingsDialog, store, {
   onRefreshAll: refreshAll,
@@ -124,12 +156,16 @@ const renderSidebar = mountSidebar(document.getElementById("sidebar"), store, {
   onImport: handleImport,
   onOpenSettings: (tab) => settingsModal.open(tab),
 });
-const sessionList = mountSessionList(document.getElementById("list-pane"), store);
+const sessionList = mountSessionList(document.getElementById("list-pane"), store, {
+  onSyncAllPhone: () => handleImportPhone(null),
+  onImportPhone: (ids) => handleImportPhone(ids),
+});
 const renderInspector = mountInspector(document.getElementById("inspector-pane"), store, {
   onTranscribe: handleTranscribe,
   onSummarize: handleSummarize,
   onRetainMemory: handleRetainMemory,
   onImport: handleImport,
+  onImportPhone: (ids) => handleImportPhone(ids),
   onOpenSettings: (tab) => settingsModal.open(tab),
 });
 
@@ -141,9 +177,18 @@ store.subscribe((state) => {
     bannerEl.hidden = true;
     bannerEl.textContent = "";
   }
+  renderSyncBanner(state);
   renderSidebar(state);
   sessionList.render(state);
   renderInspector(state);
+});
+
+ipc.onPhoneSyncProgress((snap) => {
+  if (snap) {
+    store.setState({ phoneSync: snap });
+  }
+}).catch(() => {
+  // Polling fallback in refreshSessionsOnly still keeps status fresh.
 });
 
 // macOS-style keyboard shortcuts

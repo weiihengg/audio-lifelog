@@ -956,4 +956,151 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       restore();
     }
   });
+
+  it("session list renders Sync All from Phone (N) and per-row Import for on_phone items (#132)", async () => {
+    const restore = installFakeDom();
+    try {
+      const { mountSessionList } = await import("../src/views/session_list.js");
+      const syncAllCalls = [];
+      const importCalls = [];
+      const nowMs = new Date(2026, 11, 30, 15, 0, 0).getTime();
+      const store = createStore({
+        sessions: [{ session_id: "2026-12-30_local", stage: "Incoming", files: [] }],
+        phoneRecordings: [
+          {
+            session_id: "2026-12-30_phone_a",
+            display_name: "Morning walk",
+            recorded_at_ms: nowMs - 1000,
+            duration_ms: 60_000,
+            size_bytes: 512_000,
+            sync_status: "on_phone",
+          },
+          {
+            session_id: "2026-12-30_phone_b",
+            display_name: "Standup",
+            recorded_at_ms: nowMs - 2000,
+            duration_ms: 120_000,
+            size_bytes: 1_024_000,
+            sync_status: "on_phone",
+          },
+        ],
+      });
+      const el = new FakeElement("section");
+      const list = mountSessionList(el, store, {
+        now: () => nowMs,
+        onSyncAllPhone: () => syncAllCalls.push("all"),
+        onImportPhone: (ids) => importCalls.push(ids),
+      });
+      list.render(store.getState());
+
+      const syncAllBtn = el.querySelector(".sync-all-btn");
+      assert.ok(syncAllBtn);
+      assert.equal(syncAllBtn.hidden, false);
+      assert.equal(syncAllBtn.textContent, "Sync All from Phone (2)");
+      await syncAllBtn.click();
+      assert.deepEqual(syncAllCalls, ["all"]);
+
+      const importBtns = el.querySelectorAll(".on-phone-import-btn");
+      assert.equal(importBtns.length, 2);
+      await importBtns[0].click();
+      assert.deepEqual(importCalls, [["2026-12-30_phone_a"]]);
+
+      // While syncing, buttons disable cleanly.
+      store.setState({
+        phoneSync: { state: "syncing", completed_count: 0, total_count: 2, percent: 10 },
+      });
+      list.render(store.getState());
+      assert.equal(el.querySelector(".sync-all-btn").disabled, true);
+      assert.equal(el.querySelectorAll(".on-phone-import-btn")[0].disabled, true);
+    } finally {
+      restore();
+    }
+  });
+
+  it("sync banner exposes progressbar ARIA, metrics, Cancel, Dismiss, and plain-English states (#132)", async () => {
+    const restore = installFakeDom();
+    try {
+      const { mountSyncBanner } = await import("../src/views/sync_banner.js");
+      let cancelled = 0;
+      let dismissed = 0;
+      const el = new FakeElement("div");
+      const render = mountSyncBanner(el, {
+        onCancel: () => {
+          cancelled += 1;
+        },
+        onDismiss: () => {
+          dismissed += 1;
+        },
+      });
+
+      // Idle hides banner.
+      render({ phoneSync: { state: "idle" }, phoneSyncDismissedAtMs: 0 });
+      assert.equal(el.hidden, true);
+
+      // Syncing shows progressbar + metrics + Cancel button.
+      render({
+        phoneSync: {
+          state: "syncing",
+          completed_count: 1,
+          failed_count: 0,
+          total_count: 3,
+          bytes_received: 2 * 1024 * 1024,
+          total_bytes: 6 * 1024 * 1024,
+          speed_bps: 1024 * 1024,
+          eta_secs: 4,
+          percent: 33,
+          updated_at_ms: 1000,
+        },
+        phoneSyncDismissedAtMs: 0,
+      });
+      assert.equal(el.hidden, false);
+      const bar = el.querySelector('[role="progressbar"]');
+      assert.ok(bar);
+      assert.equal(bar.getAttribute("aria-valuenow"), "33");
+      assert.equal(el.querySelector(".sync-banner-percent").textContent, "33%");
+      const metrics = el.querySelector(".sync-banner-metrics").textContent;
+      assert.match(metrics, /1 of 3/);
+      assert.match(metrics, /2\.0 MB of 6\.0 MB/);
+      assert.match(metrics, /1\.0 MB\/s/);
+      assert.match(metrics, /~4s left/);
+
+      const cancelBtn = el.querySelectorAll("button").find((b) => b.textContent === "Cancel");
+      assert.equal(cancelBtn.hidden, false);
+      await cancelBtn.click();
+      assert.equal(cancelled, 1);
+
+      // Cancelling disables Cancel button.
+      render({
+        phoneSync: {
+          state: "cancelling",
+          completed_count: 1,
+          total_count: 3,
+          percent: 33,
+          updated_at_ms: 1200,
+        },
+        phoneSyncDismissedAtMs: 0,
+      });
+      const cancellingBtn = el.querySelectorAll("button").find((b) => b.textContent === "Cancelling…");
+      assert.equal(cancellingBtn.disabled, true);
+
+      // Terminal state hides Cancel and shows Dismiss.
+      render({
+        phoneSync: {
+          state: "completed",
+          completed_count: 3,
+          total_count: 3,
+          percent: 100,
+          updated_at_ms: 2000,
+        },
+        phoneSyncDismissedAtMs: 0,
+      });
+      assert.match(el.querySelector(".sync-banner-title").textContent, /Imported 3 recordings/i);
+      const dismissBtn = el.querySelectorAll("button").find((b) => b.textContent === "Dismiss");
+      assert.equal(dismissBtn.hidden, false);
+      await dismissBtn.click();
+      assert.equal(dismissed, 1);
+    } finally {
+      restore();
+    }
+  });
 });

@@ -41,6 +41,8 @@ export function createStore({ storage = defaultStorage(), ...initial } = {}) {
     status: null,
     sessions: [],
     phoneRecordings: [],
+    phoneSync: null,
+    phoneSyncDismissedAtMs: 0,
     llmConfig: null,
     hindsightConfig: null,
     whisperModel: "base",
@@ -115,6 +117,15 @@ function onPhoneOnlyEntries(sessions = [], phoneRecordings = []) {
     });
   }
   return out;
+}
+
+export function countUnimportedPhoneRecordings(sessions = [], phoneRecordings = []) {
+  return onPhoneOnlyEntries(sessions, phoneRecordings).length;
+}
+
+export function isPhoneSyncActive(syncState) {
+  const s = syncState?.state;
+  return s === "waiting_for_phone" || s === "syncing" || s === "cancelling";
 }
 
 export function selectNavCounts(sessions = [], phoneRecordings = []) {

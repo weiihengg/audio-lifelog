@@ -4,6 +4,7 @@ use crate::storage::{
     sanitize_segment, save_phone_manifest, write_atomic_bytes, PhoneRecordingMeta,
     PhoneRecordingView, SessionSummary, TransferRecord,
 };
+use crate::sync_queue::{SyncCommand, SyncProgressSnapshot, SyncQueue};
 use axum::extract::{DefaultBodyLimit, Multipart, Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -28,11 +29,14 @@ pub struct ConnectionTelemetry {
     pub last_upload_session_id: Option<String>,
 }
 
-#[derive(Debug)]
+pub type SyncProgressListener = Arc<dyn Fn(SyncProgressSnapshot) + Send + Sync>;
+
 pub struct ReceiverState {
     pub storage_root: RwLock<PathBuf>,
     pub token: RwLock<String>,
     pub transfers: RwLock<VecDeque<TransferRecord>>,
+    pub sync_queue: RwLock<SyncQueue>,
+    sync_listener: RwLock<Option<SyncProgressListener>>,
     active_uploads: AtomicUsize,
     last_peer_seen_at_ms: AtomicU64,
     last_upload: RwLock<Option<(u64, String)>>,
@@ -76,9 +80,100 @@ impl ReceiverState {
             storage_root: RwLock::new(storage_root),
             token: RwLock::new(token),
             transfers: RwLock::new(VecDeque::new()),
+            sync_queue: RwLock::new(SyncQueue::new()),
+            sync_listener: RwLock::new(None),
             active_uploads: AtomicUsize::new(0),
             last_peer_seen_at_ms: AtomicU64::new(0),
             last_upload: RwLock::new(None),
+        }
+    }
+
+    pub fn set_sync_progress_listener(&self, listener: SyncProgressListener) {
+        *write_recover(&self.sync_listener) = Some(listener);
+    }
+
+    pub fn emit_sync_progress(&self, snapshot: SyncProgressSnapshot) {
+        let listener = read_recover(&self.sync_listener).clone();
+        if let Some(cb) = listener {
+            cb(snapshot);
+        }
+    }
+
+    pub fn phone_sync_status(&self) -> SyncProgressSnapshot {
+        read_recover(&self.sync_queue).snapshot(now_epoch_ms())
+    }
+
+    pub fn pending_sync_command(&self) -> SyncCommand {
+        read_recover(&self.sync_queue).pending_command()
+    }
+
+    pub fn start_phone_sync(
+        &self,
+        session_ids: Option<Vec<String>>,
+    ) -> Result<SyncProgressSnapshot, String> {
+        let root = read_recover(&self.storage_root).clone();
+        let known_shas: HashSet<String> = read_recover(&self.transfers)
+            .iter()
+            .map(|t| t.sha256.to_ascii_lowercase())
+            .collect();
+        let manifest = load_phone_manifest(&root)?;
+        let local = list_sessions(&root).map_err(|e| format!("Failed to list sessions: {e}"))?;
+        let merged = merge_phone_manifest_with_sessions(&manifest, &local, &known_shas);
+        let now = now_epoch_ms();
+        let snap = write_recover(&self.sync_queue).start(&merged, session_ids.as_deref(), now)?;
+        self.emit_sync_progress(snap.clone());
+        Ok(snap)
+    }
+
+    pub fn cancel_phone_sync(&self) -> SyncProgressSnapshot {
+        let now = now_epoch_ms();
+        let snap = write_recover(&self.sync_queue).cancel(now);
+        self.emit_sync_progress(snap.clone());
+        snap
+    }
+
+    fn report_sync_item_started(&self, session_id: &str) {
+        let now = now_epoch_ms();
+        let changed = {
+            let mut q = write_recover(&self.sync_queue);
+            if q.mark_item_started(session_id, now) {
+                Some(q.snapshot(now))
+            } else {
+                None
+            }
+        };
+        if let Some(snap) = changed {
+            self.emit_sync_progress(snap);
+        }
+    }
+
+    fn report_sync_item_completed(&self, session_id: &str, bytes_received: u64, now_ms: u64) {
+        let now = if now_ms > 0 { now_ms } else { now_epoch_ms() };
+        let changed = {
+            let mut q = write_recover(&self.sync_queue);
+            if q.mark_item_completed(session_id, bytes_received, now) {
+                Some(q.snapshot(now))
+            } else {
+                None
+            }
+        };
+        if let Some(snap) = changed {
+            self.emit_sync_progress(snap);
+        }
+    }
+
+    fn report_sync_item_failed(&self, session_id: &str, error: String) {
+        let now = now_epoch_ms();
+        let changed = {
+            let mut q = write_recover(&self.sync_queue);
+            if q.mark_item_failed(session_id, error, now) {
+                Some(q.snapshot(now))
+            } else {
+                None
+            }
+        };
+        if let Some(snap) = changed {
+            self.emit_sync_progress(snap);
         }
     }
 
@@ -260,14 +355,21 @@ async fn upload_handler(
     if !is_safe_segment(&session_id) {
         return json_error(StatusCode::BAD_REQUEST, "Invalid X-Lifelog-Session-ID header");
     }
+    state.report_sync_item_started(&session_id);
 
     let audio_sha = match parse_optional_digest_header(&headers, "X-Lifelog-SHA256") {
         Ok(v) => v,
-        Err(resp) => return resp,
+        Err(resp) => {
+            state.report_sync_item_failed(&session_id, "Invalid audio checksum header.".to_string());
+            return resp;
+        }
     };
     let metadata_sha = match parse_optional_digest_header(&headers, "X-Lifelog-Metadata-SHA256") {
         Ok(v) => v,
-        Err(resp) => return resp,
+        Err(resp) => {
+            state.report_sync_item_failed(&session_id, "Invalid metadata checksum header.".to_string());
+            return resp;
+        }
     };
 
     let mut staged: Vec<StagedUploadPart> = Vec::new();
@@ -284,6 +386,7 @@ async fn upload_handler(
                 } else {
                     StatusCode::BAD_REQUEST
                 };
+                state.report_sync_item_failed(&session_id, format!("Malformed multipart upload: {msg}"));
                 return json_error(status, format!("Malformed multipart upload: {msg}"));
             }
         };
@@ -325,12 +428,11 @@ async fn upload_handler(
         let mut verified = false;
         if let Some(expected) = expected_sha {
             if expected != actual_sha {
-                return json_error(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    format!(
-                        "SHA-256 mismatch for {safe_filename}: expected {expected}, got {actual_sha}"
-                    ),
+                let err_msg = format!(
+                    "SHA-256 mismatch for {safe_filename}: expected {expected}, got {actual_sha}"
                 );
+                state.report_sync_item_failed(&session_id, err_msg.clone());
+                return json_error(StatusCode::UNPROCESSABLE_ENTITY, err_msg);
             }
             verified = true;
         }
@@ -344,6 +446,7 @@ async fn upload_handler(
     }
 
     if staged.is_empty() {
+        state.report_sync_item_failed(&session_id, "No files found in upload.".to_string());
         return json_error(StatusCode::BAD_REQUEST, "No files found in multipart upload");
     }
 
@@ -379,16 +482,14 @@ async fn upload_handler(
     {
         Ok(Ok(records)) => records,
         Ok(Err(err)) => {
-            return json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Failed to persist upload: {err}"),
-            );
+            let err_msg = format!("Failed to persist upload: {err}");
+            state.report_sync_item_failed(&session_id, err_msg.clone());
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, err_msg);
         }
         Err(err) => {
-            return json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Upload persistence task failed: {err}"),
-            );
+            let err_msg = format!("Upload persistence task failed: {err}");
+            state.report_sync_item_failed(&session_id, err_msg.clone());
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, err_msg);
         }
     };
 
@@ -403,7 +504,9 @@ async fn upload_handler(
         .map(|f| f.sha256.clone());
 
     let upload_ts = saved_files.first().map(|f| f.timestamp_ms).unwrap_or(0);
+    let total_uploaded_bytes: u64 = saved_files.iter().map(|f| f.size_bytes).sum();
     state.record_upload_completed(&session_id, upload_ts);
+    state.report_sync_item_completed(&session_id, total_uploaded_bytes, upload_ts);
 
     {
         let mut history = write_recover(&state.transfers);
@@ -581,6 +684,18 @@ async fn get_phone_manifest_handler(
     }
 }
 
+async fn get_phone_sync_command_handler(
+    State(state): State<Arc<ReceiverState>>,
+    headers: HeaderMap,
+) -> Response {
+    if !state.validate_token(&headers) {
+        return unauthorized();
+    }
+    state.record_peer_seen();
+    let cmd = state.pending_sync_command();
+    (StatusCode::OK, Json(cmd)).into_response()
+}
+
 pub fn build_router(state: Arc<ReceiverState>) -> Router {
     Router::new()
         .route("/api/v1/health", get(health_handler))
@@ -590,6 +705,10 @@ pub fn build_router(state: Arc<ReceiverState>) -> Router {
         .route(
             "/api/v1/phone/manifest",
             post(post_phone_manifest_handler).get(get_phone_manifest_handler),
+        )
+        .route(
+            "/api/v1/phone/sync-command",
+            get(get_phone_sync_command_handler),
         )
         .route(
             "/api/v1/sessions/:session_id/files/:filename",
@@ -972,5 +1091,127 @@ mod tests {
         assert_eq!(sessions_res.status(), reqwest::StatusCode::OK);
         let sessions_json: serde_json::Value = sessions_res.json().await.unwrap();
         assert_eq!(sessions_json["sessions"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn phone_sync_command_requires_token_and_tracks_upload_progress() {
+        let dir = TempDir::new().unwrap();
+        let (base, state) = spawn_test_server(dir.path().to_path_buf(), "secret-token").await;
+        let client = reqwest::Client::new();
+
+        // Unauthenticated GET is rejected.
+        let unauth = client
+            .get(format!("{base}/api/v1/phone/sync-command"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+        // Idle returns action: "none".
+        let idle: serde_json::Value = client
+            .get(format!("{base}/api/v1/phone/sync-command"))
+            .header("X-Lifelog-Token", "secret-token")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(idle["action"], "none");
+        assert_eq!(idle["session_ids"].as_array().unwrap().len(), 0);
+
+        // Seed manifest and start sync.
+        let manifest = serde_json::json!({
+            "recordings": [
+                {
+                    "session_id": "2026-12-30_older",
+                    "display_name": "Older",
+                    "recorded_at_ms": 1_798_500_000_000u64,
+                    "size_bytes": 12
+                },
+                {
+                    "session_id": "2026-12-30_newer",
+                    "display_name": "Newer",
+                    "recorded_at_ms": 1_798_600_000_000u64,
+                    "size_bytes": 10
+                }
+            ]
+        });
+        client
+            .post(format!("{base}/api/v1/phone/manifest"))
+            .header("X-Lifelog-Token", "secret-token")
+            .json(&manifest)
+            .send()
+            .await
+            .unwrap();
+
+        let emitted = Arc::new(RwLock::new(Vec::<crate::sync_queue::SyncProgressSnapshot>::new()));
+        let emitted_clone = emitted.clone();
+        state.set_sync_progress_listener(Arc::new(move |snap| {
+            emitted_clone.write().unwrap().push(snap);
+        }));
+
+        let started = state.start_phone_sync(None).unwrap();
+        assert_eq!(started.state, crate::sync_queue::SyncJobState::WaitingForPhone);
+        assert_eq!(started.total_count, 2);
+
+        let cmd: serde_json::Value = client
+            .get(format!("{base}/api/v1/phone/sync-command"))
+            .header("X-Lifelog-Token", "secret-token")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(cmd["action"], "upload");
+        assert_eq!(
+            cmd["session_ids"],
+            serde_json::json!(["2026-12-30_newer", "2026-12-30_older"])
+        );
+
+        // Upload newer successfully.
+        let payload = b"0123456789".to_vec();
+        let sha = compute_sha256_hex(&payload);
+        let form = reqwest::multipart::Form::new().part(
+            "audio",
+            reqwest::multipart::Part::bytes(payload).file_name("part_001.m4a"),
+        );
+        let up = client
+            .post(format!("{base}/api/v1/sessions/upload"))
+            .header("X-Lifelog-Token", "secret-token")
+            .header("X-Lifelog-Session-ID", "2026-12-30_newer")
+            .header("X-Lifelog-SHA256", &sha)
+            .multipart(form)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(up.status(), reqwest::StatusCode::OK);
+
+        let mid = state.phone_sync_status();
+        assert_eq!(mid.state, crate::sync_queue::SyncJobState::Syncing);
+        assert_eq!(mid.completed_count, 1);
+
+        // Upload older with wrong SHA-256 -> marks failed -> partial completion.
+        let bad_form = reqwest::multipart::Form::new().part(
+            "audio",
+            reqwest::multipart::Part::bytes(b"bad-bytes".to_vec()).file_name("part_001.m4a"),
+        );
+        let bad_up = client
+            .post(format!("{base}/api/v1/sessions/upload"))
+            .header("X-Lifelog-Token", "secret-token")
+            .header("X-Lifelog-Session-ID", "2026-12-30_older")
+            .header("X-Lifelog-SHA256", "0".repeat(64))
+            .multipart(bad_form)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_up.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+
+        let end = state.phone_sync_status();
+        assert_eq!(end.state, crate::sync_queue::SyncJobState::Partial);
+        assert_eq!(end.completed_count, 1);
+        assert_eq!(end.failed_count, 1);
+        assert!(emitted.read().unwrap().len() >= 3);
     }
 }
