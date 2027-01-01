@@ -1,26 +1,37 @@
-# Planned Scope Notes: Hindsight Memory Provider (v0.0.9 — Deferred)
+# Hindsight Memory Provider (v0.0.9 — Phase 1 Implemented, PR #126)
 
-> Deferred from the v0.0.8 local-model pipeline session so the workstation first validates **Bring-Your-Own Local Open-Source Model (OpenAI-compatible `/v1` endpoint)**, real endpoint reachability probing, and plain-text (`summary.txt`) extraction end-to-end.
+> **Status:** **Phase 1 implemented** on `feat/v0.0.9-hindsight-memory` (**PR #126**, `Refs #119`). Phase 2 (**Recall / Reflect** search view) remains planned for a follow-up PR.
 
 ## Goal
 Use a **self-hosted Hindsight** instance as the primary long-term memory provider (`retain`, `recall`, `reflect`) once local audio transcription and LLM extraction are proven reliable.
 
-## Privacy & Transport Constraints
+## Privacy & Transport Constraints (Implemented)
 - Aligns with [INTENT.md](INTENT.md) and [CODE_STANDARDS.md](../standards/CODE_STANDARDS.md):
-  - Default endpoint: local/self-hosted (e.g. `http://127.0.0.1:8888`).
-  - `http://` permitted **only** on loopback, RFC1918 LAN, Tailscale (`100.64.0.0/10`, `*.ts.net`), or `*.local`.
-  - `https://` required for public hosts; fail closed on public cleartext `http://`.
-  - Optional bearer token stored in app-private config (`config_dir`), never committed.
-  - Keep PostgreSQL/pgvector Hindsight server external (do **not** bundle heavy runtimes into the Tauri installer).
+  - Default endpoint: local/self-hosted (`http://127.0.0.1:8888`).
+  - Shared `http_policy.rs` enforces that `http://` is permitted **only** on loopback, RFC1918 LAN, Tailscale (`100.64.0.0/10`, `*.ts.net`), or `*.local`; public cleartext `http://` fails closed.
+  - `https://` required for public hosts.
+  - Optional bearer token stored in app-private `hindsight_config.json` (`0o600`), scoped to origin, never returned raw over IPC (`has_api_key: bool` only), and never committed.
+  - Redirects disabled (`Policy::none()`), error bodies redacted (`[REDACTED]`), and streaming body reads propagate chunk errors with size caps (8 KiB error / 256 KiB 2xx).
+  - External PostgreSQL/pgvector Hindsight server remains outside the Tauri installer (zero new crates or bundled runtimes).
 
-## Proposed Architecture & Seams (to confirm before TDD)
-1. **Config & validation (`HindsightConfig`)** — `base_url`, `bank_id`, `api_key: Option<String>`, `auto_retain: bool`, atomic load/save, and real `/health` reachability probe.
-2. **Memory extraction (`extract_session_memory`)** — builds structured payload from `Archive/<session_id>/transcript.json`, optional `summary.txt`, and Companion Metadata.
-3. **HTTP client (`HindsightClient` implementing `MemoryProvider`)** — `retain` & `health` against the confirmed Hindsight REST route (e.g. `POST /v1/default/banks/{bank_id}/memories` or `POST /memories/retain`).
-4. **Pipeline & retry state** — write `hindsight_status.json` atomically so `Archive/` remains intact if Hindsight is offline; support `Retry Sync` without re-transcribing or re-running extraction.
-5. **Desktop UI (Quiet Instrument)** — Hindsight settings card, per-session status pill (`Indexed` / `Pending` / `Failed`), and `Retry Sync` button.
+## Architecture & Seams (Delivered in Phase 1)
+1. **Config & validation (`HindsightConfig` in `hindsight.rs`):** `enabled: false`, `base_url`, `bank_id` (validated strictly), optional `api_key`, `auto_retain: false`, `include_transcript: true`, `include_summary: true`, `timeout_secs: 30`; atomic `0o600` load/save; fail-loud refusal to overwrite or discard secrets when existing config is corrupt (`save_hindsight_config_in_dir`, `build_hindsight_probe_config`).
+2. **Memory extraction (`extract_session_memory`):** validates `session_id` with `storage::is_safe_segment`, builds deterministic payload from `Archive/<session_id>/summary.txt` and/or `transcript.json`, and computes `payload_sha256`.
+3. **HTTP client (`HindsightClient` implementing `MemoryProvider`):** `GET /health` probe and `POST /v1/default/banks/{bank_id}/memories` retain with error-body secret redaction and strict chunk-stream error propagation.
+4. **Pipeline & retry state (`hindsight_status.json`):** idempotent skip on matching `(payload_sha256, bank_id, base_url_origin)`, atomic writes on success/failure leaving `Archive/` untouched, and shared `ActiveJobGuard` on `memory:{session_id}` between `maybe_auto_retain` and manual retain.
+5. **Desktop UI (Quiet Instrument):** 5th **Memory** Settings tab (`enabled`, `base_url`, `bank_id`, optional key + `Clear Key`, content toggles, `auto_retain`, `Test Connection`, `Save`), zero clutter when disabled, Inspector status pill (`Indexed` / `Pending` / `Sync failed`), `Save to Memory` / `Retry Sync` / `Re-index` action with `Indexing…` duplicate-click guard, `Needs Retry` integration, and `role="alert"` error recovery.
 
-## Open Questions for Future Session
-- Exact Hindsight server version & REST endpoint path (`POST /v1/default/banks/{bank_id}/memories` vs `POST /memories/retain`).
-- Whether `retain` should ingest raw `transcript.json` segments, extracted `summary.txt`, or both.
-- Whether `api_key` is required or optional for self-hosted deployments.
+## Verification Status (2027-01-01)
+- `cargo test --manifest-path desktop/Cargo.toml -p workstation-core` → **PASS (37/37 in 0.32s)** (including `hindsight` 8/8)
+- `cargo test --manifest-path desktop/Cargo.toml --lib hindsight_command_tests` → **PASS (2/2 in 0.06s)**
+- `cargo clippy --manifest-path desktop/Cargo.toml --all-targets -- -D warnings` → **PASS (0 warnings)**
+- `cd desktop && npm run build && node --test tests/*.test.mjs` → **PASS (36/36 in 820.59ms, `vite build` 1.79s)**
+- `ruff check backend release tests && python3 -m unittest tests/unit/test_ui_qa_gate.py -v` → **PASS (8/8 in 0.029s)**
+- Native macOS `.dmg` / Windows `.exe` WebView & live self-hosted Hindsight server → **NOT EXECUTED (OS/hardware gap)**
+- QA scorecard rows: `UX-MEM-01`..`UX-MEM-04` in [UI_QA_CHECKLIST.md](../standards/UI_QA_CHECKLIST.md)
+- QA log: `.agents/qa_logs/v0.0.9_hindsight_qa_20261231.md`
+
+## Remaining Work / Follow-Up
+- **Phase 2 PR:** Recall/Reflect search view (`POST .../recall` & `POST .../reflect`).
+- **Live server validation:** Verify Phase 1 against a running self-hosted Hindsight instance (confirming `id`/`operation_id` receipt field and auth behavior).
+- **Non-blocking hardening follow-ups:** Cross-process claim file for concurrent retains, extracting `renderMemoryTab` out of `settings_modal.js` (sharing Clear-Key logic with AI tab), and surfacing `attempt_count` + unknown states in `storage.rs`.
