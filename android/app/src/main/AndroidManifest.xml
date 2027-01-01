@@ -42,6 +42,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Lifelog">
 
+        <!-- Required by Nothing Glyph SDK on targetSdk < 36; defaults to "test" in CI/dev. -->
+        <meta-data
+            android:name="NothingKey"
+            android:value="${nothingKey}" />
+
         <activity
             android:name=".ui.MainActivity"
             android:exported="true">
@@ -89,9 +94,6 @@
                 android:resource="@mipmap/ic_launcher" />
             <meta-data
                 android:name="com.nothing.glyph.toy.aod_support"
-                android:value="1" />
-            <meta-data
-                android:name="com.nothing.glyph.toy.longpress"
                 android:value="1" />
         </service>
 

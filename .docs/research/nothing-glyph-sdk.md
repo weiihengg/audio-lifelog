@@ -5,13 +5,13 @@
 ## 1. Official SDK Distribution & Licensing
 
 - **Repository:** `Nothing-Developer-Programme/GlyphMatrix-Developer-Kit`
-- **Artifact:** `GlyphMatrixSDK.aar` placed manually in `android/app/libs/GlyphMatrixSDK.aar` (gitignored).
-- **License:** Governed by Nothing's proprietary **Glyph SDK EULA** (not MIT/Apache). Unauthorized redistribution of the compiled `.aar` is prohibited, so open-source repos and CI builds **must not** commit `GlyphMatrixSDK.aar`.
+- **Artifact:** `glyph-matrix-sdk-2.0.aar` placed manually in `android/app/libs/glyph-matrix-sdk-2.0.aar` (gitignored; `build.gradle` also accepts `libs/GlyphMatrixSDK.aar` as a legacy fallback name).
+- **License:** Governed by Nothing's proprietary **Glyph SDK EULA** (not MIT/Apache). Unauthorized redistribution of the compiled `.aar` is prohibited, so open-source repos and CI builds **must not** commit the AAR.
 - **CI-safe integration strategy:**
   1. Keep `GlyphHardwareSink` / `NoOpGlyphHardwareSink` as the public domain seam.
-  2. When building locally or on a private signing runner with the AAR present, attach via `implementation files('libs/GlyphMatrixSDK.aar')` conditional check in `android/app/build.gradle` (so the AAR is packaged into the APK for real hardware runs; public CI stays unaffected because the AAR is gitignored).
+  2. When building locally or on a private signing runner with the AAR present, attach via conditional `implementation files(glyphSdkAar)` in `android/app/build.gradle` (so the AAR is packaged into the APK for real hardware runs; public CI stays unaffected because the AAR is gitignored).
   3. On standard public CI and non-Nothing devices (Pixel, Samsung, etc.), `GlyphHardwareFactory.isSdkPresent()` returns `false` and falls back to `NoOpGlyphHardwareSink.INSTANCE` with zero crash or startup overhead.
-  4. Never use speculative `Build.MODEL` heuristics as the authoritative device check once the SDK is linked — use `Glyph.DEVICE_*` constants directly.
+  4. Prefer `Common.getDeviceMatrixLength()` and `Glyph.DEVICE_*` constants when the SDK is linked; return `NoOpGlyphHardwareSink.INSTANCE` for unrecognized devices instead of assuming Phone (4a) Pro.
 
 ## 2. Supported Hardware & Device IDs
 
@@ -43,7 +43,9 @@ Implemented CI-safely via `java.lang.reflect.Proxy` inside `GlyphHardwareFactory
 
 ## 4. Glyph Toy Service & Always-On Display (`EVENT_AOD`)
 
-- **Manifest permission:** `<uses-permission android:name="com.nothing.ketchum.permission.ENABLE" />` (already declared in `AndroidManifest.xml`).
+- **Manifest permission & API key:**
+  - `<uses-permission android:name="com.nothing.ketchum.permission.ENABLE" />` (declared in `AndroidManifest.xml`).
+  - `<meta-data android:name="NothingKey" android:value="${nothingKey}" />` inside `<application>` (defaults to `"test"` via Gradle `manifestPlaceholders`, overridable via `-PnothingKey` / `LIFELOG_NOTHING_KEY`). Note: API key restriction is removed on Android 16 (API 36+) when targeting API 36+.
 - **Service declaration & action (confirmed against `Nothing-Developer-Programme/GlyphMatrix-Developer-Kit`):**
   - Intent filter action **must** be **`com.nothing.glyph.TOY`** (not `com.nothing.glyph.action.TOY`, which prevents Nothing OS from discovering the toy in *Settings → Glyph Interface → Glyph Toys*).
   - Do **not** gate the `<service>` with `android:permission="com.nothing.ketchum.permission.ENABLE"` (only declare `<uses-permission>` at manifest root).
@@ -52,7 +54,7 @@ Implemented CI-safely via `java.lang.reflect.Proxy` inside `GlyphHardwareFactory
     - `com.nothing.glyph.toy.summary` (`android:resource="@string/glyph_toy_summary"`)
     - `com.nothing.glyph.toy.image` (`android:resource="@mipmap/ic_launcher"`)
     - `com.nothing.glyph.toy.aod_support` (`android:value="1"` enables Always-On Glyph Toy)
-    - `com.nothing.glyph.toy.longpress` (`android:value="1"` enables rear Glyph Button long-press arm/disarm)
+  - `com.nothing.glyph.toy.longpress` is intentionally omitted because Phone (4a) Pro (`DEVICE_25111p`) has no Glyph Touch hardware and is AOD-only.
 - **Event delivery via `Messenger`/`Handler`:**
   - `LifelogGlyphToyService.resolveProtocol(...)` resolves official `GlyphToy.MSG_GLYPH_TOY`, `GlyphToy.MSG_GLYPH_TOY_DATA`, `GlyphToy.EVENT_CHANGE`, `GlyphToy.EVENT_ACTION_DOWN`, and `GlyphToy.EVENT_AOD` reflectively when the AAR is present, falling back to documented defaults in CI.
   - **`EVENT_AOD` cadence:** Fires approximately **once per minute** when selected under *Settings → Glyph Interface → Flip to Glyph → Always-on Glyph Toy*. Do **not** run continuous high-FPS animation loops while in AOD mode; render a static low-PWM status frame (`≤ 240/2047` PWM) per tick and strictly `0` PWM when `DISARMED`.
@@ -61,7 +63,7 @@ Implemented CI-safely via `java.lang.reflect.Proxy` inside `GlyphHardwareFactory
 ## 5. Gaps & Next Steps (Hardware Verification Required)
 
 Cannot be verified on headless Linux CI (`NOT EXECUTED (OS/hardware gap)`):
-1. Obtain `GlyphMatrixSDK.aar` under Nothing's EULA into a local/gitignored `android/app/libs/`.
+1. Obtain `glyph-matrix-sdk-2.0.aar` under Nothing's EULA into a local/gitignored `android/app/libs/`.
 2. Confirm exact `GlyphToy.*` constant integer/string values and `GlyphMatrixFrame` API signatures against the downloaded AAR version.
 3. Implement `GdkGlyphHardwareSink` behind an optional Gradle source set/flavor (zero impact on public CI builds).
 4. Execute physical runbook `UX-HW-02` in `.docs/standards/UI_QA_CHECKLIST.md` on Nothing Phone (3) and Phone (4a) Pro (PWM brightness, `DISARMED` zero-glow check, `EVENT_AOD` thermal/battery drain over 8h desk session, Flip-to-Glyph handoff).

@@ -135,7 +135,7 @@ public final class LifelogGlyphToyService extends Service {
         public void run() {
             Handler h = workerHandler;
             LifelogGlyphToyController c = controller;
-            if (!bound || h == null || c == null || c.currentState() != State.RECORDING) {
+            if (!bound || h == null || c == null || c.isAodMode() || c.currentState() != State.RECORDING) {
                 return;
             }
             c.setBrightnessPercent(readBrightnessPercent());
@@ -162,7 +162,7 @@ public final class LifelogGlyphToyService extends Service {
             playRipple(h, c, outward, 1);
             return;
         }
-        if (bound && c.currentState() == State.RECORDING) {
+        if (bound && !c.isAodMode() && c.currentState() == State.RECORDING) {
             h.postDelayed(snakeTickRunnable, SNAKE_TICK_MS);
         }
     }
@@ -178,9 +178,9 @@ public final class LifelogGlyphToyService extends Service {
             h.postDelayed(() -> playRipple(h, c, outward, step + 1), RIPPLE_STEP_MS);
             return;
         }
-        // Settle cleanly into the active state (outer snake if RECORDING, dark/anchor otherwise).
+        // Settle cleanly into the active state (outer snake if RECORDING outside AOD, dark/anchor otherwise).
         c.onTick(phaseSeconds());
-        if (c.currentState() == State.RECORDING) {
+        if (!c.isAodMode() && c.currentState() == State.RECORDING) {
             h.postDelayed(snakeTickRunnable, SNAKE_TICK_MS);
         }
     }
@@ -221,7 +221,12 @@ public final class LifelogGlyphToyService extends Service {
                 }
                 Bundle bundle = msg.getData();
                 String event = bundle == null ? null : bundle.getString(protocol.keyData);
-                controller.onGlyphEvent(protocol.normalizeEvent(event), phaseSeconds());
+                String normalized = protocol.normalizeEvent(event);
+                if (LifelogGlyphToyController.EVENT_AOD.equals(normalized)) {
+                    // Phone (4a) Pro AOD toys update only on EVENT_AOD (~once/min), not on a 3s timer.
+                    removeCallbacks(snakeTickRunnable);
+                }
+                controller.onGlyphEvent(normalized, phaseSeconds());
             }
         };
         messenger = new Messenger(workerHandler);

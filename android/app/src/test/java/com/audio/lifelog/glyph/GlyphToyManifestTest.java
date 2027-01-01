@@ -3,6 +3,7 @@ package com.audio.lifelog.glyph;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -77,7 +78,25 @@ public class GlyphToyManifestTest {
         assertTrue(
                 "com.nothing.glyph.toy.image must use android:resource",
                 meta.get("com.nothing.glyph.toy.image").hasAttributeNS(ANDROID_NS, "resource"));
+        NodeList appNodes = doc.getElementsByTagName("application");
+        assertEquals(1, appNodes.getLength());
+        Element application = (Element) appNodes.item(0);
+        boolean hasNothingKey = false;
+        NodeList appMeta = application.getChildNodes();
+        for (int i = 0; i < appMeta.getLength(); i++) {
+            if (appMeta.item(i) instanceof Element m && "meta-data".equals(m.getTagName())
+                    && "NothingKey".equals(m.getAttributeNS(ANDROID_NS, "name"))) {
+                hasNothingKey = true;
+                assertTrue(
+                        "NothingKey must declare android:value",
+                        m.hasAttributeNS(ANDROID_NS, "value"));
+            }
+        }
+        assertTrue("Manifest <application> must declare NothingKey meta-data", hasNothingKey);
+
         assertEquals("1", meta.get("com.nothing.glyph.toy.aod_support").getAttributeNS(ANDROID_NS, "value"));
-        assertEquals("1", meta.get("com.nothing.glyph.toy.longpress").getAttributeNS(ANDROID_NS, "value"));
+        assertNull(
+                "Phone (4a) Pro is AOD-only (no Glyph Touch); omit com.nothing.glyph.toy.longpress",
+                meta.get("com.nothing.glyph.toy.longpress"));
     }
 }
