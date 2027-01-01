@@ -18,14 +18,18 @@ A unit of work (feature, bug fix, refactor, or behaviour-changing docs) is **not
 is committed and opened as a pull request. When the work is complete and verified:
 
 1. Confirm it builds, lints, and all tests pass (see §5).
-2. Stage **only** the files that belong to the change. Never stage unrelated user edits, build
+2. **Auto-update `.agents/` and `.docs/` before committing (mandatory on every build/change):**
+   - **`.docs/`:** update the relevant `.docs/build-plan/` file (status, verification outputs, remaining follow-ups), plus `.docs/DESIGN.md`, `.docs/build-plan/intents/INTENT_*.md`, and `.docs/standards/UI_QA_CHECKLIST.md` whenever user-facing behavior, copy, or UI surfaces change. Add or update an ADR in `.docs/adr/` when architecture or seams change.
+   - **`.agents/`:** create or update `.agents/qa_logs/<build_or_ticket>_qa_YYYYMMDD.md` with required columns (`Persona`, `Scenario`, `Command / Steps`, `Observed Result`, `Verdict`) and exact command outputs from the current run. Record OS/hardware gaps as `NOT EXECUTED (OS/hardware gap)`.
+   - Never open or update a PR with stale `.docs/` or `.agents/qa_logs/` — refresh both whenever follow-up commits change code or verification results.
+3. Stage **only** the files that belong to the change. Never stage unrelated user edits, build
    artifacts, generated files, secrets, keystores, `.env` files, or credentials.
-3. Commit on the current work branch with a clear message that matches the repo style
+4. Commit on the current work branch with a clear message that matches the repo style
    (`<type>(<scope>): <summary>`).
-4. Push the branch to `origin` (`github.com/weiihengg/audio-lifelog`).
-5. Open a pull request against the correct base branch — default **`beta`** for all feature,
-   fix, and ticket work; **`main`** accepts promotion PRs **only from `beta`** (see ADR 0012).
-6. Return the **PR URL** to the user.
+5. Push the branch to `origin` (`github.com/weiihengg/audio-lifelog`).
+6. Open a pull request against the correct base branch — default **`beta`** for all feature,
+   fix, and ticket work; **`main`** accepts promotion PRs **only from `beta`** (see ADR 0012). Keep the PR body in sync with `.docs/` and `.agents/` on every follow-up push.
+7. Return the **PR URL** to the user.
 
 Do not leave finished work uncommitted. Do not commit or open a PR for half-finished work. If you
 are blocked (missing credentials, no network), still prepare the commit and the full PR body, then

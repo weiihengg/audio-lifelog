@@ -35,6 +35,15 @@ Persistent single-source scorecard for agents and reviewers verifying **ease of 
 | UX-CON-01 | **Phone-to-Desktop connection state visuals** — unmistakably distinguishes `Connected`, `Receiving audio…`, `Waiting for phone`, `Disconnected` / `Offline`, `Connection issue`, and `Local mode` with crisp Quiet Instrument hierarchy (not just a bare 7px dot), `tabular-nums` last-seen/upload text, reduced-motion-safe transfer pulse, dynamic `aria-label` + `role="status"`, and click-to-manage action. | `PASS` | `PASS` | Desktop sidebar uses `.connection-glyph` (6 distinct shapes), state-specific borders/surfaces, pulsing ring under `is-pulsing` paused by `prefers-reduced-motion`, trailing chevron, and dynamic `aria-label` (`desktop/tests/views_a11y_ux.test.mjs`, `tests/unit/test_ui_qa_gate.py`). Android `workstation_link_row` verified in `MainActivityUiQaTest`. |
 | UX-GLYPH-05 | **Glyph brightness slider & dynamic rim animations** — `Settings → Glyph brightness` (`1%–100%`, default `15%`) persists cleanly and scales rear PWM ceiling; `RECORDING` lights only the 12-dot outer-rim snake (`3.0 s/dot`, 36/68 LED rim); start/stop emit expanding/collapsing water-drop ripples (`6 × 100 ms`); `DISARMED` stays strictly `0` PWM even at `100%` brightness. Physical visual feel tracked in `UX-HW-02`. | `N/A` | `PASS` | `GlyphMatrixRendererTest`, `GlyphHardwareFactoryTest` (unit contracts pass; physical look/feel remains `NOT EXECUTED` under `UX-HW-02`). |
 
+## 2b. Long-Term Memory (Hindsight) — Desktop Phase 1
+
+| ID | User-Facing Expectation | Desktop | Android | Automated Seam |
+|---|---|---|---|---|
+| UX-MEM-01 | **Quiet by default** — when Memory sync is disabled and a session has no prior status, no pill or Memory button appears in the Inspector. | `PASS` | `N/A` | `desktop/tests/hindsight_ui.test.mjs`. |
+| UX-MEM-02 | **Settings Memory tab & key hygiene** — 5th **Memory** tab exposes `enabled`, `base_url`, `bank_id`, optional API key + `Clear Key`, `Test Connection`, and `Save`; raw key never returns over IPC; corrupt config fails loud without overwriting. | `PASS` | `N/A` | `desktop/tests/hindsight_ui.test.mjs`, `hindsight_command_tests` (`src-tauri/src/lib.rs`), `hindsight.rs`. |
+| UX-MEM-03 | **Status pill, retry & duplicate-click guard** — Inspector displays `Indexed` / `Pending` / `Sync failed`, `role="alert"` error callout, `Needs Retry` count/filter inclusion, `Indexing…` disabled button during active retain, and `Re-index` after clearing. | `PASS` | `N/A` | `desktop/tests/hindsight_ui.test.mjs`, `desktop/tests/store.test.mjs`. |
+| UX-MEM-04 | **Live self-hosted Hindsight server & native WebView** — end-to-end retain against a running Hindsight server on macOS/Windows packaged apps. | `NOT EXECUTED (OS/hardware gap)` | `N/A` | Manual verification required with a running Hindsight server. |
+
 ## 3. High-Quality Visual Design, Accessibility & Anti-Slop Gates
 
 | ID | Standard | Status | Automated Seam |

@@ -41,10 +41,11 @@ export function createStore({ storage = defaultStorage(), ...initial } = {}) {
     status: null,
     sessions: [],
     llmConfig: null,
+    hindsightConfig: null,
     whisperModel: "base",
     updateChannel: readStoredUpdateChannel(storage),
     globalError: "",
-    inFlight: new Map(), // sessionId -> "transcribing" | "summarizing"
+    inFlight: new Map(), // sessionId -> "transcribing" | "summarizing" | "indexing"
     ...initial,
   };
 
@@ -93,7 +94,7 @@ export function selectNavCounts(sessions = []) {
   let notes = 0;
   let retry = 0;
   for (const s of sessions) {
-    if (s.has_processing_error || s.has_extraction_error) {
+    if (s.has_processing_error || s.has_extraction_error || s.has_hindsight_error) {
       retry += 1;
     }
     if (s.stage === "Incoming" || s.stage === "Processing") {
@@ -114,7 +115,12 @@ export function selectVisibleSessions(state) {
     if (state.nav === "notes" && s.stage !== "Archive") {
       return false;
     }
-    if (state.nav === "retry" && !s.has_processing_error && !s.has_extraction_error) {
+    if (
+      state.nav === "retry" &&
+      !s.has_processing_error &&
+      !s.has_extraction_error &&
+      !s.has_hindsight_error
+    ) {
       return false;
     }
     if (!needle) return true;

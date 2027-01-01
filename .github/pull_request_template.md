@@ -7,6 +7,11 @@ See .agents/rules/AGENTS.md and .docs/standards/CODE_STANDARDS.md.
 ### What changed
 - 
 
+### Docs & QA sync (mandatory on every build/change)
+- [ ] `.docs/build-plan/` updated (status, verification outputs, follow-ups)
+- [ ] `.docs/DESIGN.md`, `.docs/build-plan/intents/INTENT_*.md`, and `.docs/standards/UI_QA_CHECKLIST.md` updated for any user-facing/UI change (or `N/A — no UI/behavior change`)
+- [ ] `.agents/qa_logs/<build_or_ticket>_qa_YYYYMMDD.md` updated with exact commands and observed outputs
+
 ### Tests that prove it works — and why they prove success
 - Exact commands and results (mark hardware/OS gaps as `NOT EXECUTED (OS/hardware gap)`):
   - Android (`lintDebug`, `testDebugUnitTest`, `assembleDebug`, `assembleRelease`): 

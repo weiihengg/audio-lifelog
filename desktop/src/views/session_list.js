@@ -87,14 +87,17 @@ export function mountSessionList(container, store) {
           ? "Transcribing…"
           : activeJob === "summarizing"
           ? "Summarizing…"
+          : activeJob === "indexing"
+          ? "Indexing…"
           : stageLabel(session);
 
         btn.append(top, meta);
 
-        if (session.error_preview) {
+        const rowErr = session.error_preview || session.hindsight_error;
+        if (rowErr) {
           const err = document.createElement("div");
           err.className = "session-row-error";
-          err.textContent = session.error_preview;
+          err.textContent = rowErr;
           btn.appendChild(err);
         }
 

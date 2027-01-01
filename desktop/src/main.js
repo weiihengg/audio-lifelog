@@ -11,15 +11,17 @@ let lastReceiverError = "";
 
 async function refreshAll() {
   try {
-    const [status, llmConfig, sessions] = await Promise.all([
+    const [status, llmConfig, hindsightConfig, sessions] = await Promise.all([
       ipc.getStatus(),
       ipc.getLlmConfig(),
+      ipc.getHindsightConfig().catch(() => null),
       ipc.getSessions(),
     ]);
     lastReceiverError = status?.receiver_error || "";
     store.setState({
       status,
       llmConfig,
+      hindsightConfig,
       sessions,
       globalError: lastReceiverError,
     });
@@ -96,6 +98,20 @@ async function handleSummarize(sessionId) {
   }
 }
 
+async function handleRetainMemory(sessionId) {
+  if (store.getState().inFlight.has(sessionId)) return;
+  store.setState({ globalError: "" });
+  store.setJob(sessionId, "indexing");
+  try {
+    await ipc.retainSessionMemory(sessionId);
+  } catch (err) {
+    store.setState({ globalError: `Could not save to memory: ${err}` });
+  } finally {
+    store.setJob(sessionId, null);
+    await refreshSessionsOnly();
+  }
+}
+
 const bannerEl = document.getElementById("global-error");
 const settingsDialog = document.getElementById("settings-dialog");
 const settingsModal = mountSettingsModal(settingsDialog, store, {
@@ -109,6 +125,7 @@ const sessionList = mountSessionList(document.getElementById("list-pane"), store
 const renderInspector = mountInspector(document.getElementById("inspector-pane"), store, {
   onTranscribe: handleTranscribe,
   onSummarize: handleSummarize,
+  onRetainMemory: handleRetainMemory,
   onImport: handleImport,
   onOpenSettings: (tab) => settingsModal.open(tab),
 });

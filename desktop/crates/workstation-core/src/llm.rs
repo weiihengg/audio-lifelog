@@ -1,18 +1,20 @@
-use crate::network::{is_tailscale_ipv4, is_tailscale_ipv6, is_ula_ipv6};
+use crate::http_policy::{
+    truncate_str, url_origin as shared_url_origin, validate_base_url, MAX_ERROR_BODY_BYTES,
+};
 use crate::storage::write_atomic_bytes;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
-use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+pub use crate::http_policy::is_local_or_private_host;
 
 pub const DEFAULT_LLM_BASE_URL: &str = "http://127.0.0.1:11434/v1";
 pub const DEFAULT_LLM_TIMEOUT_SECS: u64 = 120;
 pub const SUMMARY_TXT_FILENAME: &str = "summary.txt";
 const EXTRACTION_ERROR_FILENAME: &str = "extraction_error.txt";
 const CONFIG_FILENAME: &str = "llm_config.json";
-const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
 const MAX_TRANSCRIPT_CHARS: usize = 200_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -78,155 +80,13 @@ impl fmt::Display for LlmError {
 
 impl std::error::Error for LlmError {}
 
-fn truncate_str(s: &str, max_bytes: usize) -> String {
-    if s.len() <= max_bytes {
-        return s.to_string();
-    }
-    let mut end = max_bytes;
-    while !s.is_char_boundary(end) && end > 0 {
-        end -= 1;
-    }
-    format!("{}… (truncated)", &s[..end])
-}
-
-pub fn is_local_or_private_host(host: &str) -> bool {
-    let lower = host.trim().to_ascii_lowercase();
-    let bare = lower.trim_start_matches('[').trim_end_matches(']');
-    if bare == "localhost" || bare.ends_with(".local") || bare.ends_with(".ts.net") {
-        return true;
-    }
-    match bare.parse::<IpAddr>() {
-        Ok(IpAddr::V4(v4)) => v4.is_loopback() || v4.is_private() || is_tailscale_ipv4(v4),
-        Ok(IpAddr::V6(v6)) => v6.is_loopback() || is_tailscale_ipv6(v6) || is_ula_ipv6(v6),
-        Err(_) => false,
-    }
-}
-
-fn split_authority_and_path(rest: &str) -> (&str, &str) {
-    match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, ""),
-    }
-}
-
-fn parse_port(port_part: &str) -> Result<u16, LlmError> {
-    if port_part.is_empty() || !port_part.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(LlmError::InvalidConfig("Invalid port number".to_string()));
-    }
-    let port: u16 = port_part
-        .parse()
-        .map_err(|_| LlmError::InvalidConfig("Invalid port number".to_string()))?;
-    if port == 0 {
-        return Err(LlmError::InvalidConfig("Port must be between 1 and 65535".to_string()));
-    }
-    Ok(port)
-}
-
-fn extract_host_and_port(authority: &str) -> Result<(String, Option<u16>), LlmError> {
-    if authority.is_empty() || authority.contains('@') {
-        return Err(LlmError::InvalidConfig(
-            "URL must contain a host without embedded credentials".to_string(),
-        ));
-    }
-    if authority.starts_with('[') {
-        let Some(end) = authority.find(']') else {
-            return Err(LlmError::InvalidConfig("Unclosed IPv6 host".to_string()));
-        };
-        let inner = &authority[1..end];
-        if inner.parse::<std::net::Ipv6Addr>().is_err() {
-            return Err(LlmError::InvalidConfig("Invalid IPv6 host literal".to_string()));
-        }
-        let port = if let Some(port_part) = authority[end + 1..].strip_prefix(':') {
-            Some(parse_port(port_part)?)
-        } else if end + 1 != authority.len() {
-            return Err(LlmError::InvalidConfig("Invalid IPv6 authority".to_string()));
-        } else {
-            None
-        };
-        return Ok((authority[..=end].to_ascii_lowercase(), port));
-    }
-
-    if authority.matches(':').count() > 1 {
-        return Err(LlmError::InvalidConfig(
-            "IPv6 hosts must be wrapped in brackets, e.g. http://[::1]:11434/v1".to_string(),
-        ));
-    }
-
-    let (host, port) = if let Some((h, port_part)) = authority.split_once(':') {
-        (h, Some(parse_port(port_part)?))
-    } else {
-        (authority, None)
-    };
-    if host.is_empty() {
-        return Err(LlmError::InvalidConfig("URL host cannot be empty".to_string()));
-    }
-    Ok((host.to_ascii_lowercase(), port))
-}
-
 pub fn validate_and_normalize_base_url(raw: &str) -> Result<String, LlmError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(LlmError::InvalidConfig("Base URL cannot be empty".to_string()));
-    }
-    if trimmed.chars().any(char::is_whitespace) || trimmed.chars().any(char::is_control) {
-        return Err(LlmError::InvalidConfig(
-            "Base URL must not contain whitespace or control characters".to_string(),
-        ));
-    }
-    if trimmed.contains('?') || trimmed.contains('#') || trimmed.contains('\\') {
-        return Err(LlmError::InvalidConfig(
-            "Base URL must not contain query strings, fragments, or backslashes".to_string(),
-        ));
-    }
-
-    let Some((scheme_raw, rest)) = trimmed.split_once("://") else {
-        return Err(LlmError::InvalidConfig(
-            "Base URL must start with http:// or https://".to_string(),
-        ));
-    };
-    let scheme = scheme_raw.to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
-        return Err(LlmError::InvalidConfig(
-            "Base URL must start with http:// or https://".to_string(),
-        ));
-    }
-
-    let (authority, path) = split_authority_and_path(rest);
-    if path.split('/').any(|seg| seg == "..") {
-        return Err(LlmError::InvalidConfig(
-            "Base URL path must not contain '..' segments".to_string(),
-        ));
-    }
-    let (host, port) = extract_host_and_port(authority)?;
-
-    if scheme == "http" && !is_local_or_private_host(&host) {
-        return Err(LlmError::InvalidConfig(format!(
-            "Cleartext http:// is blocked for public host '{host}'. Use https:// or a local/Tailscale address."
-        )));
-    }
-
-    let trimmed_path = path.trim_end_matches('/');
-    let normalized_path = if trimmed_path.is_empty() {
-        "/v1"
-    } else {
-        trimmed_path
-    };
-    let auth_norm = match port {
-        Some(p) => format!("{host}:{p}"),
-        None => host,
-    };
-
-    Ok(format!("{scheme}://{auth_norm}{normalized_path}"))
+    validate_base_url(raw, Some("/v1")).map_err(LlmError::InvalidConfig)
 }
 
 /// Extract normalized origin (`scheme://host[:port]`) for credential-scoping comparisons.
 pub fn url_origin(raw: &str) -> Result<String, LlmError> {
-    let normalized = validate_and_normalize_base_url(raw)?;
-    let (scheme, rest) = normalized
-        .split_once("://")
-        .ok_or_else(|| LlmError::InvalidConfig("Malformed URL".to_string()))?;
-    let (authority, _) = split_authority_and_path(rest);
-    Ok(format!("{scheme}://{authority}"))
+    shared_url_origin(raw, Some("/v1")).map_err(LlmError::InvalidConfig)
 }
 
 pub fn load_llm_config(config_dir: &Path) -> Result<LlmConfig, LlmError> {

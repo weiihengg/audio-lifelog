@@ -123,6 +123,7 @@ export class FakeElement {
     }
   }
   click() {
+    if (this.disabled) return Promise.resolve();
     return this.dispatchEvent("click");
   }
   focus() {
