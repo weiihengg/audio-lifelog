@@ -30,6 +30,7 @@ Persistent single-source scorecard for agents and reviewers verifying **ease of 
 | UX-FLO-05 | **Destructive action confirmation** — `Reset Key` requires a two-step click; session delete requires confirmation dialog. | `PASS` | `PASS` | `desktop/tests/views_a11y_ux.test.mjs` (`Reset Key`), `AuditDashboardActivity.confirmDelete`. |
 | UX-FLO-06 | **Plain-English copy** — zero engineer jargon (`Incoming`/`Processing`/`Archive`, `cert_sha256`, `WF · MO · PO`) on primary surfaces; technical credentials stay under *Connection details*. | `PASS` | `PASS` | `tests/unit/test_ui_qa_gate.py`, `desktop/tests/store.test.mjs`. |
 | UX-FLO-07 | **True microphone honesty (room-distance readability)** — `DISARMED` renders all rear LEDs off (0 PWM); `RECORDING`, `IDLE`, and `SUSPENDED` have distinct form-only silhouettes on the rear 137-LED & 489-LED Glyph Matrix, while on-screen surfaces show clean typographic status + micro-dots with zero simulated LED matrix. | `PASS` | `PASS` | `desktop/tests/views_a11y_ux.test.mjs`, `GlyphMatrixRendererTest`, `GlyphMatrixFramesTest`, `MainActivityUiQaTest`. |
+| UX-GLYPH-05 | **Glyph brightness slider & dynamic rim animations** — `Settings → Glyph brightness` (`1%–100%`, default `15%`) persists cleanly and scales rear PWM ceiling; `RECORDING` lights only the 12-dot outer-rim snake (`3.0 s/dot`, 36/68 LED rim); start/stop emit expanding/collapsing water-drop ripples (`6 × 100 ms`); `DISARMED` stays strictly `0` PWM even at `100%` brightness. Physical visual feel tracked in `UX-HW-02`. | `N/A` | `PASS` | `GlyphMatrixRendererTest`, `GlyphHardwareFactoryTest` (unit contracts pass; physical look/feel remains `NOT EXECUTED` under `UX-HW-02`). |
 
 ## 3. High-Quality Visual Design, Accessibility & Anti-Slop Gates
 
@@ -72,9 +73,10 @@ Run these checks on real hardware before promoting `beta` → `main` (cannot be 
    ```
 3. Build and install debug APK (`cd android && ./gradlew installDebug`), enable **Audio Lifelog** in *Settings → Glyph Interface → Glyph Toys*.
 4. Verify physically:
-   - `DISARMED`: all rear LEDs strictly off (`0` PWM, zero faint glow in a dark room).
-   - `IDLE` (armed, watching desk): calm corner reticle, discreet lecture-hall brightness (`≤ 512/2047` PWM).
-   - `RECORDING`: crisp REC square + outer ring; `EVENT_AOD` (Flip-to-Glyph Always-On) stays dim (`≤ 240/2047` PWM).
-   - `SUSPENDED`: twin pause bars.
+   - `DISARMED`: all rear LEDs strictly off (`0` PWM, zero faint glow in a dark room, even with `Glyph brightness` at `100%`).
+   - `IDLE` (armed, watching desk): single quiet dim outer-rim anchor dot (`0` in AOD).
+   - `RECORDING`: calm **12-LED outer-rim snake** advancing clockwise 1 dot every `3.0 s` (`108 s`/lap on Phone 4a Pro, `204 s`/lap on Phone 3); expanding water-drop ripple on start, collapsing ripple on stop/pause; `EVENT_AOD` stays dim (`≤ 240/2047` PWM).
+   - `SUSPENDED`: two subtle opposing outer-rim dots (3 & 9 o'clock).
+   - `Settings → Glyph brightness` slider (`1%–100%`, default `15%`): verify `1%` is whisper-dim and usable at night.
    - Rear Glyph Button long-press arms/disarms through `LifelogCommands` and matches on-screen status + linear haptic feel.
    - On-screen `WaveformScrubView` renders real speech vs. silence bars for a recorded `.ogg`/`.m4a` session with smooth 5s haptic ticks.

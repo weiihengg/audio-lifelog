@@ -97,6 +97,15 @@ public class GlyphMatrixRendererTest {
         assertTrue(max(aod) < max(bright));
         assertEquals(1, GlyphMatrixRenderer.clampBrightnessPercent(0));
         assertEquals(100, GlyphMatrixRenderer.clampBrightnessPercent(200));
+
+        // 1% minimum brightness stays visible (> 0) and capped at the 1% ceiling.
+        int[] minFloor = GlyphMatrixRenderer.renderPwmFrame(State.RECORDING, size, 1.0, false, 1);
+        int minCeiling = GlyphMatrixRenderer.resolveBrightnessCeiling(false, 1);
+        assertTrue(max(minFloor) > 0 && max(minFloor) <= minCeiling);
+
+        // Privacy invariant: DISARMED remains strictly all-zero even at 100% brightness.
+        int[] disarmedMax = GlyphMatrixRenderer.renderPwmFrame(State.DISARMED, size, 1.0, false, 100);
+        assertEquals(0, sum(disarmedMax));
     }
 
     @Test
