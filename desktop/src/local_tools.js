@@ -3,8 +3,8 @@ import { parseVersion } from "./updater.js";
 
 /**
  * Static definitions for external local open-source tools.
- * Mirrors `workstation_core::upstream_updates::KNOWN_LOCAL_TOOLS`.
- * Zero background network calls; metadata is fetched only on explicit user click.
+ * Zero background network calls; metadata is fetched only on explicit user click
+ * for configured tools.
  */
 export const LOCAL_TOOLS = [
   {
@@ -63,9 +63,15 @@ export function resolveToolEndpoint(tool, { llmConfig = null, hindsightConfig = 
   return { endpoint: tool.defaultEndpoint, configured: false };
 }
 
+function isPrereleaseTag(tag) {
+  if (typeof tag !== "string") return false;
+  const cleaned = tag.trim().replace(/^(?:desktop-)?v/i, "");
+  return cleaned.includes("-");
+}
+
 /**
- * Opt-in upstream release metadata check for configured/supported local tools.
- * Never throws; never auto-downloads or executes commands.
+ * Opt-in upstream release metadata check for configured local tools.
+ * Skips drafts and prereleases; never throws, auto-downloads, or executes commands.
  */
 export async function checkLocalToolUpdates({
   fetchFn = globalThis.fetch,
@@ -105,6 +111,15 @@ export async function checkLocalToolUpdates({
           };
         }
         const data = await res.json();
+        if (data?.draft === true) {
+          return {
+            id: tool.id,
+            status: "skipped",
+            latestVersion: null,
+            releaseUrl: tool.releasesUrl,
+            message: "No stable release (draft skipped)",
+          };
+        }
         const tag = typeof data?.tag_name === "string" ? data.tag_name.trim() : "";
         if (!tag || parseVersion(tag) === null) {
           return {
@@ -113,6 +128,15 @@ export async function checkLocalToolUpdates({
             latestVersion: null,
             releaseUrl: tool.releasesUrl,
             message: "Invalid release metadata",
+          };
+        }
+        if (data?.prerelease === true || isPrereleaseTag(tag)) {
+          return {
+            id: tool.id,
+            status: "skipped",
+            latestVersion: null,
+            releaseUrl: tool.releasesUrl,
+            message: "No stable release (prerelease skipped)",
           };
         }
         const safeUrl = isSafeGithubReleaseUrl(data?.html_url)

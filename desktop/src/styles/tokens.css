@@ -15,6 +15,7 @@
   /* Semantic accents: micro-dots, live recording, and real errors ONLY (>= 5:1 WCAG AA on all surfaces) */
   --live: #c40014;
   --live-bg: #fff1f2;
+  --line-danger: #fecdd3;
   --amber: #9a4500;
   --ok: #1a6e30;
 

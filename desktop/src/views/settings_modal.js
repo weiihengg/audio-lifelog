@@ -409,6 +409,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
         b.classList.add("active");
         if (p.baseUrl) {
           urlInput.value = p.baseUrl;
+          adv.open = false;
         } else {
           adv.open = true;
         }
@@ -546,27 +547,17 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
 
     card.append(cardHeader, presetRow, mRow, autoRow, adv, btnRow, feedback);
 
-    // Compact summary card pointing to the dedicated Memory (Hindsight) tab
-    const memCard = document.createElement("section");
-    memCard.className = "settings-card";
-    memCard.setAttribute("aria-label", "Long-Term Memory (Hindsight)");
-    const memHeader = document.createElement("div");
-    memHeader.className = "settings-card-header";
-    const memTitle = document.createElement("h3");
-    memTitle.className = "settings-card-title";
-    memTitle.textContent = "Long-Term Memory (Hindsight)";
+    // Single-line pointer to the dedicated Memory (Hindsight) tab
+    const memRow = document.createElement("div");
+    memRow.className = "setting-inline";
+    memRow.style.borderTop = "1px solid var(--line)";
+    memRow.style.paddingTop = "16px";
     const memEnabled = Boolean(state.hindsightConfig?.enabled);
-    memHeader.append(
-      memTitle,
-      createStatusBadge(memEnabled ? "Enabled" : "Off", memEnabled ? "ok" : "")
-    );
-    const memDesc = document.createElement("p");
-    memDesc.className = "setting-hint";
-    memDesc.textContent = memEnabled
-      ? `Syncing recordings to ${state.hindsightConfig?.base_url ?? "http://127.0.0.1:8888"}.`
-      : "Optionally sync transcripts and notes to a self-hosted Hindsight server.";
-    const memBtnRow = document.createElement("div");
-    memBtnRow.className = "btn-row";
+    const memSummary = document.createElement("span");
+    memSummary.className = "setting-hint";
+    memSummary.textContent = memEnabled
+      ? `Long-Term Memory (Hindsight) · Enabled (${state.hindsightConfig?.base_url ?? "http://127.0.0.1:8888"})`
+      : "Long-Term Memory (Hindsight) · Off";
     const openMemBtn = document.createElement("button");
     openMemBtn.type = "button";
     openMemBtn.className = "btn";
@@ -574,11 +565,11 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     openMemBtn.addEventListener("click", () => {
       activeTab = "memory";
       render();
+      tabBtns.get("memory")?.focus();
     });
-    memBtnRow.appendChild(openMemBtn);
-    memCard.append(memHeader, memDesc, memBtnRow);
+    memRow.append(memSummary, openMemBtn);
 
-    body.replaceChildren(card, memCard);
+    body.replaceChildren(card, memRow);
   }
 
   function renderMemoryTab(state) {
@@ -976,20 +967,37 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     checkToolsBtn.disabled = checkingToolUpdates;
     checkToolsBtn.addEventListener("click", async () => {
       if (checkingToolUpdates) return;
+      const configuredTools = LOCAL_TOOLS.filter(
+        (tool) =>
+          resolveToolEndpoint(tool, {
+            llmConfig: state.llmConfig,
+            hindsightConfig: state.hindsightConfig,
+          }).configured
+      );
+      if (!configuredTools.length) {
+        toolUpdatesMsg =
+          "No local tools are configured yet. Configure a server in AI Notes or Memory to check updates.";
+        toolUpdatesTone = "";
+        render();
+        return;
+      }
       checkingToolUpdates = true;
       toolUpdatesMsg = "Checking official upstream releases…";
       toolUpdatesTone = "";
       render();
       try {
-        toolUpdatesMap = await checkLocalToolUpdates();
-        const okCount = Object.values(toolUpdatesMap).filter((r) => r.status === "ok").length;
+        const checked = await checkLocalToolUpdates({ tools: configuredTools });
+        toolUpdatesMap = { ...(toolUpdatesMap ?? {}), ...checked };
+        const values = Object.values(checked);
+        const okCount = values.filter((r) => r.status === "ok").length;
+        const skippedCount = values.filter((r) => r.status === "skipped").length;
         toolUpdatesMsg =
-          okCount === LOCAL_TOOLS.length
-            ? "Checked latest releases for all local tools."
-            : okCount > 0
-              ? `Checked ${okCount} of ${LOCAL_TOOLS.length} tools.`
+          okCount === configuredTools.length
+            ? `Checked latest releases for ${okCount} configured ${okCount === 1 ? "tool" : "tools"}.`
+            : okCount > 0 || skippedCount > 0
+              ? `Checked ${okCount} of ${configuredTools.length} configured tools${skippedCount ? ` (${skippedCount} skipped)` : ""}.`
               : "Could not reach GitHub Releases. Use official links below when online.";
-        toolUpdatesTone = okCount > 0 ? "ok" : "err";
+        toolUpdatesTone = okCount > 0 ? "ok" : skippedCount > 0 ? "" : "err";
       } catch {
         toolUpdatesMsg = "Could not check tool updates right now.";
         toolUpdatesTone = "err";

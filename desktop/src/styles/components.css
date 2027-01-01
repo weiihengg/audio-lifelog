@@ -156,7 +156,7 @@
 .status-pill.is-live {
   color: var(--live);
   background: var(--live-bg);
-  border-color: #fecdd3;
+  border-color: var(--line-danger);
 }
 
 /* Distinct non-color phone connection glyph (Quiet Instrument monochrome shapes) */
@@ -567,7 +567,7 @@
 .tool-update-meta {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s-1);
   min-width: 0;
 }
 

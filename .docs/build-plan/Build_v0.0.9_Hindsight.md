@@ -35,3 +35,10 @@ Use a **self-hosted Hindsight** instance as the primary long-term memory provide
 - **Phase 2 PR:** Recall/Reflect search view (`POST .../recall` & `POST .../reflect`).
 - **Live server validation:** Verify Phase 1 against a running self-hosted Hindsight instance (confirming `id`/`operation_id` receipt field and auth behavior).
 - **Non-blocking hardening follow-ups:** Cross-process claim file for concurrent retains, extracting `renderMemoryTab` out of `settings_modal.js` (sharing Clear-Key logic with AI tab), and surfacing `attempt_count` + unknown states in `storage.rs`.
+
+## Issue #135 Cleanup (PR #137 — AI Notes, Memory & Local Tools)
+- Simplified **AI Notes** tab to one Summarization `.settings-card`, normalized `oMLX (Apple Silicon)` / `Ollama` / `LM Studio` / `Custom` preset detection, collapsed `Advanced (Address & API key)` when switching to any known preset, and replaced the duplicate Memory summary card with a single-line `Configure Memory…` link that moves focus to the **Memory** tab button.
+- Wrapped the **Memory** tab API key + `Clear Key` inside `Advanced (API key)` (collapsed when unset; expanded when a key is saved so `Saved for this address` + `Clear Key` remain visible).
+- Added the **Local Tools & Updates** card under **Updates & Privacy** backed by a single JS implementation (`desktop/src/local_tools.js`; removed unused Rust `upstream_updates.rs` duplicate). Explicitly opt-in, fetches **only configured tools**, skips drafts and prereleases, and validates release URLs against `https://github.com/`.
+- QA scorecard rows: `UX-MEM-02`, `UX-AI-01`, `UX-UPD-01` in [UI_QA_CHECKLIST.md](../standards/UI_QA_CHECKLIST.md).
+- QA log: `.agents/qa_logs/issue_135_qa_20270101.md`.
