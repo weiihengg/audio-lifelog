@@ -16,7 +16,11 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
   let activeTab = "phone";
   let rotateArmedUntil = 0;
   let clearKeyPending = false;
-  let pendingUpdateUrl = null;
+  let pendingUpdate = null;
+  let checkingUpdates = false;
+  let updateCheckSeq = 0;
+  let installingUpdate = false;
+  let updateFailedFallbackUrl = null;
   let updateMsg = "";
   let updateTone = "";
   let probeMsg = "";
@@ -496,8 +500,12 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
       b.type = "button";
       b.className = state.updateChannel === ch ? "seg-btn active" : "seg-btn";
       b.textContent = ch === "stable" ? "Stable" : "Beta";
+      b.disabled = checkingUpdates || installingUpdate;
       b.addEventListener("click", () => {
-        pendingUpdateUrl = null;
+        if (checkingUpdates || installingUpdate) return;
+        updateCheckSeq += 1;
+        pendingUpdate = null;
+        updateFailedFallbackUrl = null;
         updateMsg = "";
         store.setState({ updateChannel: ch });
         render();
@@ -511,35 +519,108 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     const checkBtn = document.createElement("button");
     checkBtn.type = "button";
     checkBtn.className = "btn";
-    checkBtn.textContent = "Check for Updates";
+    checkBtn.textContent = checkingUpdates ? "Checking…" : "Check for Updates";
+    checkBtn.disabled = checkingUpdates || installingUpdate;
     checkBtn.addEventListener("click", async () => {
-      checkBtn.disabled = true;
+      if (checkingUpdates || installingUpdate) return;
+      const seq = ++updateCheckSeq;
+      checkingUpdates = true;
+      updateFailedFallbackUrl = null;
       updateMsg = "Checking…";
       updateTone = "";
       render();
-      const res = await checkLatestDesktopRelease({
-        currentVersion: state.status?.version ?? "0.0.0",
-        platform: detectDesktopPlatform(navigator.userAgent),
-        channel: state.updateChannel,
-      });
-      updateMsg = res.message;
-      updateTone = res.status === "error" ? "err" : "ok";
-      pendingUpdateUrl = res.status === "update-available" ? res.downloadUrl : null;
-      checkBtn.disabled = false;
-      render();
+      try {
+        const res = await checkLatestDesktopRelease({
+          currentVersion: state.status?.version ?? "0.0.0",
+          platform: detectDesktopPlatform(navigator.userAgent),
+          channel: state.updateChannel,
+        });
+        if (seq !== updateCheckSeq) return;
+        updateMsg = res.message;
+        updateTone = res.status === "error" ? "err" : "ok";
+        if (res.status === "update-available" && res.downloadUrl && !res.expectedSha256) {
+          pendingUpdate = null;
+          updateTone = "err";
+          updateMsg = `Automatic update blocked for ${res.latestVersion}: missing required SHA-256 checksum.`;
+          updateFailedFallbackUrl = res.releaseUrl ?? null;
+        } else {
+          pendingUpdate =
+            res.status === "update-available" && res.downloadUrl
+              ? {
+                  downloadUrl: res.downloadUrl,
+                  assetName: res.assetName,
+                  expectedSha256: res.expectedSha256,
+                  releaseUrl: res.releaseUrl ?? null,
+                  latestVersion: res.latestVersion,
+                }
+              : null;
+          if (res.status === "update-available" && !res.downloadUrl && res.releaseUrl) {
+            updateTone = "err";
+            updateMsg = `No installer found for this OS in ${res.latestVersion}.`;
+            updateFailedFallbackUrl = res.releaseUrl;
+          }
+        }
+      } finally {
+        if (seq === updateCheckSeq) {
+          checkingUpdates = false;
+          render();
+        }
+      }
     });
     updRow.appendChild(checkBtn);
-    if (pendingUpdateUrl) {
-      const dlBtn = document.createElement("button");
-      dlBtn.type = "button";
-      dlBtn.className = "btn primary";
-      dlBtn.textContent = "Download Update";
-      dlBtn.addEventListener("click", () => {
-        ipc.openExternalUrl(pendingUpdateUrl).catch((err) => {
+    if (pendingUpdate) {
+      const installBtn = document.createElement("button");
+      installBtn.type = "button";
+      installBtn.className = "btn primary";
+      installBtn.textContent = installingUpdate ? "Installing…" : "Update & Restart";
+      installBtn.disabled = checkingUpdates || installingUpdate;
+      installBtn.addEventListener("click", async () => {
+        if (installingUpdate || !pendingUpdate) return;
+        const target = pendingUpdate;
+        installingUpdate = true;
+        updateFailedFallbackUrl = null;
+        updateTone = "";
+        updateMsg = "Downloading and installing update… The app will restart automatically.";
+        render();
+        try {
+          const res = await ipc.installDesktopUpdate({
+            downloadUrl: target.downloadUrl,
+            assetName: target.assetName,
+            channel: state.updateChannel,
+            expectedSha256: target.expectedSha256,
+          });
+          updateTone = "ok";
+          updateMsg = res?.message || "Restarting to finish update…";
+          setTimeout(() => {
+            if (!installingUpdate) return;
+            installingUpdate = false;
+            updateTone = "err";
+            updateMsg = "The app did not restart automatically. Try again or open the release page.";
+            updateFailedFallbackUrl = target.releaseUrl ?? null;
+            render();
+          }, 5000);
+        } catch (err) {
+          installingUpdate = false;
+          updateTone = "err";
+          updateMsg = `Automatic update failed: ${err}`;
+          updateFailedFallbackUrl = target.releaseUrl ?? null;
+          playErrorDetent();
+        }
+        render();
+      });
+      updRow.appendChild(installBtn);
+    }
+    if (updateFailedFallbackUrl && !installingUpdate) {
+      const fallbackBtn = document.createElement("button");
+      fallbackBtn.type = "button";
+      fallbackBtn.className = "btn";
+      fallbackBtn.textContent = "Open release page";
+      fallbackBtn.addEventListener("click", () => {
+        ipc.openExternalUrl(updateFailedFallbackUrl).catch((err) => {
           store.setState({ globalError: `Could not open update link: ${err}` });
         });
       });
-      updRow.appendChild(dlBtn);
+      updRow.appendChild(fallbackBtn);
     }
     const updStatus = document.createElement("p");
     updStatus.className = updateTone === "err" ? "feedback-err" : "setting-hint";

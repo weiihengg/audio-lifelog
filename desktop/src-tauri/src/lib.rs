@@ -21,6 +21,10 @@ use workstation_core::storage::{
     save_storage_root, SessionSummary, TransferRecord, ALLOWED_AUDIO_EXTS,
 };
 use workstation_core::tls::{load_or_create_tls_identity, rustls_server_config, serve_tls};
+use workstation_core::updater::{
+    current_platform_exts, download_verified_asset, preflight_install_target,
+    spawn_detached_updater, UpdateInstallResult,
+};
 
 const ALLOWED_EXTERNAL_PREFIX: &str = "https://github.com/weiihengg/audio-lifelog";
 const MAX_INSPECTOR_TEXT_BYTES: usize = 512 * 1024;
@@ -450,10 +454,57 @@ fn reveal_in_finder(
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
-    if !trimmed.starts_with(ALLOWED_EXTERNAL_PREFIX) {
+    let allowed = trimmed == ALLOWED_EXTERNAL_PREFIX
+        || trimmed.starts_with(&format!("{ALLOWED_EXTERNAL_PREFIX}/"));
+    if !allowed {
         return Err("External links are restricted to the official GitHub repository".to_string());
     }
     spawn_os_opener(trimmed)
+}
+
+#[tauri::command]
+async fn install_desktop_update(
+    app: AppHandle,
+    download_url: String,
+    asset_name: Option<String>,
+    channel: Option<String>,
+    expected_sha256: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<UpdateInstallResult, String> {
+    let _job = ActiveJobGuard::try_acquire(&state.active_jobs, "__desktop_updater__".to_string())?;
+    preflight_install_target()?;
+
+    let (staging_dir, installer_path) = download_verified_asset(
+        &download_url,
+        asset_name.as_deref(),
+        expected_sha256.as_deref(),
+        current_platform_exts(),
+    )
+    .await?;
+
+    let resolved_channel = channel.unwrap_or_else(|| "stable".to_string());
+    let result = match spawn_detached_updater(
+        std::process::id(),
+        &staging_dir,
+        &installer_path,
+        &resolved_channel,
+        &state.config_dir,
+    ) {
+        Ok(res) => res,
+        Err(err) => {
+            let _ = std::fs::remove_dir_all(&staging_dir);
+            return Err(err);
+        }
+    };
+
+    // Give the IPC reply time to reach the UI before exiting so the detached helper can swap the app.
+    let app_for_exit = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        app_for_exit.exit(0);
+    });
+
+    Ok(result)
 }
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
@@ -579,6 +630,7 @@ pub fn run() {
             rotate_token,
             reveal_in_finder,
             open_external_url,
+            install_desktop_update,
         ])
         .run(tauri::generate_context!())
     {

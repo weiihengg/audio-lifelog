@@ -65,7 +65,7 @@ Replaces crude millisecond buzz waveforms with sculpted, Nothing-style Android A
 1. **Main Control Hub (`MainActivity`):**
    - Permanent privacy trust badge.
    - Live-synced Central State Disc indicating true service status (`DISARMED`, `ARMED · WAITING`, `RECORDING`, `SUSPENDED`) and active desk mode.
-   - Compact **Live Condition Checklist** below the disc showing real-time readiness for `Wi-Fi`, `Motion`, `Posture`, and `Stillness`.
+   - Compact **Live Condition Checklist** below the disc showing real-time semantic readiness (green/amber/red/neutral dot + `✓`/`✗`/progress text + TalkBack label) for all six items: `Wi-Fi`, `Motion`, `Desk`, `Still`, `Private`, and `Mic` — with zero simulated on-screen Glyph Matrix/Bar.
    - Full-width black pill master toggle button (`ARM DETECTOR` / `DISARM`).
    - Bottom quick-access card deck (`Sessions`, `Diagnostics`, `Preferences`).
 2. **Audit Dashboard (`AuditDashboardActivity`):**

@@ -37,4 +37,6 @@ export const ipc = {
   revealFolder: (sessionId = null) => invoke("reveal_in_finder", { sessionId }),
   rotateToken: () => invoke("rotate_token"),
   openExternalUrl: (url) => invoke("open_external_url", { url }),
+  installDesktopUpdate: ({ downloadUrl, assetName = null, channel = "stable", expectedSha256 = null }) =>
+    invoke("install_desktop_update", { downloadUrl, assetName, channel, expectedSha256 }),
 };

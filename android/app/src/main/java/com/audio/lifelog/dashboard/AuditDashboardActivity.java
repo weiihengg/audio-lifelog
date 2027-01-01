@@ -1,7 +1,6 @@
 package com.audio.lifelog.dashboard;
 
 import android.app.Activity;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.os.Handler;
@@ -24,6 +23,7 @@ import com.audio.lifelog.offload.WorkManagerWorkCompletionWatcher;
 import com.audio.lifelog.retention.RetentionPruner;
 import com.audio.lifelog.settings.SharedPreferencesSettingsRepository;
 import com.audio.lifelog.sync.SharedPreferencesSyncStateStore;
+import com.audio.lifelog.ui.LifelogDialogs;
 import com.audio.lifelog.ui.WaveformScrubView;
 
 import java.time.Clock;
@@ -386,7 +386,7 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
 
     @Override
     public void confirmDelete(FinalizedSession session, Runnable onConfirmed) {
-        new MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Lifelog_Dialog)
+        LifelogDialogs.builder(this)
                 .setTitle(R.string.delete_title)
                 .setMessage(getString(R.string.delete_message) + "\n" + session.identityLabel())
                 .setPositiveButton(R.string.delete, (dialog, which) -> onConfirmed.run())

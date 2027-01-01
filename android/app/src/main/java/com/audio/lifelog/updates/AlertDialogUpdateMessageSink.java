@@ -5,7 +5,7 @@ import android.content.Context;
 import android.widget.Toast;
 
 import com.audio.lifelog.R;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.audio.lifelog.ui.LifelogDialogs;
 
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -26,7 +26,7 @@ public final class AlertDialogUpdateMessageSink implements UpdateMessageSink {
     @Override
     public void show(String title, String message) {
         if (context instanceof Activity) {
-            new MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_Lifelog_Dialog)
+            LifelogDialogs.builder(context)
                     .setTitle(title)
                     .setMessage(message)
                     .setPositiveButton(android.R.string.ok, null)
@@ -43,7 +43,7 @@ public final class AlertDialogUpdateMessageSink implements UpdateMessageSink {
             show(title, message);
             return;
         }
-        new MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_Lifelog_Dialog)
+        LifelogDialogs.builder(context)
                 .setTitle(title)
                 .setMessage(message)
                 .setPositiveButton(R.string.install_update,
