@@ -44,11 +44,15 @@ Implemented CI-safely via `java.lang.reflect.Proxy` inside `GlyphHardwareFactory
 ## 4. Glyph Toy Service & Always-On Display (`EVENT_AOD`)
 
 - **Manifest permission:** `<uses-permission android:name="com.nothing.ketchum.permission.ENABLE" />` (already declared in `AndroidManifest.xml`).
-- **Service declaration & action check (verify on hardware):** Exported service with metadata keys:
-  - `com.nothing.glyph.toy.name`
-  - `com.nothing.glyph.toy.image`
-  - `com.nothing.glyph.toy.aod_support` (`"1"` enables Always-On Glyph Toy)
-  - Note: official GDK README examples also cite `com.nothing.glyph.toy.action.TOGGLE_SERVICE` alongside `com.nothing.glyph.action.TOY`. Confirm which intent action Nothing OS expects on Phone (3) and Phone (4a) Pro during `UX-HW-02` physical testing before changing `AndroidManifest.xml`.
+- **Service declaration & action (confirmed against `Nothing-Developer-Programme/GlyphMatrix-Developer-Kit`):**
+  - Intent filter action **must** be **`com.nothing.glyph.TOY`** (not `com.nothing.glyph.action.TOY`, which prevents Nothing OS from discovering the toy in *Settings → Glyph Interface → Glyph Toys*).
+  - Do **not** gate the `<service>` with `android:permission="com.nothing.ketchum.permission.ENABLE"` (only declare `<uses-permission>` at manifest root).
+  - Required/recommended metadata keys:
+    - `com.nothing.glyph.toy.name` (`android:resource="@string/app_name"`)
+    - `com.nothing.glyph.toy.summary` (`android:resource="@string/glyph_toy_summary"`)
+    - `com.nothing.glyph.toy.image` (`android:resource="@mipmap/ic_launcher"`)
+    - `com.nothing.glyph.toy.aod_support` (`android:value="1"` enables Always-On Glyph Toy)
+    - `com.nothing.glyph.toy.longpress` (`android:value="1"` enables rear Glyph Button long-press arm/disarm)
 - **Event delivery via `Messenger`/`Handler`:**
   - `LifelogGlyphToyService.resolveProtocol(...)` resolves official `GlyphToy.MSG_GLYPH_TOY`, `GlyphToy.MSG_GLYPH_TOY_DATA`, `GlyphToy.EVENT_CHANGE`, `GlyphToy.EVENT_ACTION_DOWN`, and `GlyphToy.EVENT_AOD` reflectively when the AAR is present, falling back to documented defaults in CI.
   - **`EVENT_AOD` cadence:** Fires approximately **once per minute** when selected under *Settings → Glyph Interface → Flip to Glyph → Always-on Glyph Toy*. Do **not** run continuous high-FPS animation loops while in AOD mode; render a static low-PWM status frame (`≤ 240/2047` PWM) per tick and strictly `0` PWM when `DISARMED`.

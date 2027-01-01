@@ -74,19 +74,24 @@
         <!-- Nothing OS Glyph Toy integration (Phone 3 / Phone 4a Pro). Safe no-op elsewhere. -->
         <service
             android:name=".glyph.LifelogGlyphToyService"
-            android:exported="true"
-            android:permission="com.nothing.ketchum.permission.ENABLE">
+            android:exported="true">
             <intent-filter>
-                <action android:name="com.nothing.glyph.action.TOY" />
+                <action android:name="com.nothing.glyph.TOY" />
             </intent-filter>
             <meta-data
                 android:name="com.nothing.glyph.toy.name"
-                android:value="@string/app_name" />
+                android:resource="@string/app_name" />
+            <meta-data
+                android:name="com.nothing.glyph.toy.summary"
+                android:resource="@string/glyph_toy_summary" />
             <meta-data
                 android:name="com.nothing.glyph.toy.image"
                 android:resource="@mipmap/ic_launcher" />
             <meta-data
                 android:name="com.nothing.glyph.toy.aod_support"
+                android:value="1" />
+            <meta-data
+                android:name="com.nothing.glyph.toy.longpress"
                 android:value="1" />
         </service>
 

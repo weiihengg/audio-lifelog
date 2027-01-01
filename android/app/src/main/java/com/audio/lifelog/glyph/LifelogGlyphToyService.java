@@ -19,7 +19,7 @@ import java.lang.reflect.Field;
 import java.util.function.Consumer;
 
 /**
- * Nothing OS Glyph Toy Service contract ({@code com.nothing.glyph.action.TOY}).
+ * Nothing OS Glyph Toy Service contract ({@code com.nothing.glyph.TOY}).
  * Lets Audio-Lifelog appear inside Settings → Glyph Interface → Glyph Toys and
  * Flip to Glyph → Always-on Glyph Toy on Nothing Phone (3) and Phone (4a) Pro.
  *
