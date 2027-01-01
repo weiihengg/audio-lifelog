@@ -65,12 +65,37 @@ public class MainActivityUiQaTest {
         LifelogStatusBus.publish(new LifelogStatusSnapshot(
                 State.RECORDING,
                 DeskTriggerMode.FACE_UP_OR_DOWN,
-                false, true,
-                false, false,
+                true, true,
+                true, false,
                 "Face-down", true,
                 true, 3.0, 3.0));
         assertTrue(statusText.getText().toString().toLowerCase().contains("record"));
         assertTrue(modeCaption.getText().toString().toLowerCase().contains("capturing"));
+
+        // #112: All 6 functional readiness items show semantic green when satisfied, with TalkBack labels.
+        int green = activity.getColor(R.color.lifelog_accent_synced);
+        int[] statusIds = {
+                R.id.check_wifi_status,
+                R.id.check_motion_status,
+                R.id.check_posture_status,
+                R.id.check_stillness_status,
+                R.id.check_private_status,
+                R.id.check_mic_status
+        };
+        for (int id : statusIds) {
+            TextView tv = activity.findViewById(id);
+            assertNotNull(tv);
+            assertTrue("Expected green or blocked color on " + id,
+                    tv.getCurrentTextColor() == green
+                            || tv.getCurrentTextColor() == activity.getColor(R.color.lifelog_accent_recording));
+        }
+        assertEquals(green, ((TextView) activity.findViewById(R.id.check_wifi_status)).getCurrentTextColor());
+        assertEquals(green, ((TextView) activity.findViewById(R.id.check_motion_status)).getCurrentTextColor());
+        assertEquals(green, ((TextView) activity.findViewById(R.id.check_posture_status)).getCurrentTextColor());
+        assertEquals(green, ((TextView) activity.findViewById(R.id.check_stillness_status)).getCurrentTextColor());
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO,
+                activity.findViewById(R.id.check_wifi_dot).getImportantForAccessibility());
+        assertNotNull(activity.findViewById(R.id.check_wifi_row).getContentDescription());
 
         WorkstationLinkBus.publish(WorkstationLinkSnapshot.transferring(1000L));
         assertTrue(linkText.getText().toString().toLowerCase().contains("syncing"));
