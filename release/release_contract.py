@@ -21,7 +21,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from typing import Any, Dict, Tuple
+import re
+from typing import Any, Dict, Iterable, Tuple
+
+_STABLE_TAG_RE = re.compile(r"^v0\.0\.(\d+)$")
+_BETA_TAG_RE = re.compile(r"^v0\.0\.(\d+)-beta\.(\d+)$")
 
 CONTRACT_PATH = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "release-contract.json"
@@ -70,19 +74,50 @@ def _require_positive_int(value: Any, label: str) -> int:
     return value
 
 
-def build_version(run_number: int, channel: str = "stable") -> str:
+def derive_beta_release(run_number: int, existing_tags: Iterable[str]) -> Tuple[int, int]:
+    """Return ``(base_patch, beta_number)`` for the next beta release.
+
+    If beta tags already exist above the latest stable ``v0.0.<N>`` tag, increment
+    the ``-beta.<M>`` counter on the highest active beta line (e.g.
+    ``v0.0.12-beta.1`` -> ``(12, 2)``). Otherwise start a new beta line at
+    ``(max(run_number, latest_stable + 1), 1)``.
+    """
+    run = _require_positive_int(run_number, "github.run_number")
+    latest_stable = 0
+    beta_lines: Dict[int, int] = {}
+    for raw in existing_tags:
+        tag = raw.strip()
+        stable_match = _STABLE_TAG_RE.match(tag)
+        if stable_match:
+            latest_stable = max(latest_stable, int(stable_match.group(1)))
+            continue
+        beta_match = _BETA_TAG_RE.match(tag)
+        if beta_match:
+            base = int(beta_match.group(1))
+            beta_n = int(beta_match.group(2))
+            if beta_n > beta_lines.get(base, 0):
+                beta_lines[base] = beta_n
+    active_bases = [base for base in beta_lines if base > latest_stable]
+    if active_bases:
+        target = max(active_bases)
+        return target, beta_lines[target] + 1
+    return max(run, latest_stable + 1), 1
+
+
+def build_version(run_number: int, channel: str = "stable", beta_number: int = 1) -> str:
     """The human-facing version published for a given CI run and channel."""
     run = _require_positive_int(run_number, "github.run_number")
     if channel == "stable":
         return "0.0.%d" % run
     if channel == "beta":
-        return "0.0.%d-beta.1" % run
+        beta_n = _require_positive_int(beta_number, "beta_number")
+        return "0.0.%d-beta.%d" % (run, beta_n)
     raise ReleaseContractError("channel must be 'stable' or 'beta'; got %r" % (channel,))
 
 
-def build_tag(run_number: int, channel: str = "stable") -> str:
+def build_tag(run_number: int, channel: str = "stable", beta_number: int = 1) -> str:
     """The unified GitHub Release tag for a given CI run and channel."""
-    return "v%s" % build_version(run_number, channel=channel)
+    return "v%s" % build_version(run_number, channel=channel, beta_number=beta_number)
 
 
 def build_version_code(run_number: int) -> int:
