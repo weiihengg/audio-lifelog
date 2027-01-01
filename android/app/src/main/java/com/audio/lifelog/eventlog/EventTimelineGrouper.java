@@ -5,6 +5,7 @@ import com.audio.lifelog.events.EventEntry;
 import com.audio.lifelog.events.EventType;
 import com.audio.lifelog.events.Interruption;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -61,6 +62,7 @@ public final class EventTimelineGrouper {
         private final LocalDate day;
         private final long startUtc;
         private final long endUtc;
+        private final long durationMillis;
         private final boolean openEnded;
         private final int chunkCount;
         private final RecordingOutcome outcome;
@@ -72,7 +74,7 @@ public final class EventTimelineGrouper {
         private final String summaryLabel;
 
         TimelineBlock(String id, BlockKind kind, LocalDate day, long startUtc, long endUtc,
-                boolean openEnded, int chunkCount, RecordingOutcome outcome,
+                long nowMillis, boolean openEnded, int chunkCount, RecordingOutcome outcome,
                 int interruptionCount, int guardRejectionCount, List<EventEntry> events,
                 ZoneId zone) {
             this.id = id;
@@ -86,8 +88,11 @@ public final class EventTimelineGrouper {
             this.interruptionCount = interruptionCount;
             this.guardRejectionCount = guardRejectionCount;
             this.events = Collections.unmodifiableList(new ArrayList<>(events));
-            this.timeRangeLabel = formatTimeRange(startUtc, endUtc, openEnded && kind == BlockKind.RECORDING, zone);
-            this.durationLabel = formatDuration(Math.max(0L, endUtc - startUtc));
+            boolean isLiveRecording = openEnded && kind == BlockKind.RECORDING;
+            long effectiveEndUtc = (isLiveRecording && nowMillis > endUtc) ? nowMillis : endUtc;
+            this.durationMillis = Math.max(0L, effectiveEndUtc - startUtc);
+            this.timeRangeLabel = formatTimeRange(startUtc, endUtc, isLiveRecording, zone);
+            this.durationLabel = formatDuration(this.durationMillis);
             this.summaryLabel = buildSummaryLabel();
         }
 
@@ -103,12 +108,12 @@ public final class EventTimelineGrouper {
                 }
                 if (chunkCount > 0) {
                     sb.append(" · ").append(chunkCount)
-                            .append(chunkCount == 1 ? " chunk" : " chunks");
+                            .append(chunkCount == 1 ? " part" : " parts");
                 }
                 sb.append(" · ").append(eventWord);
                 return sb.toString();
             }
-            return "Idle · " + timeRangeLabel + " (" + durationLabel + ") · " + eventWord;
+            return "Observed idle · " + timeRangeLabel + " (" + durationLabel + ") · " + eventWord;
         }
 
         public String id() {
@@ -132,7 +137,7 @@ public final class EventTimelineGrouper {
         }
 
         public long durationMillis() {
-            return Math.max(0L, endUtc - startUtc);
+            return durationMillis;
         }
 
         public boolean isOpenEnded() {
@@ -197,7 +202,7 @@ public final class EventTimelineGrouper {
             StringBuilder sb = new StringBuilder();
             sb.append(recordingCount).append(recordingCount == 1 ? " recording" : " recordings");
             if (totalIdleMillis > 0L) {
-                sb.append(" · ").append(formatDuration(totalIdleMillis)).append(" idle");
+                sb.append(" · ").append(formatDuration(totalIdleMillis)).append(" observed idle");
             }
             if (interruptedCount > 0) {
                 sb.append(" · ").append(interruptedCount).append(" interrupted");
@@ -270,31 +275,60 @@ public final class EventTimelineGrouper {
         }
     }
 
+    private final Clock clock;
     private final ZoneId zone;
-    private final LocalDate today;
+    private final LocalDate fixedToday;
+    private final Long fixedNowMillis;
 
     public EventTimelineGrouper() {
-        this(ZoneId.systemDefault());
+        this(Clock.systemDefaultZone());
+    }
+
+    public EventTimelineGrouper(Clock clock) {
+        this.clock = Objects.requireNonNull(clock, "clock");
+        this.zone = clock.getZone();
+        this.fixedToday = null;
+        this.fixedNowMillis = null;
     }
 
     public EventTimelineGrouper(ZoneId zone) {
-        this(zone, LocalDate.now(Objects.requireNonNull(zone, "zone")));
+        this(Clock.system(Objects.requireNonNull(zone, "zone")));
     }
 
     public EventTimelineGrouper(ZoneId zone, LocalDate today) {
+        this.clock = null;
         this.zone = Objects.requireNonNull(zone, "zone");
-        this.today = Objects.requireNonNull(today, "today");
+        this.fixedToday = Objects.requireNonNull(today, "today");
+        this.fixedNowMillis = null;
+    }
+
+    public EventTimelineGrouper(ZoneId zone, LocalDate today, long nowUtcMillis) {
+        this.clock = null;
+        this.zone = Objects.requireNonNull(zone, "zone");
+        this.fixedToday = Objects.requireNonNull(today, "today");
+        this.fixedNowMillis = nowUtcMillis;
     }
 
     /**
      * Groups {@code fileOrder} events by local calendar day (newest day first), with blocks
      * inside each day ordered newest-first.
+     *
+     * <p>Cross-midnight sessions split at the first event recorded on the new local calendar day
+     * (no synthetic midnight events are invented). Idle durations represent the observed span
+     * between recorded non-recording events within each day. Open-ended active recordings compute
+     * live duration up to {@code now} when a {@link Clock} or {@code nowUtcMillis} is supplied.
      */
     public List<DayGroup> group(List<EventEntry> fileOrder) {
         Objects.requireNonNull(fileOrder, "fileOrder");
         if (fileOrder.isEmpty()) {
             return Collections.emptyList();
         }
+
+        Instant nowInstant = clock != null ? clock.instant() : null;
+        LocalDate today = fixedToday != null ? fixedToday : nowInstant.atZone(zone).toLocalDate();
+        long nowMillis = fixedNowMillis != null
+                ? fixedNowMillis
+                : (nowInstant != null ? nowInstant.toEpochMilli() : Long.MIN_VALUE);
 
         // Stable sort by timestamp ascending so out-of-order inputs group cleanly without
         // disturbing original ordering for ties.
@@ -335,7 +369,10 @@ public final class EventTimelineGrouper {
                     Interruption kind = parseInterruption(entry.reason());
                     if (kind == Interruption.FOCUS_GAIN || kind == Interruption.CALL_ENDED) {
                         unresumedInterruption = false;
-                    } else if (kind != null) {
+                    } else {
+                        // Treat both known pause reasons and unknown future enum values
+                        // conservatively so an unrecognized interruption is not misclassified as
+                        // FINALIZED.
                         unresumedInterruption = true;
                     }
                 } else if (entry.eventType() == EventType.STATE_TRANSITION) {
@@ -396,7 +433,7 @@ public final class EventTimelineGrouper {
                 long endUtc = d.events.get(d.events.size() - 1).timestampUtc();
                 String id = d.day + ":" + d.kind.name() + ":" + startUtc + ":" + endUtc + ":" + d.events.size();
                 TimelineBlock block = new TimelineBlock(
-                        id, d.kind, d.day, startUtc, endUtc, d.openEnded,
+                        id, d.kind, d.day, startUtc, endUtc, nowMillis, d.openEnded,
                         d.chunkCount, d.outcome, d.interruptionCount, d.guardRejectionCount,
                         d.events, zone);
                 blocks.add(block);
@@ -409,7 +446,7 @@ public final class EventTimelineGrouper {
                     totalIdleMillis += block.durationMillis();
                 }
             }
-            result.add(new DayGroup(day, formatDayLabel(day), recordingCount, totalIdleMillis,
+            result.add(new DayGroup(day, formatDayLabel(day, today), recordingCount, totalIdleMillis,
                     interruptedCount, blocks));
         }
         return result;
@@ -451,7 +488,7 @@ public final class EventTimelineGrouper {
         }
     }
 
-    private String formatDayLabel(LocalDate date) {
+    private static String formatDayLabel(LocalDate date, LocalDate today) {
         if (date.equals(today)) {
             return "Today";
         }

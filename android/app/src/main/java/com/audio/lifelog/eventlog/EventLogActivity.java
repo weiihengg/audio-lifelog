@@ -21,9 +21,13 @@ import com.audio.lifelog.events.TriggerEventStore;
 import com.audio.lifelog.haptics.UiHapticFeedback;
 import com.audio.lifelog.ui.LifelogDialogs;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -68,6 +72,7 @@ public final class EventLogActivity extends Activity {
 
     private TriggerEventStore store;
     private EventLogFormatter formatter;
+    private Clock clock;
     private EventTimelineGrouper grouper;
     private EventLogExportWriter exporter;
     private TimelineAdapter adapter;
@@ -144,7 +149,7 @@ public final class EventLogActivity extends Activity {
         if (type == null) {
             return R.color.lifelog_accent_disarmed;
         }
-        String text = detail == null ? "" : detail.toUpperCase();
+        String text = detail == null ? "" : detail.toUpperCase(Locale.ROOT);
         switch (type) {
             case GUARD_REJECTION:
             case INTERRUPTION:
@@ -171,7 +176,7 @@ public final class EventLogActivity extends Activity {
         if (typeLabel == null) {
             return R.color.lifelog_accent_disarmed;
         }
-        String upper = typeLabel.toUpperCase();
+        String upper = typeLabel.toUpperCase(Locale.ROOT);
         String combined = (stateChangeLabel == null ? "" : stateChangeLabel) + " "
                 + (detailLabel == null ? "" : detailLabel);
         if (upper.contains("REJECT") || upper.contains("INTERRUPT") || upper.contains("ERROR")) {
@@ -227,8 +232,16 @@ public final class EventLogActivity extends Activity {
         }
     }
 
+    /** Package-private clock seam for deterministic midnight-rollover and live-duration tests. */
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
+
     /** Public seam: re-read through the store's bounded query and repaint the grouped timeline. */
     public void refresh() {
+        Instant now = clock != null ? clock.instant() : Instant.now();
+        ZoneId zone = clock != null ? clock.getZone() : ZoneId.systemDefault();
+        grouper = new EventTimelineGrouper(Clock.fixed(now, zone));
         snapshot = store.entries();
         dayGroups = grouper.group(snapshot);
         rebuildItems();
@@ -349,6 +362,7 @@ public final class EventLogActivity extends Activity {
             View view = convertView != null ? convertView
                     : inflater.inflate(R.layout.event_log_idle_span, parent, false);
             boolean expanded = expandedBlockIds.contains(block.id());
+            setRowText(view, R.id.idle_span_symbol, getString(R.string.event_log_idle_symbol));
             setRowText(view, R.id.idle_span_summary, block.summaryLabel());
             setRowText(view, R.id.idle_span_chevron, expanded ? "▾" : "▸");
 

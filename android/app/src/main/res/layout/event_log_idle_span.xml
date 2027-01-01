@@ -4,24 +4,24 @@
     android:id="@+id/idle_span_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginVertical="3dp"
+    android:layout_marginVertical="4dp"
     android:background="@drawable/bg_card_surface"
     android:gravity="center_vertical"
     android:minHeight="48dp"
     android:orientation="horizontal"
     android:paddingHorizontal="12dp"
-    android:paddingVertical="10dp">
+    android:paddingVertical="8dp">
 
     <TextView
         android:id="@+id/idle_span_symbol"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_marginEnd="8dp"
         android:fontFamily="monospace"
         android:importantForAccessibility="no"
-        android:paddingEnd="8dp"
-        android:text="—"
         android:textColor="@color/lifelog_ink_tertiary"
-        android:textSize="12sp" />
+        android:textSize="12sp"
+        tools:text="—" />
 
     <TextView
         android:id="@+id/idle_span_summary"
@@ -32,15 +32,15 @@
         android:fontFeatureSettings="tnum"
         android:textColor="@color/lifelog_ink_secondary"
         android:textSize="11sp"
-        tools:text="Idle · 09:15 → 11:42 (2h 27m) · 14 events" />
+        tools:text="Observed idle · 09:15 → 11:42 (2h 27m) · 14 events" />
 
     <TextView
         android:id="@+id/idle_span_chevron"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
         android:fontFamily="monospace"
         android:importantForAccessibility="no"
-        android:paddingStart="8dp"
         android:textColor="@color/lifelog_ink_tertiary"
         android:textSize="13sp"
         tools:text="▸" />

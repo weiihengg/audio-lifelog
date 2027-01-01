@@ -14,8 +14,10 @@ import com.audio.lifelog.events.Interruption;
 
 import org.junit.Test;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -204,11 +206,15 @@ public class EventTimelineGrouperTest {
 
         assertEquals(EventTimelineGrouper.BlockKind.RECORDING, groups.get(0).blocks().get(0).kind());
         assertEquals(2, groups.get(0).blocks().get(0).events().size());
+        assertEquals(utc("2026-12-31T00:15:00Z"), groups.get(0).blocks().get(0).startUtc());
+        assertEquals(utc("2026-12-31T00:30:00Z"), groups.get(0).blocks().get(0).endUtc());
         assertEquals(EventTimelineGrouper.RecordingOutcome.FINALIZED,
                 groups.get(0).blocks().get(0).outcome());
 
         assertEquals(EventTimelineGrouper.BlockKind.RECORDING, groups.get(1).blocks().get(0).kind());
         assertEquals(1, groups.get(1).blocks().get(0).events().size());
+        assertEquals(utc("2026-12-30T23:45:00Z"), groups.get(1).blocks().get(0).startUtc());
+        assertEquals(utc("2026-12-30T23:45:00Z"), groups.get(1).blocks().get(0).endUtc());
         assertEquals(3, countRawEvents(groups));
     }
 
@@ -267,15 +273,156 @@ public class EventTimelineGrouperTest {
 
         EventTimelineGrouper.DayGroup day = grouper.group(entries).get(0);
         assertTrue(day.summaryLabel(), day.summaryLabel().contains("1 recording"));
-        assertTrue(day.summaryLabel(), day.summaryLabel().contains("2h 27m idle"));
+        assertTrue(day.summaryLabel(), day.summaryLabel().contains("2h 27m observed idle"));
 
         EventTimelineGrouper.TimelineBlock rec = day.blocks().get(0);
         EventTimelineGrouper.TimelineBlock idle = day.blocks().get(1);
         assertTrue(rec.summaryLabel(), rec.summaryLabel().contains("Finalized"));
+        assertTrue(idle.summaryLabel(), idle.summaryLabel().contains("Observed idle"));
         assertTrue(idle.summaryLabel(), idle.summaryLabel().contains("09:15 → 11:42"));
         assertTrue(idle.summaryLabel(), idle.summaryLabel().contains("2h 27m"));
         assertTrue(idle.summaryLabel(), idle.summaryLabel().contains("2 events"));
         assertNotNull(rec.id());
         assertNotNull(idle.id());
+    }
+
+    @Test
+    public void recordingSummary_usesPlainEnglishPartLabel() {
+        List<EventEntry> entries = Arrays.asList(
+                transition(utc("2026-12-31T10:00:00Z"), State.IDLE, State.RECORDING),
+                chunk(utc("2026-12-31T10:30:00Z"), "ses-1 part 2"),
+                chunk(utc("2026-12-31T11:00:00Z"), "ses-1 part 3"),
+                transition(utc("2026-12-31T11:30:00Z"), State.RECORDING, State.FINALIZED)
+        );
+        EventTimelineGrouper.TimelineBlock rec = grouper.group(entries).get(0).blocks().get(0);
+        assertEquals(2, rec.chunkCount());
+        assertTrue(rec.summaryLabel(), rec.summaryLabel().contains("2 parts"));
+        assertFalse(rec.summaryLabel(), rec.summaryLabel().contains("chunk"));
+    }
+
+    @Test
+    public void clockBasedGrouper_updatesDayLabelsAcrossLocalMidnight() {
+        final Instant[] now = {Instant.parse("2026-12-31T23:59:00Z")};
+        Clock mutableClock = new Clock() {
+            @Override
+            public ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return now[0];
+            }
+        };
+        EventTimelineGrouper liveGrouper = new EventTimelineGrouper(mutableClock);
+        EventEntry lateEvent = transition(utc("2026-12-31T23:50:00Z"), State.DISARMED, State.IDLE);
+
+        List<EventTimelineGrouper.DayGroup> beforeMidnight = liveGrouper.group(
+                Collections.singletonList(lateEvent));
+        assertEquals("Today", beforeMidnight.get(0).label());
+
+        now[0] = Instant.parse("2027-01-01T00:05:00Z");
+        EventEntry newDayEvent = transition(utc("2027-01-01T00:02:00Z"), State.IDLE, State.DISARMED);
+        List<EventTimelineGrouper.DayGroup> afterMidnight = liveGrouper.group(
+                Arrays.asList(lateEvent, newDayEvent));
+        assertEquals(2, afterMidnight.size());
+        assertEquals("Today", afterMidnight.get(0).label());
+        assertEquals(LocalDate.of(2027, 1, 1), afterMidnight.get(0).date());
+        assertEquals("Yesterday", afterMidnight.get(1).label());
+        assertEquals(LocalDate.of(2026, 12, 31), afterMidnight.get(1).date());
+    }
+
+    @Test
+    public void openEndedRecording_computesLiveDurationUpToNow() {
+        List<EventEntry> entries = Arrays.asList(
+                transition(utc("2026-12-31T14:00:00Z"), State.IDLE, State.RECORDING),
+                chunk(utc("2026-12-31T14:30:00Z"), "ses-2 part 2")
+        );
+        Clock clock = Clock.fixed(Instant.parse("2026-12-31T15:15:00Z"), ZoneOffset.UTC);
+        EventTimelineGrouper liveGrouper = new EventTimelineGrouper(clock);
+
+        EventTimelineGrouper.TimelineBlock rec = liveGrouper.group(entries).get(0).blocks().get(0);
+        assertTrue(rec.isOpenEnded());
+        assertEquals(EventTimelineGrouper.RecordingOutcome.RECORDING_NOW, rec.outcome());
+        assertEquals("14:00 → now", rec.timeRangeLabel());
+        assertEquals(75 * 60_000L, rec.durationMillis());
+        assertEquals("1h 15m", rec.durationLabel());
+        assertEquals(utc("2026-12-31T14:30:00Z"), rec.endUtc());
+    }
+
+    @Test
+    public void observedIdleBounds_excludeUnobservedTimeBeforeFirstAndAfterLastEvent() {
+        List<EventEntry> entries = Arrays.asList(
+                guard(utc("2026-12-31T09:00:00Z"), GuardReason.LUX_TOO_LOW, null),
+                guard(utc("2026-12-31T09:20:00Z"), GuardReason.LUX_TOO_LOW, null)
+        );
+        Clock clock = Clock.fixed(Instant.parse("2026-12-31T18:00:00Z"), ZoneOffset.UTC);
+        EventTimelineGrouper.DayGroup day = new EventTimelineGrouper(clock).group(entries).get(0);
+
+        assertEquals(20 * 60_000L, day.totalIdleMillis());
+        assertTrue(day.summaryLabel(), day.summaryLabel().contains("20m observed idle"));
+    }
+
+    @Test
+    public void dstTransitionAndNonUtcTimezone_groupByLocalCalendarDay() {
+        ZoneId ny = ZoneId.of("America/New_York");
+        Clock clock = Clock.fixed(Instant.parse("2026-11-01T15:00:00Z"), ny);
+        EventTimelineGrouper nyGrouper = new EventTimelineGrouper(clock);
+
+        // 2026-11-01T02:00:00Z is 2026-10-31 22:00 EDT (previous local day).
+        // 2026-11-01T05:30:00Z (01:30 EDT) and 2026-11-01T06:30:00Z (01:30 EST after fallback)
+        // are both on 2026-11-01 in America/New_York, separated by 1 real hour.
+        List<EventEntry> entries = Arrays.asList(
+                guard(utc("2026-11-01T02:00:00Z"), GuardReason.LUX_TOO_LOW, "late-edt"),
+                guard(utc("2026-11-01T05:30:00Z"), GuardReason.LUX_TOO_LOW, "before-fallback"),
+                guard(utc("2026-11-01T06:30:00Z"), GuardReason.LUX_TOO_LOW, "after-fallback")
+        );
+
+        List<EventTimelineGrouper.DayGroup> groups = nyGrouper.group(entries);
+        assertEquals(2, groups.size());
+        assertEquals(LocalDate.of(2026, 11, 1), groups.get(0).date());
+        assertEquals("Today", groups.get(0).label());
+        assertEquals(60 * 60_000L, groups.get(0).totalIdleMillis());
+        assertEquals(LocalDate.of(2026, 10, 31), groups.get(1).date());
+        assertEquals("Yesterday", groups.get(1).label());
+    }
+
+    @Test
+    public void zeroDurationBlock_formatsLessThanOneMinuteAndSingleTimestamp() {
+        EventEntry single = transition(utc("2026-12-31T10:00:00Z"), State.DISARMED, State.IDLE);
+        EventTimelineGrouper.TimelineBlock block = grouper.group(
+                Collections.singletonList(single)).get(0).blocks().get(0);
+
+        assertEquals(0L, block.durationMillis());
+        assertEquals("< 1m", block.durationLabel());
+        assertEquals("10:00", block.timeRangeLabel());
+    }
+
+    @Test
+    public void formatDuration_boundaries() {
+        assertEquals("< 1m", EventTimelineGrouper.formatDuration(0L));
+        assertEquals("< 1m", EventTimelineGrouper.formatDuration(59_999L));
+        assertEquals("1m", EventTimelineGrouper.formatDuration(60_000L));
+        assertEquals("59m", EventTimelineGrouper.formatDuration(3_599_999L));
+        assertEquals("1h", EventTimelineGrouper.formatDuration(3_600_000L));
+        assertEquals("1h 1m", EventTimelineGrouper.formatDuration(3_660_000L));
+        assertEquals("1h 30m", EventTimelineGrouper.formatDuration(5_400_000L));
+    }
+
+    @Test
+    public void unknownInterruptionReason_conservativelyMarksInterrupted() {
+        List<EventEntry> entries = Arrays.asList(
+                transition(utc("2026-12-31T10:00:00Z"), State.IDLE, State.RECORDING),
+                new EventEntry(utc("2026-12-31T10:05:00Z"), EventType.INTERRUPTION,
+                        null, null, "FUTURE_THERMAL_THROTTLE", null, null),
+                transition(utc("2026-12-31T10:06:00Z"), State.RECORDING, State.FINALIZED)
+        );
+        EventTimelineGrouper.TimelineBlock rec = grouper.group(entries).get(0).blocks().get(0);
+        assertEquals(EventTimelineGrouper.RecordingOutcome.INTERRUPTED, rec.outcome());
     }
 }

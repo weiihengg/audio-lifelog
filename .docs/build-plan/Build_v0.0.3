@@ -138,3 +138,12 @@ Version `0.0.3` delivers a **Field-Testable All-Day Recording MVP & Self-Updatin
 - Target SDK remains Android 14 (API 34), Minimum SDK Android 12 (API 31).
 - Permissions remain strictly just-in-time: `RECORD_AUDIO`, `POST_NOTIFICATIONS`, and Battery Optimization Exemption in onboarding; `ACTIVITY_RECOGNITION` (Transit Guard), `ACCESS_FINE_LOCATION` (Wi-Fi Whitelist), and `REQUEST_INSTALL_PACKAGES` (Self-Updater) requested only when the user enables/uses those features.
 - Signing keystore for CI must remain consistent across all `v0.0.3+` releases so in-place updates succeed without uninstalling.
+
+---
+
+## Post-Release Refinement: Event Log Timeline Grouping (#133 / PR #136)
+
+- Added pure-Java read model `EventTimelineGrouper` transforming `TriggerEventStore.entries()` into day-grouped timelines (`Today`, `Yesterday`, formatted local date) without mutating the store, dropping events, or changing the JSONL/export format.
+- Separates collapsible **Recording** blocks (`RECORDING_NOW` live duration computed to `Clock.instant()`, `FINALIZED`, `INTERRUPTED`, plain-English `part`/`parts` count, conservative handling of unknown `INTERRUPTION` reasons) from compact muted **Observed idle** spans (explicitly bounded between recorded non-recording events within each day; cross-midnight sessions split at the first event on the new local calendar day).
+- `EventLogActivity` refreshes `Clock`/`ZoneId` on every `refresh()` / `onResume()` to avoid stale `"Today"` labels after local midnight, binds `idle_span_symbol` from `strings.xml`, uses `Locale.ROOT` for pip-color matching, and aligns the three row layouts to the 4dp spacing scale.
+- Tracked in [UI_QA_CHECKLIST.md](../standards/UI_QA_CHECKLIST.md) (`UX-FLO-10`, `UX-HW-04`), [INTENT_UI_UX.md](intents/INTENT_UI_UX.md) §5.4, and `.agents/qa_logs/136_qa_20270101.md`.

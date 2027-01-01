@@ -6,7 +6,7 @@
     style="@style/Widget.Lifelog.Card"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginVertical="5dp"
+    android:layout_marginVertical="4dp"
     android:minHeight="48dp"
     app:cardBackgroundColor="@color/lifelog_canvas"
     app:cardCornerRadius="12dp"
@@ -34,7 +34,7 @@
             android:gravity="center_vertical"
             android:orientation="vertical"
             android:paddingHorizontal="12dp"
-            android:paddingVertical="10dp">
+            android:paddingVertical="12dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -46,9 +46,9 @@
                     android:id="@+id/recording_status_symbol"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
                     android:fontFamily="monospace"
                     android:importantForAccessibility="no"
-                    android:paddingEnd="6dp"
                     android:textColor="@color/lifelog_accent_synced"
                     android:textSize="13sp"
                     android:textStyle="bold"
@@ -68,9 +68,9 @@
                     android:id="@+id/recording_duration"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
                     android:fontFamily="monospace"
                     android:fontFeatureSettings="tnum"
-                    android:paddingEnd="8dp"
                     android:textColor="@color/lifelog_ink_primary"
                     android:textSize="12sp"
                     tools:text="42m" />
@@ -96,9 +96,9 @@
                     android:id="@+id/recording_time_range"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="12dp"
                     android:fontFamily="monospace"
                     android:fontFeatureSettings="tnum"
-                    android:paddingEnd="10dp"
                     android:textColor="@color/lifelog_ink_secondary"
                     android:textSize="11sp"
                     tools:text="10:00 → 10:42" />
@@ -113,7 +113,7 @@
                     android:maxLines="1"
                     android:textColor="@color/lifelog_ink_secondary"
                     android:textSize="11sp"
-                    tools:text="Finalized · 1 chunk · 3 events" />
+                    tools:text="Finalized · 1 part · 3 events" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>
