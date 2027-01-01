@@ -1,6 +1,12 @@
 import QRCode from "qrcode";
-import { AI_PRESETS, WHISPER_PROFILES, detectPresetId } from "../core/copy.js";
+import { AI_PRESETS, detectPresetId } from "../core/copy.js";
 import { ipc } from "../core/ipc.js";
+import {
+  accuracyBarMeta,
+  cardActionState,
+  formatModelBytes,
+  formatProgressSummary,
+} from "../core/model_catalog.js";
 import { extractOrigin, formatProbeStatus } from "../llm_ui.js";
 import {
   isTactileSoundEnabled,
@@ -29,6 +35,9 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
   let memProbeMsg = "";
   let memProbeTone = "";
   let discoveredModels = [];
+  let modelMsg = "";
+  let modelTone = "";
+  let deleteArmedId = null;
 
   const header = document.createElement("div");
   header.className = "sheet-header";
@@ -228,27 +237,274 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
   }
 
   function renderTranscriptionTab(state) {
-    const qRow = document.createElement("div");
-    qRow.className = "setting-row";
-    const qLbl = document.createElement("label");
-    qLbl.className = "setting-label";
-    qLbl.setAttribute("for", "settings-whisper-select");
-    qLbl.textContent = "Accuracy";
-    const qSel = document.createElement("select");
-    qSel.id = "settings-whisper-select";
-    qSel.className = "select";
-    for (const p of WHISPER_PROFILES) {
-      const opt = document.createElement("option");
-      opt.value = p.value;
-      opt.textContent = p.label;
-      if (p.value === state.whisperModel) opt.selected = true;
-      qSel.appendChild(opt);
+    const catalog = state.modelCatalog;
+    const models = catalog?.models ?? [];
+    const activeDownloadId = catalog?.active_download_model_id ?? null;
+
+    const introRow = document.createElement("div");
+    introRow.className = "setting-row";
+    const heading = document.createElement("span");
+    heading.className = "setting-label";
+    heading.textContent = "Local transcription models";
+    const introHint = document.createElement("p");
+    introHint.className = "setting-hint";
+    introHint.textContent =
+      "Models run offline on this computer and are never downloaded automatically. Accuracy bars show English LibriSpeech test-clean scores (100% − WER).";
+    introRow.append(heading, introHint);
+
+    if (catalog?.selection?.migration_note) {
+      const note = document.createElement("p");
+      note.className = catalog.selection.needs_reselect ? "feedback-warn" : "setting-hint";
+      note.textContent = catalog.selection.migration_note;
+      introRow.appendChild(note);
     }
-    qSel.addEventListener("change", () => store.setState({ whisperModel: qSel.value }));
-    const qHint = document.createElement("p");
-    qHint.className = "setting-hint";
-    qHint.textContent = "Runs completely offline on this computer using Whisper.";
-    qRow.append(qLbl, qSel, qHint);
+
+    const feedback = document.createElement("p");
+    feedback.className =
+      modelTone === "ok" ? "feedback-ok" : modelTone === "err" ? "feedback-err" : "setting-hint";
+    feedback.setAttribute("role", "status");
+    feedback.setAttribute("aria-live", "polite");
+    feedback.textContent = modelMsg;
+
+    const listEl = document.createElement("div");
+    listEl.className = "model-catalog-list";
+
+    if (!models.length) {
+      const empty = document.createElement("p");
+      empty.className = "setting-hint";
+      empty.textContent = "Loading local model catalog…";
+      listEl.appendChild(empty);
+    }
+
+    const refreshModels = async () => {
+      try {
+        const next = await ipc.listTranscriptionModels();
+        store.setState({
+          modelCatalog: next,
+          whisperModel: next?.selection?.selected_model_id ?? null,
+        });
+      } catch (err) {
+        modelMsg = String(err);
+        modelTone = "err";
+      }
+      render();
+    };
+
+    for (const entry of models) {
+      const spec = entry.spec;
+      const action = cardActionState(entry, activeDownloadId);
+      const acc = accuracyBarMeta(spec);
+
+      const card = document.createElement("article");
+      card.className = entry.is_selected ? "model-card is-selected" : "model-card";
+      card.dataset.modelId = spec.id;
+
+      const top = document.createElement("div");
+      top.className = "model-card-header";
+      const titleGroup = document.createElement("div");
+      titleGroup.className = "model-card-titles";
+      const name = document.createElement("h3");
+      name.className = "model-card-name";
+      name.textContent = spec.display_name;
+      const family = document.createElement("span");
+      family.className = "model-card-family";
+      family.textContent = spec.family_label;
+      titleGroup.append(name, family);
+
+      const badges = document.createElement("div");
+      badges.className = "model-card-badges";
+      const addBadge = (text, cls = "model-badge") => {
+        const b = document.createElement("span");
+        b.className = cls;
+        b.textContent = text;
+        badges.appendChild(b);
+      };
+      if (entry.is_selected) addBadge("Active", "model-badge is-active");
+      if (spec.is_default) addBadge("Default multilingual");
+      if (entry.is_recommended) addBadge("Recommended for this laptop");
+      if (!spec.is_default && spec.highlight_tag) addBadge(spec.highlight_tag);
+      addBadge(action.statusLabel, entry.state === "failed" ? "model-badge is-err" : "model-badge");
+      top.append(titleGroup, badges);
+
+      const meta = document.createElement("p");
+      meta.className = "model-card-meta tabular";
+      meta.textContent = `${formatModelBytes(spec.total_bytes)} download · ${spec.working_memory_label} memory · ${spec.license}`;
+
+      const recReason = entry.recommendation_reason ? document.createElement("p") : null;
+      if (recReason) {
+        recReason.className = "model-card-note";
+        recReason.textContent = `Recommendation: ${entry.recommendation_reason}.`;
+      }
+
+      const accWrap = document.createElement("div");
+      accWrap.className = "model-accuracy";
+      const accHeader = document.createElement("div");
+      accHeader.className = "model-accuracy-header tabular";
+      const accLbl = document.createElement("span");
+      accLbl.textContent = "Word accuracy on LibriSpeech clean (100% − WER)";
+      const accVal = document.createElement("span");
+      accVal.textContent = `${acc.acc.toFixed(2)}% (WER ${acc.wer.toFixed(2)}%)`;
+      accHeader.append(accLbl, accVal);
+
+      const meter = document.createElement("div");
+      meter.className = "model-bar-track";
+      meter.setAttribute("role", "meter");
+      meter.setAttribute("aria-label", `${spec.display_name} word accuracy on LibriSpeech clean`);
+      meter.setAttribute("aria-valuemin", "0");
+      meter.setAttribute("aria-valuemax", "100");
+      meter.setAttribute("aria-valuenow", acc.acc.toFixed(2));
+      meter.setAttribute("aria-valuetext", acc.label);
+      const fill = document.createElement("div");
+      fill.className = "model-bar-fill";
+      fill.style.width = `${acc.widthPercent}%`;
+      meter.appendChild(fill);
+
+      const accNote = document.createElement("p");
+      accNote.className = "model-card-note";
+      accNote.textContent = acc.caveat
+        ? `${acc.caption}. ${acc.caveat}`
+        : `${acc.caption}.`;
+      accWrap.append(accHeader, meter, accNote);
+
+      const attrNote = document.createElement("p");
+      attrNote.className = "model-card-note";
+      attrNote.textContent = spec.attribution;
+
+      card.append(top, meta);
+      if (recReason) card.appendChild(recReason);
+      card.append(accWrap, attrNote);
+
+      if (action.showProgress) {
+        const progWrap = document.createElement("div");
+        progWrap.className = "model-progress";
+        const track = document.createElement("div");
+        track.className = "model-bar-track";
+        track.setAttribute("role", "progressbar");
+        track.setAttribute("aria-label", `${spec.display_name} download progress`);
+        track.setAttribute("aria-valuemin", "0");
+        track.setAttribute("aria-valuemax", "100");
+        track.setAttribute("aria-valuenow", String(entry.percent ?? 0));
+        const pFill = document.createElement("div");
+        pFill.className = "model-bar-fill is-progress";
+        pFill.style.width = `${Math.max(0, Math.min(100, entry.percent ?? 0))}%`;
+        track.appendChild(pFill);
+        const progText = document.createElement("p");
+        progText.className = "model-card-note tabular";
+        progText.textContent = formatProgressSummary(entry);
+        progWrap.append(track, progText);
+        card.appendChild(progWrap);
+      }
+
+      if (entry.error_message) {
+        const errP = document.createElement("p");
+        errP.className = "feedback-err";
+        errP.style.margin = "0";
+        errP.textContent = entry.error_message;
+        card.appendChild(errP);
+      }
+
+      const actionsRow = document.createElement("div");
+      actionsRow.className = "btn-row";
+      if (action.primaryLabel) {
+        const primaryBtn = document.createElement("button");
+        primaryBtn.type = "button";
+        primaryBtn.className =
+          action.primaryAction === "download" || action.primaryAction === "select"
+            ? "btn primary"
+            : "btn";
+        primaryBtn.textContent = action.primaryLabel;
+        primaryBtn.disabled = action.primaryDisabled;
+        if (action.disabledReason) primaryBtn.title = action.disabledReason;
+        primaryBtn.addEventListener("click", async () => {
+          modelMsg = "";
+          try {
+            if (action.primaryAction === "download") {
+              modelMsg = `Starting download for ${spec.display_name}…`;
+              modelTone = "";
+              playClick();
+              const updated = await ipc.downloadTranscriptionModel(spec.id);
+              store.setState({ modelCatalog: updated });
+              modelMsg = `${spec.display_name} downloaded and verified.`;
+              modelTone = "ok";
+              playLockIn();
+              render();
+            } else if (action.primaryAction === "cancel") {
+              await ipc.cancelTranscriptionModelDownload(spec.id);
+              modelMsg = `Cancelled ${spec.display_name} download.`;
+              modelTone = "";
+              await refreshModels();
+            } else if (action.primaryAction === "select") {
+              await ipc.selectTranscriptionModel(spec.id);
+              modelMsg = `${spec.display_name} is now active for future transcriptions.`;
+              modelTone = "ok";
+              playClick();
+              await refreshModels();
+            }
+          } catch (err) {
+            modelMsg = String(err);
+            modelTone = "err";
+            playErrorDetent();
+            await refreshModels();
+          }
+        });
+        actionsRow.appendChild(primaryBtn);
+      }
+
+      if (action.showDelete) {
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn";
+        delBtn.textContent = deleteArmedId === spec.id ? "Confirm Delete?" : "Delete";
+        delBtn.addEventListener("click", async () => {
+          if (deleteArmedId !== spec.id) {
+            deleteArmedId = spec.id;
+            render();
+            return;
+          }
+          deleteArmedId = null;
+          try {
+            const updated = await ipc.deleteTranscriptionModel(spec.id);
+            store.setState({
+              modelCatalog: updated,
+              whisperModel: updated?.selection?.selected_model_id ?? null,
+            });
+            modelMsg = `Deleted ${spec.display_name}.`;
+            modelTone = "ok";
+            render();
+          } catch (err) {
+            modelMsg = String(err);
+            modelTone = "err";
+            playErrorDetent();
+            render();
+          }
+        });
+        actionsRow.appendChild(delBtn);
+      }
+
+      if (action.disabledReason) {
+        const hint = document.createElement("span");
+        hint.className = "model-card-note";
+        hint.textContent = action.disabledReason;
+        actionsRow.appendChild(hint);
+      }
+
+      card.appendChild(actionsRow);
+      listEl.appendChild(card);
+    }
+
+    const engineNote = catalog?.engine_status?.note
+      ? (() => {
+          const d = document.createElement("details");
+          d.className = "details-block";
+          const s = document.createElement("summary");
+          s.textContent = "Engine runtime & update strategy";
+          const p = document.createElement("p");
+          p.className = "setting-hint";
+          p.textContent = `${catalog.engine_status.note} ${catalog.engine_status.update_strategy}`;
+          d.append(s, p);
+          return d;
+        })()
+      : null;
 
     const fRow = document.createElement("div");
     fRow.className = "setting-row";
@@ -287,7 +543,10 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     fBtns.append(changeBtn, openBtn);
     fRow.append(fLbl, fPath, fBtns);
 
-    body.replaceChildren(qRow, fRow);
+    const children = [introRow, feedback, listEl];
+    if (engineNote) children.push(engineNote);
+    children.push(fRow);
+    body.replaceChildren(...children);
   }
 
   function renderAiTab(state) {
@@ -864,6 +1123,15 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     else if (activeTab === "memory") renderMemoryTab(state);
     else renderUpdatesTab(state);
   }
+
+  let lastRenderedCatalog = store.getState().modelCatalog;
+  store.subscribe((next) => {
+    if (next.modelCatalog === lastRenderedCatalog) return;
+    lastRenderedCatalog = next.modelCatalog;
+    if (dialog.open && activeTab === "transcription") {
+      renderTranscriptionTab(next);
+    }
+  });
 
   return {
     open(tab = "phone") {

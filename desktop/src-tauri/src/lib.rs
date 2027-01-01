@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use workstation_core::hindsight::{
     hindsight_url_origin, load_hindsight_config, probe_hindsight_endpoint, retain_session_memory,
     save_hindsight_config, validate_and_normalize_hindsight_url, validate_bank_id, HindsightConfig,
@@ -13,6 +13,10 @@ use workstation_core::hindsight::{
 use workstation_core::llm::{
     extract_summary_to_txt, load_llm_config, probe_llm_endpoint, save_llm_config, url_origin,
     validate_and_normalize_base_url, LlmConfig, LlmProbeResult,
+};
+use workstation_core::models::{
+    default_models_dir, ModelCatalogSnapshot, ModelManager, ModelProgressEvent, ModelProgressSink,
+    ModelSelectionState,
 };
 use workstation_core::network::{detect_addresses, NetworkAddress};
 use workstation_core::processor::{
@@ -33,11 +37,23 @@ use workstation_core::updater::{
 
 const ALLOWED_EXTERNAL_PREFIX: &str = "https://github.com/weiihengg/audio-lifelog";
 const MAX_INSPECTOR_TEXT_BYTES: usize = 512 * 1024;
+const MODEL_PROGRESS_EVENT: &str = "transcription-model-progress";
+
+struct TauriModelProgressSink {
+    app: AppHandle,
+}
+
+impl ModelProgressSink for TauriModelProgressSink {
+    fn emit(&self, event: ModelProgressEvent) {
+        let _ = self.app.emit(MODEL_PROGRESS_EVENT, event);
+    }
+}
 
 pub struct AppState {
     pub receiver: Arc<ReceiverState>,
     pub receiver_error: Arc<RwLock<Option<String>>>,
     pub active_jobs: Arc<Mutex<HashSet<String>>>,
+    pub model_manager: Arc<ModelManager>,
     pub config_dir: PathBuf,
     pub port: u16,
     pub cert_sha256: String,
@@ -668,6 +684,46 @@ fn reveal_in_finder(
 }
 
 #[tauri::command]
+fn list_transcription_models(state: State<'_, AppState>) -> Result<ModelCatalogSnapshot, String> {
+    state.model_manager.list_models()
+}
+
+#[tauri::command]
+fn select_transcription_model(
+    model_id: String,
+    state: State<'_, AppState>,
+) -> Result<ModelSelectionState, String> {
+    state.model_manager.select_model(&model_id)
+}
+
+#[tauri::command]
+async fn download_transcription_model(
+    app: AppHandle,
+    model_id: String,
+    state: State<'_, AppState>,
+) -> Result<ModelCatalogSnapshot, String> {
+    let sink: Arc<dyn ModelProgressSink> = Arc::new(TauriModelProgressSink { app });
+    state.model_manager.download_model(&model_id, sink).await?;
+    state.model_manager.list_models()
+}
+
+#[tauri::command]
+fn cancel_transcription_model_download(
+    model_id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.model_manager.cancel_download(&model_id)
+}
+
+#[tauri::command]
+fn delete_transcription_model(
+    model_id: String,
+    state: State<'_, AppState>,
+) -> Result<ModelCatalogSnapshot, String> {
+    state.model_manager.delete_model(&model_id)
+}
+
+#[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
     let allowed = trimmed == ALLOWED_EXTERNAL_PREFIX
@@ -784,6 +840,20 @@ pub fn run() {
     let receiver = Arc::new(ReceiverState::new(root, token));
     let receiver_error: Arc<RwLock<Option<String>>> = Arc::new(RwLock::new(None));
     let active_jobs: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let app_data_dir = dirs::data_local_dir()
+        .unwrap_or_else(|| config_dir.clone())
+        .join("audio-lifelog-workstation");
+    let models_dir = default_models_dir(&app_data_dir);
+    let model_manager = match ModelManager::new(models_dir, config_dir.clone()) {
+        Ok(mgr) => {
+            mgr.cleanup_stale_temp_dirs();
+            Arc::new(mgr)
+        }
+        Err(err) => {
+            eprintln!("Fatal: failed to initialize transcription model manager: {err}");
+            std::process::exit(1);
+        }
+    };
 
     let server_state = receiver.clone();
     let server_error_slot = receiver_error.clone();
@@ -815,6 +885,7 @@ pub fn run() {
             receiver,
             receiver_error,
             active_jobs,
+            model_manager,
             config_dir,
             port: DEFAULT_PORT,
             cert_sha256,
@@ -851,6 +922,11 @@ pub fn run() {
             reveal_in_finder,
             open_external_url,
             install_desktop_update,
+            list_transcription_models,
+            select_transcription_model,
+            download_transcription_model,
+            cancel_transcription_model_download,
+            delete_transcription_model,
         ])
         .run(tauri::generate_context!())
     {

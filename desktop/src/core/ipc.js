@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
 /** Thin boundary around Tauri IPC so views never import Tauri internals directly. */
@@ -43,4 +44,15 @@ export const ipc = {
   openExternalUrl: (url) => invoke("open_external_url", { url }),
   installDesktopUpdate: ({ downloadUrl, assetName = null, channel = "stable", expectedSha256 = null }) =>
     invoke("install_desktop_update", { downloadUrl, assetName, channel, expectedSha256 }),
+  listTranscriptionModels: () => invoke("list_transcription_models"),
+  selectTranscriptionModel: (modelId) =>
+    invoke("select_transcription_model", { modelId }),
+  downloadTranscriptionModel: (modelId) =>
+    invoke("download_transcription_model", { modelId }),
+  cancelTranscriptionModelDownload: (modelId) =>
+    invoke("cancel_transcription_model_download", { modelId }),
+  deleteTranscriptionModel: (modelId) =>
+    invoke("delete_transcription_model", { modelId }),
+  onTranscriptionModelProgress: (handler) =>
+    listen("transcription-model-progress", (event) => handler(event.payload)),
 };

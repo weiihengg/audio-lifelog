@@ -42,7 +42,8 @@ export function createStore({ storage = defaultStorage(), ...initial } = {}) {
     sessions: [],
     llmConfig: null,
     hindsightConfig: null,
-    whisperModel: "base",
+    modelCatalog: null,
+    whisperModel: "whisper-large-v3-q5_0",
     updateChannel: readStoredUpdateChannel(storage),
     globalError: "",
     inFlight: new Map(), // sessionId -> "transcribing" | "summarizing" | "indexing"

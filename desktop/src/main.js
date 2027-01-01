@@ -1,4 +1,5 @@
 import { ipc } from "./core/ipc.js";
+import { applyProgressEvent } from "./core/model_catalog.js";
 import { createStore, selectActiveSession, selectVisibleSessions } from "./core/store.js";
 import { mountInspector } from "./views/inspector.js";
 import { mountSessionList } from "./views/session_list.js";
@@ -11,10 +12,11 @@ let lastReceiverError = "";
 
 async function refreshAll() {
   try {
-    const [status, llmConfig, hindsightConfig, sessions] = await Promise.all([
+    const [status, llmConfig, hindsightConfig, modelCatalog, sessions] = await Promise.all([
       ipc.getStatus(),
       ipc.getLlmConfig(),
       ipc.getHindsightConfig().catch(() => null),
+      ipc.listTranscriptionModels().catch(() => null),
       ipc.getSessions(),
     ]);
     lastReceiverError = status?.receiver_error || "";
@@ -22,6 +24,8 @@ async function refreshAll() {
       status,
       llmConfig,
       hindsightConfig,
+      modelCatalog,
+      whisperModel: modelCatalog?.selection?.selected_model_id ?? store.getState().whisperModel,
       sessions,
       globalError: lastReceiverError,
     });
@@ -166,6 +170,12 @@ document.addEventListener("keydown", (e) => {
     store.setState({ selectedId: list[nextIdx].session_id });
   }
 });
+
+ipc.onTranscriptionModelProgress((event) => {
+  const current = store.getState().modelCatalog;
+  if (!current) return;
+  store.setState({ modelCatalog: applyProgressEvent(current, event) });
+}).catch(() => {});
 
 refreshAll();
 setInterval(refreshSessionsOnly, 3000);

@@ -725,7 +725,126 @@
   margin: 0;
 }
 
+/* Local transcription model catalog (Settings → Transcription) */
+.model-catalog-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.model-card {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  padding: var(--s-3) var(--s-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.model-card.is-selected {
+  border-color: var(--ink);
+  background: var(--canvas);
+}
+
+.model-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+
+.model-card-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.model-card-name {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.model-card-family {
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.model-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.model-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--canvas);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.model-badge.is-active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--canvas);
+}
+
+.model-badge.is-err {
+  border-color: var(--live);
+  color: var(--live);
+  background: var(--live-bg);
+}
+
+.model-card-meta,
+.model-card-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.model-accuracy,
+.model-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.model-accuracy-header {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-2);
+  font-size: 11.5px;
+  color: var(--ink-2);
+  flex-wrap: wrap;
+}
+
+.model-bar-track {
+  width: 100%;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--line);
+  overflow: hidden;
+}
+
+.model-bar-fill {
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--ink);
+  transition: width 0.18s ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .model-bar-fill {
+    transition: none;
+  }
   .audio-deck.is-playing .waveform-playhead {
     animation: none;
   }
