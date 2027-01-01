@@ -538,20 +538,27 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
         if (seq !== updateCheckSeq) return;
         updateMsg = res.message;
         updateTone = res.status === "error" ? "err" : "ok";
-        pendingUpdate =
-          res.status === "update-available" && res.downloadUrl
-            ? {
-                downloadUrl: res.downloadUrl,
-                assetName: res.assetName,
-                expectedSha256: res.expectedSha256 ?? null,
-                releaseUrl: res.releaseUrl ?? null,
-                latestVersion: res.latestVersion,
-              }
-            : null;
-        if (res.status === "update-available" && !res.downloadUrl && res.releaseUrl) {
+        if (res.status === "update-available" && res.downloadUrl && !res.expectedSha256) {
+          pendingUpdate = null;
           updateTone = "err";
-          updateMsg = `No installer found for this OS in ${res.latestVersion}.`;
-          updateFailedFallbackUrl = res.releaseUrl;
+          updateMsg = `Automatic update blocked for ${res.latestVersion}: missing required SHA-256 checksum.`;
+          updateFailedFallbackUrl = res.releaseUrl ?? null;
+        } else {
+          pendingUpdate =
+            res.status === "update-available" && res.downloadUrl
+              ? {
+                  downloadUrl: res.downloadUrl,
+                  assetName: res.assetName,
+                  expectedSha256: res.expectedSha256,
+                  releaseUrl: res.releaseUrl ?? null,
+                  latestVersion: res.latestVersion,
+                }
+              : null;
+          if (res.status === "update-available" && !res.downloadUrl && res.releaseUrl) {
+            updateTone = "err";
+            updateMsg = `No installer found for this OS in ${res.latestVersion}.`;
+            updateFailedFallbackUrl = res.releaseUrl;
+          }
         }
       } finally {
         if (seq === updateCheckSeq) {
@@ -584,6 +591,14 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
           });
           updateTone = "ok";
           updateMsg = res?.message || "Restarting to finish update…";
+          setTimeout(() => {
+            if (!installingUpdate) return;
+            installingUpdate = false;
+            updateTone = "err";
+            updateMsg = "The app did not restart automatically. Try again or open the release page.";
+            updateFailedFallbackUrl = target.releaseUrl ?? null;
+            render();
+          }, 5000);
         } catch (err) {
           installingUpdate = false;
           updateTone = "err";

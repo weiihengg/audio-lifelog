@@ -38,17 +38,31 @@ macOS `.dmg` and Windows `.exe` installers. That created three problems:
      Stable, `audio-lifelog@beta.rb` for Beta) and reference each GitHub Release's
      `.dmg` with its verified SHA-256 checksum.
    - Desktop UI provides a Stable / Beta channel switcher and an **Update & Restart**
-     button that performs an **in-place self-update** (never opening a browser `.dmg`
-     download as the primary update action, and never asking users to manually drag
-     to `/Applications` or run `xattr`). After downloading and verifying the release
-     asset into a temp staging directory, a **detached helper** waits for the running
-     PID to exit before replacing the app and relaunching:
-     - **macOS (Homebrew-managed, same channel):** runs `/opt/homebrew/bin/brew upgrade --cask <cask>` and relaunches (`open -n`).
-     - **macOS (direct install or channel switch):** silently mounts the `.dmg` (`hdiutil attach -nobrowse -readonly`), atomically swaps the `.app` bundle with backup rollback, runs `/usr/bin/xattr -cr` automatically, detaches/cleans up, and relaunches (`open -n`).
-     - **Windows:** runs the NSIS installer silently (`/S`), cleans up, and relaunches.
+     button that performs a **verified in-place self-update** — **never** a fresh
+     reinstall (all existing user state, settings, pairings, and recordings are retained
+     on both macOS and Windows), never opening a browser `.dmg` download as the primary
+     update action, and never asking users to manually drag to `/Applications` or run
+     `xattr`.
+   - Security is **fail-closed**: the updater requires an official GitHub Releases HTTPS
+     URL (rejecting traversal and percent/double-encoding such as `%25`), restricts
+     redirects to GitHub asset hosts, streams the installer directly to a private temp
+     staging directory (512 MiB cap), and **requires a valid SHA-256 checksum**
+     (`asset.digest`). Missing or mismatched checksums abort the update and clean up
+     staged files immediately.
+   - After verification, a **detached helper** waits for the running PID to exit before
+     replacing the app in place and relaunching:
+     - **macOS:** always uses the direct verified `.dmg` atomic `.app` swap today
+       (silently mounts with `hdiutil attach -nobrowse -readonly`, swaps the `.app`
+       bundle with backup rollback, runs `/usr/bin/xattr -cr` automatically,
+       detaches/cleans up, and relaunches via `open -n`). Automated Homebrew cask
+       upgrades are deferred until `release.yml` keeps `Casks/` automatically in sync.
+     - **Windows:** runs the NSIS installer silently (`/S`, interactive fallback on
+       non-zero exit) to upgrade in place while preserving user data/settings, cleans up,
+       and relaunches.
      - **Linux:** atomically replaces `$APPIMAGE`, cleans up, and relaunches.
-     - A manual **Open release page** link is shown **only** as a secondary recovery
-       control if the automatic update fails or no OS asset is published.
+   - A manual **Open release page** link is shown **only** as a secondary recovery
+     control if the automatic update fails, the release is missing a required SHA-256
+     checksum, or no OS asset is published.
 3. **Lightweight `verify_audio.py` packaging (no embedded runtime).**
    - Only `backend/verify_audio.py` is bundled via `tauri.conf.json`
      `bundle.resources` and resolved through `app.path().resource_dir()`.

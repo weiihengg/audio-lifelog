@@ -79,6 +79,7 @@ pub fn validate_download_url(url: &str, allowed_exts: &[&str]) -> Result<String,
         || rest.contains('\r')
         || rest.contains(' ')
         || rest.contains('\t')
+        || rest_lower.contains("%25")
         || rest_lower.contains("%2e")
         || rest_lower.contains("%2f")
         || rest_lower.contains("%3f")
@@ -224,16 +225,18 @@ pub fn build_updater_http_client() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("Failed to initialize update HTTP client: {e}"))
 }
 
-/// Download an installer to `dest_path` using `client`, streaming chunks to enforce
-/// `MAX_INSTALLER_BYTES` before exceeding memory limits, and verifying optional SHA-256
-/// before persisting. Removes `dest_path` if writing fails.
+/// Download an installer to `dest_path` using `client`, streaming chunks directly to disk
+/// while hashing incrementally with SHA-256 and enforcing `MAX_INSTALLER_BYTES`.
+/// Fails closed if `expected_sha256` is missing or invalid. Removes `dest_path` on any error.
 pub async fn download_to_path(
     client: &reqwest::Client,
     url: &str,
     dest_path: &Path,
     expected_sha256: Option<&str>,
 ) -> Result<u64, String> {
-    let expected = normalize_sha256(expected_sha256)?;
+    let expected = normalize_sha256(expected_sha256)?.ok_or_else(|| {
+        "Update refused: release metadata is missing a required SHA-256 checksum".to_string()
+    })?;
     let mut resp = client
         .get(url)
         .header("User-Agent", "Audio-Lifelog-Workstation-Updater")
@@ -248,39 +251,56 @@ pub async fn download_to_path(
             return Err("Update installer exceeds maximum allowed size".to_string());
         }
     }
-    let mut hasher = Sha256::new();
-    let mut buf: Vec<u8> = Vec::new();
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|e| format!("Failed to read update download: {e}"))?
-    {
-        if (buf.len() as u64).saturating_add(chunk.len() as u64) > MAX_INSTALLER_BYTES {
-            return Err("Update installer exceeds maximum allowed size".to_string());
-        }
-        hasher.update(&chunk);
-        buf.extend_from_slice(&chunk);
-    }
-    if buf.is_empty() {
-        return Err("Downloaded update installer was empty".to_string());
-    }
-    if let Some(exp) = expected {
-        let actual = hex::encode(hasher.finalize());
-        if actual != exp {
-            return Err(format!(
-                "Update integrity check failed (expected SHA-256 {exp}, got {actual})"
-            ));
-        }
-    }
     if let Some(parent) = dest_path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create update directory: {e}"))?;
     }
-    if let Err(err) = fs::write(dest_path, &buf) {
-        let _ = fs::remove_file(dest_path);
-        return Err(format!("Failed to save update installer: {err}"));
+    let file = fs::File::create(dest_path)
+        .map_err(|e| format!("Failed to create update installer file: {e}"))?;
+    let mut writer = std::io::BufWriter::new(file);
+    let mut hasher = Sha256::new();
+    let mut total_bytes: u64 = 0;
+
+    let stream_result: Result<(), String> = async {
+        use std::io::Write;
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| format!("Failed to read update download: {e}"))?
+        {
+            total_bytes = total_bytes.saturating_add(chunk.len() as u64);
+            if total_bytes > MAX_INSTALLER_BYTES {
+                return Err("Update installer exceeds maximum allowed size".to_string());
+            }
+            hasher.update(&chunk);
+            writer
+                .write_all(&chunk)
+                .map_err(|e| format!("Failed to write update installer: {e}"))?;
+        }
+        writer
+            .flush()
+            .map_err(|e| format!("Failed to flush update installer: {e}"))?;
+        Ok(())
     }
-    Ok(buf.len() as u64)
+    .await;
+
+    drop(writer);
+    if let Err(err) = stream_result {
+        let _ = fs::remove_file(dest_path);
+        return Err(err);
+    }
+    if total_bytes == 0 {
+        let _ = fs::remove_file(dest_path);
+        return Err("Downloaded update installer was empty".to_string());
+    }
+    let actual = hex::encode(hasher.finalize());
+    if actual != expected {
+        let _ = fs::remove_file(dest_path);
+        return Err(format!(
+            "Update integrity check failed (expected SHA-256 {expected}, got {actual})"
+        ));
+    }
+    Ok(total_bytes)
 }
 
 /// Download a verified official GitHub Release installer into a staging directory.
@@ -810,6 +830,8 @@ mod tests {
             "https://github.com/weiihengg/audio-lifelog/releases/download/v0.0.42/../app.dmg",
             "https://github.com/weiihengg/audio-lifelog/releases/download/%2e%2e/app.dmg",
             "https://github.com/weiihengg/audio-lifelog/releases/download/v0.0.42%2fapp.dmg",
+            "https://github.com/weiihengg/audio-lifelog/releases/download/%252e%252e/app.dmg",
+            "https://github.com/weiihengg/audio-lifelog/releases/download/v0.0.42%252fapp.dmg",
             "https://github.com/weiihengg/audio-lifelog/releases/download/v0.0.42/app.dmg?foo=bar",
             "https://github.com/weiihengg/audio-lifelog/releases/download/v0.0.42/app dmg.dmg",
             "https://github.com/weiihengg/audio-lifelog/releases/download/v0.0.42/app.exe",
@@ -998,6 +1020,37 @@ mod tests {
         .expect_err("mismatched checksum must fail");
         assert!(err.contains("integrity check failed"), "unexpected err: {err}");
         assert!(!bad_dest.exists(), "bad download must not remain on disk");
+
+        // Fail closed when release metadata omits a SHA-256 digest.
+        let missing_dest = tmp.path().join("missing-digest.dmg");
+        let missing_err = download_to_path(
+            &client,
+            &format!("http://{addr}/ok"),
+            &missing_dest,
+            None,
+        )
+        .await
+        .expect_err("missing SHA-256 digest must fail closed");
+        assert!(
+            missing_err.to_ascii_lowercase().contains("sha-256"),
+            "unexpected err: {missing_err}"
+        );
+        assert!(!missing_dest.exists(), "unverified download must not remain on disk");
+
+        let blank_dest = tmp.path().join("blank-digest.dmg");
+        let blank_err = download_to_path(
+            &client,
+            &format!("http://{addr}/ok"),
+            &blank_dest,
+            Some("   "),
+        )
+        .await
+        .expect_err("blank SHA-256 digest must fail closed");
+        assert!(
+            blank_err.to_ascii_lowercase().contains("sha-256"),
+            "unexpected err: {blank_err}"
+        );
+        assert!(!blank_dest.exists(), "unverified download must not remain on disk");
 
         server.abort();
     }

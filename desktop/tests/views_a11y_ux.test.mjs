@@ -553,4 +553,125 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       restore();
     }
   });
+
+  it("settings updates tab fails closed when a release asset lacks a SHA-256 digest", async () => {
+    const calls = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => [
+        {
+          tag_name: "v0.0.99-beta.2",
+          draft: false,
+          prerelease: true,
+          html_url: "https://github.com/weiihengg/audio-lifelog/releases/tag/v0.0.99-beta.2",
+          assets: [
+            {
+              name: "Audio-Lifelog_0.0.99-beta.2_aarch64.dmg",
+              browser_download_url:
+                "https://github.com/weiihengg/audio-lifelog/releases/download/v0.0.99-beta.2/Audio-Lifelog_0.0.99-beta.2_aarch64.dmg",
+            },
+          ],
+        },
+      ],
+    });
+    const restore = installFakeDom({
+      onInvoke: async (cmd, args) => {
+        calls.push({ cmd, args });
+        return null;
+      },
+    });
+    try {
+      const { mountSettingsModal } = await import("../src/views/settings_modal.js");
+      const store = createStore({ status: sampleStatus, updateChannel: "beta" });
+      const dialog = new FakeElement("dialog");
+      const modal = mountSettingsModal(dialog, store, { onRefreshAll: async () => {} });
+      modal.open("updates");
+
+      const checkBtn = dialog.querySelectorAll("button").find((b) => b.textContent === "Check for Updates");
+      await checkBtn.click();
+
+      assert.equal(
+        dialog.querySelectorAll("button").find((b) => b.textContent === "Update & Restart"),
+        undefined,
+        "must not offer Update & Restart when SHA-256 checksum is missing"
+      );
+      assert.match(dialog.querySelector('[role="status"]').textContent, /SHA-256|checksum/i);
+      const fallbackBtn = dialog.querySelectorAll("button").find((b) => b.textContent === "Open release page");
+      assert.ok(fallbackBtn, "manual recovery link should appear when update is blocked for missing checksum");
+      assert.equal(calls.filter((c) => c.cmd === "install_desktop_update").length, 0);
+    } finally {
+      globalThis.fetch = origFetch;
+      restore();
+    }
+  });
+
+  it("settings updates tab re-enables controls if the app does not exit after update succeeds", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => [
+        {
+          tag_name: "v0.0.99-beta.3",
+          draft: false,
+          prerelease: true,
+          html_url: "https://github.com/weiihengg/audio-lifelog/releases/tag/v0.0.99-beta.3",
+          assets: [
+            {
+              name: "Audio-Lifelog_0.0.99-beta.3_aarch64.dmg",
+              browser_download_url:
+                "https://github.com/weiihengg/audio-lifelog/releases/download/v0.0.99-beta.3/Audio-Lifelog_0.0.99-beta.3_aarch64.dmg",
+              digest: `sha256:${"c".repeat(64)}`,
+            },
+          ],
+        },
+      ],
+    });
+    const restore = installFakeDom({
+      onInvoke: async (cmd) => {
+        if (cmd === "install_desktop_update") {
+          return {
+            status: "restarting",
+            mode: "direct-dmg",
+            message: "Installing update in place and restarting automatically…",
+          };
+        }
+        return null;
+      },
+    });
+    try {
+      const { mountSettingsModal } = await import("../src/views/settings_modal.js");
+      const store = createStore({ status: sampleStatus, updateChannel: "beta" });
+      const dialog = new FakeElement("dialog");
+      const modal = mountSettingsModal(dialog, store, { onRefreshAll: async () => {} });
+      modal.open("updates");
+
+      const checkBtn = dialog.querySelectorAll("button").find((b) => b.textContent === "Check for Updates");
+      await checkBtn.click();
+      const installBtn = dialog.querySelectorAll("button").find((b) => b.textContent === "Update & Restart");
+      await installBtn.click();
+
+      // Immediately after success, controls remain disabled briefly while exit runs.
+      const busyBtn = dialog.querySelectorAll("button").find((b) => b.textContent === "Installing…");
+      assert.ok(busyBtn);
+      assert.equal(busyBtn.disabled, true);
+
+      // If the app is still alive after the restart watchdog expires, controls recover.
+      t.mock.timers.tick(5000);
+      const recoveredCheck = dialog.querySelectorAll("button").find((b) => b.textContent === "Check for Updates");
+      assert.equal(recoveredCheck.disabled, false, "check button must recover if app did not exit");
+      const recoveredInstall = dialog.querySelectorAll("button").find((b) => b.textContent === "Update & Restart");
+      assert.equal(recoveredInstall.disabled, false, "install button must recover if app did not exit");
+      assert.ok(
+        dialog.querySelectorAll("button").find((b) => b.textContent === "Open release page"),
+        "manual recovery link should appear if app failed to restart"
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+      restore();
+    }
+  });
 });

@@ -37,9 +37,14 @@ Desktop and Android ship from **one unified release line** (`.github/workflows/r
 - Queries `https://api.github.com/repos/weiihengg/audio-lifelog/releases?per_page=50`.
 - Filters to published (non-draft; prereleases included only on the `beta` channel) releases with unified `v*` tags.
 - Compares SemVer segments (including `-beta.N` prerelease ordering) against the running app version from `get_status`.
-- Selects the `.dmg` (macOS), `.exe` (Windows), or `.AppImage` (Linux) asset and extracts `asset.digest` (`sha256:...`) when GitHub publishes it.
-- Clicking **Update & Restart** invokes the `install_desktop_update` Tauri IPC command — it does **not** open the browser to download a `.dmg`. Rust validates the official GitHub Releases URL (and optional SHA-256 checksum), stages the installer in a temp directory, spawns a detached platform helper, and exits cleanly so the helper can upgrade in place (Homebrew cask upgrade when managed on the same channel, or silent `.dmg` mount + atomic `.app` swap + automatic `xattr -cr` on macOS; silent NSIS `/S` on Windows; atomic `$APPIMAGE` swap on Linux), clean up temp files, and relaunch.
-- A secondary **Open release page** button appears only if automatic installation fails or no matching OS installer is attached to the release.
+- Selects the `.dmg` (macOS), `.exe` (Windows), or `.AppImage` (Linux) asset and requires `asset.digest` (`sha256:...`). Releases missing a valid SHA-256 digest fail closed and are blocked from automatic installation.
+- Clicking **Update & Restart** invokes the `install_desktop_update` Tauri IPC command — it does **not** open the browser to download a `.dmg` or perform a fresh reinstall. All existing user state, settings, pairings, and recordings are preserved across updates on both macOS and Windows.
+- Rust validates the official GitHub Releases URL (rejecting traversal and percent/double-encoding such as `%25`), streams the installer directly to a private staging directory (512 MiB cap, incremental SHA-256 verification), deletes staged files on any error, spawns a detached platform helper, and exits cleanly so the helper can update in place:
+  - **macOS:** always uses silent `.dmg` mount (`hdiutil attach -nobrowse -readonly`), atomic `.app` swap with backup rollback, automatic `/usr/bin/xattr -cr`, temp cleanup, and `open -n` relaunch (Homebrew upgrade is deferred until `release.yml` auto-syncs `Casks/`).
+  - **Windows:** silent NSIS `/S` in-place upgrade (interactive fallback on non-zero exit), temp cleanup, and relaunch.
+  - **Linux:** atomic `$APPIMAGE` swap, temp cleanup, and relaunch.
+- If the app fails to exit after the helper spawns, a restart watchdog re-enables the Settings controls and reveals the secondary **Open release page** link.
+- A secondary **Open release page** button appears only if automatic installation fails, the release is missing a required SHA-256 checksum, or no matching OS installer is attached to the release.
 
 ---
 
