@@ -490,12 +490,20 @@ pub struct PhoneRecordingMeta {
     pub size_bytes: u64,
     #[serde(default)]
     pub sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct PhoneManifest {
     #[serde(default)]
     pub updated_at_ms: u64,
+    #[serde(default)]
+    pub manifest_version: u64,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub device_updated_at_ms: std::collections::BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub device_versions: std::collections::BTreeMap<String, u64>,
     #[serde(default)]
     pub recordings: Vec<PhoneRecordingMeta>,
 }
@@ -511,6 +519,55 @@ pub struct PhoneRecordingView {
     /// Either `"on_phone"` or `"imported"`.
     pub sync_status: String,
     pub stage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PhoneManifestSaveOptions {
+    pub device_id: Option<String>,
+    pub updated_at_ms: Option<u64>,
+    pub manifest_version: Option<u64>,
+    /// When false (default), incoming entries are merged with existing entries keyed by `(device_id, session_id)`.
+    /// When true, existing entries for the same `device_id` are replaced (other devices are preserved).
+    pub replace: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PhoneManifestError {
+    Invalid(String),
+    Stale(String),
+    Storage(String),
+}
+
+impl std::fmt::Display for PhoneManifestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PhoneManifestError::Invalid(m)
+            | PhoneManifestError::Stale(m)
+            | PhoneManifestError::Storage(m) => f.write_str(m),
+        }
+    }
+}
+
+impl std::error::Error for PhoneManifestError {}
+
+const DEFAULT_PHONE_DEVICE_ID: &str = "default";
+
+fn normalize_optional_device_id(raw: Option<&str>) -> Result<Option<String>, String> {
+    match raw {
+        None => Ok(None),
+        Some(value) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else if is_safe_segment(trimmed) {
+                Ok(Some(trimmed.to_string()))
+            } else {
+                Err(format!("Invalid phone manifest device_id: '{trimmed}'"))
+            }
+        }
+    }
 }
 
 fn sanitize_display_name(raw: &str, fallback: &str) -> String {
@@ -556,6 +613,7 @@ pub fn validate_phone_manifest_entry(
             }
         }
     };
+    let device_id = normalize_optional_device_id(entry.device_id.as_deref())?;
     Ok(PhoneRecordingMeta {
         session_id: session_id.to_string(),
         display_name: sanitize_display_name(&entry.display_name, session_id),
@@ -563,52 +621,139 @@ pub fn validate_phone_manifest_entry(
         duration_ms: entry.duration_ms,
         size_bytes: entry.size_bytes,
         sha256,
+        device_id,
     })
 }
 
-pub fn save_phone_manifest(
+pub fn save_phone_manifest_merged(
     root: &Path,
     entries: &[PhoneRecordingMeta],
-) -> Result<PhoneManifest, String> {
+    opts: &PhoneManifestSaveOptions,
+) -> Result<PhoneManifest, PhoneManifestError> {
     if entries.len() > MAX_PHONE_MANIFEST_ENTRIES {
-        return Err(format!(
+        return Err(PhoneManifestError::Invalid(format!(
             "Phone manifest exceeds max entry count ({MAX_PHONE_MANIFEST_ENTRIES})"
-        ));
+        )));
     }
-    ensure_layout(root).map_err(|e| format!("Failed to initialize storage layout: {e}"))?;
+    let req_device_id = normalize_optional_device_id(opts.device_id.as_deref())
+        .map_err(PhoneManifestError::Invalid)?;
+    let device_key = req_device_id
+        .as_deref()
+        .unwrap_or(DEFAULT_PHONE_DEVICE_ID)
+        .to_string();
 
-    let mut by_id = std::collections::BTreeMap::<String, PhoneRecordingMeta>::new();
-    for entry in entries {
-        let valid = validate_phone_manifest_entry(entry)?;
-        let replace = by_id
-            .get(&valid.session_id)
-            .map(|existing| valid.recorded_at_ms >= existing.recorded_at_ms)
-            .unwrap_or(true);
-        if replace {
-            by_id.insert(valid.session_id.clone(), valid);
+    ensure_layout(root)
+        .map_err(|e| PhoneManifestError::Storage(format!("Failed to initialize storage layout: {e}")))?;
+
+    let existing = load_phone_manifest(root).map_err(PhoneManifestError::Storage)?;
+
+    // Staleness guard: reject older manifest_version or older client updated_at_ms for this device.
+    if let Some(incoming_ver) = opts.manifest_version {
+        let existing_ver = existing
+            .device_versions
+            .get(&device_key)
+            .copied()
+            .unwrap_or(0);
+        if existing_ver > 0 && incoming_ver < existing_ver {
+            return Err(PhoneManifestError::Stale(format!(
+                "Stale phone manifest version for device '{device_key}': {incoming_ver} < {existing_ver}"
+            )));
+        }
+    }
+    if let Some(incoming_ts) = opts.updated_at_ms {
+        let existing_ts = existing
+            .device_updated_at_ms
+            .get(&device_key)
+            .copied()
+            .unwrap_or(0);
+        if incoming_ts > 0 && existing_ts > 0 && incoming_ts < existing_ts {
+            return Err(PhoneManifestError::Stale(format!(
+                "Stale phone manifest timestamp for device '{device_key}': {incoming_ts} < {existing_ts}"
+            )));
         }
     }
 
-    let mut recordings: Vec<PhoneRecordingMeta> = by_id.into_values().collect();
+    let mut by_key = std::collections::BTreeMap::<(String, String), PhoneRecordingMeta>::new();
+    for item in &existing.recordings {
+        let item_dev = item
+            .device_id
+            .as_deref()
+            .unwrap_or(DEFAULT_PHONE_DEVICE_ID)
+            .to_string();
+        if opts.replace && item_dev == device_key {
+            continue;
+        }
+        by_key.insert((item_dev, item.session_id.clone()), item.clone());
+    }
+
+    for entry in entries {
+        let mut valid = validate_phone_manifest_entry(entry).map_err(PhoneManifestError::Invalid)?;
+        let effective_dev = valid
+            .device_id
+            .clone()
+            .or_else(|| req_device_id.clone())
+            .unwrap_or_else(|| DEFAULT_PHONE_DEVICE_ID.to_string());
+        if valid.device_id.is_none() && req_device_id.is_some() {
+            valid.device_id = Some(effective_dev.clone());
+        }
+        let key = (effective_dev, valid.session_id.clone());
+        let should_replace = by_key
+            .get(&key)
+            .map(|prev| valid.recorded_at_ms >= prev.recorded_at_ms)
+            .unwrap_or(true);
+        if should_replace {
+            by_key.insert(key, valid);
+        }
+    }
+
+    let mut recordings: Vec<PhoneRecordingMeta> = by_key.into_values().collect();
     recordings.sort_by(|a, b| {
         b.recorded_at_ms
             .cmp(&a.recorded_at_ms)
             .then_with(|| b.session_id.cmp(&a.session_id))
     });
 
-    let updated_at_ms = SystemTime::now()
+    let server_now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
+    let mut device_updated_at_ms = existing.device_updated_at_ms;
+    if let Some(ts) = opts.updated_at_ms.filter(|v| *v > 0) {
+        let prev = device_updated_at_ms.get(&device_key).copied().unwrap_or(0);
+        if ts >= prev {
+            device_updated_at_ms.insert(device_key.clone(), ts);
+        }
+    }
+    let mut device_versions = existing.device_versions;
+    let next_version = match opts.manifest_version {
+        Some(v) => {
+            let prev = device_versions.get(&device_key).copied().unwrap_or(0);
+            device_versions.insert(device_key, v.max(prev));
+            existing.manifest_version.max(v).saturating_add(1)
+        }
+        None => existing.manifest_version.saturating_add(1),
+    };
+
     let manifest = PhoneManifest {
-        updated_at_ms,
+        updated_at_ms: server_now_ms,
+        manifest_version: next_version,
+        device_updated_at_ms,
+        device_versions,
         recordings,
     };
     let bytes = serde_json::to_vec_pretty(&manifest)
-        .map_err(|e| format!("Failed to serialize phone manifest: {e}"))?;
+        .map_err(|e| PhoneManifestError::Storage(format!("Failed to serialize phone manifest: {e}")))?;
     write_atomic_bytes(&root.join(PHONE_MANIFEST_FILE), &bytes, false)
-        .map_err(|e| format!("Failed to write phone manifest: {e}"))?;
+        .map_err(|e| PhoneManifestError::Storage(format!("Failed to write phone manifest: {e}")))?;
     Ok(manifest)
+}
+
+pub fn save_phone_manifest(
+    root: &Path,
+    entries: &[PhoneRecordingMeta],
+) -> Result<PhoneManifest, String> {
+    save_phone_manifest_merged(root, entries, &PhoneManifestSaveOptions::default())
+        .map_err(|e| e.to_string())
 }
 
 pub fn load_phone_manifest(root: &Path) -> Result<PhoneManifest, String> {
@@ -656,6 +801,7 @@ pub fn merge_phone_manifest_with_sessions(
                     "on_phone".to_string()
                 },
                 stage: local_match.map(|s| s.stage.clone()),
+                device_id: entry.device_id.clone(),
             }
         })
         .collect();
@@ -756,6 +902,7 @@ mod tests {
                 duration_ms: Some(125_000),
                 size_bytes: 1_024_000,
                 sha256: Some(sha_phone.clone()),
+                device_id: None,
             },
             PhoneRecordingMeta {
                 session_id: "2026-12-29_review".to_string(),
@@ -764,6 +911,7 @@ mod tests {
                 duration_ms: None,
                 size_bytes: 512_000,
                 sha256: Some(sha_imported.to_ascii_uppercase()),
+                device_id: None,
             },
         ];
 
@@ -809,6 +957,7 @@ mod tests {
             duration_ms: None,
             size_bytes: 1,
             sha256: None,
+            device_id: None,
         })
         .is_err());
         assert!(validate_phone_manifest_entry(&PhoneRecordingMeta {
@@ -818,6 +967,7 @@ mod tests {
             duration_ms: None,
             size_bytes: 1,
             sha256: None,
+            device_id: None,
         })
         .is_err());
         assert!(validate_phone_manifest_entry(&PhoneRecordingMeta {
@@ -827,7 +977,121 @@ mod tests {
             duration_ms: None,
             size_bytes: 1,
             sha256: Some("not-a-sha".to_string()),
+            device_id: None,
         })
         .is_err());
+    }
+
+    #[test]
+    fn phone_manifest_merges_multi_device_guards_stale_empty_duplicates_and_cap() {
+        let dir = TempDir::new().unwrap();
+        let entry = |id: &str, name: &str, ts: u64, dev: Option<&str>| PhoneRecordingMeta {
+            session_id: id.to_string(),
+            display_name: name.to_string(),
+            recorded_at_ms: ts,
+            duration_ms: None,
+            size_bytes: 128,
+            sha256: None,
+            device_id: dev.map(str::to_string),
+        };
+
+        // 1. Optional fields (duration_ms=None, sha256=None) accepted & duplicate ids keep newest
+        let first = save_phone_manifest_merged(
+            dir.path(),
+            &[
+                entry("dup_1", "Older copy", 1_700_000_001_000, None),
+                entry("dup_1", "Newer copy", 1_700_000_002_000, None),
+            ],
+            &PhoneManifestSaveOptions {
+                device_id: Some("phone-a".to_string()),
+                updated_at_ms: Some(2000),
+                manifest_version: Some(2),
+                replace: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(first.recordings.len(), 1);
+        assert_eq!(first.recordings[0].display_name, "Newer copy");
+        assert_eq!(first.recordings[0].device_id.as_deref(), Some("phone-a"));
+
+        // 2. Empty manifest in default merge mode does NOT wipe existing entries
+        let after_empty = save_phone_manifest_merged(
+            dir.path(),
+            &[],
+            &PhoneManifestSaveOptions {
+                device_id: Some("phone-a".to_string()),
+                updated_at_ms: Some(2100),
+                manifest_version: Some(3),
+                replace: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(after_empty.recordings.len(), 1);
+
+        // 3. Stale manifest_version or older updated_at_ms is rejected without overwriting
+        let stale_ver = save_phone_manifest_merged(
+            dir.path(),
+            &[entry("stale_1", "Should reject", 1_700_000_003_000, None)],
+            &PhoneManifestSaveOptions {
+                device_id: Some("phone-a".to_string()),
+                updated_at_ms: Some(2200),
+                manifest_version: Some(1),
+                replace: false,
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(stale_ver, PhoneManifestError::Stale(_)));
+
+        let stale_ts = save_phone_manifest_merged(
+            dir.path(),
+            &[entry("stale_2", "Should reject", 1_700_000_003_000, None)],
+            &PhoneManifestSaveOptions {
+                device_id: Some("phone-a".to_string()),
+                updated_at_ms: Some(1500),
+                manifest_version: Some(4),
+                replace: false,
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(stale_ts, PhoneManifestError::Stale(_)));
+
+        // 4. Second phone merges cleanly without clobbering phone-a
+        let multi = save_phone_manifest_merged(
+            dir.path(),
+            &[entry("b_only", "Phone B memo", 1_700_000_005_000, None)],
+            &PhoneManifestSaveOptions {
+                device_id: Some("phone-b".to_string()),
+                updated_at_ms: Some(1000),
+                manifest_version: Some(1),
+                replace: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(multi.recordings.len(), 2);
+        assert!(multi.recordings.iter().any(|r| r.device_id.as_deref() == Some("phone-a")));
+        assert!(multi.recordings.iter().any(|r| r.device_id.as_deref() == Some("phone-b")));
+
+        // 5. Explicit replace: true clears only phone-a while keeping phone-b
+        let after_replace = save_phone_manifest_merged(
+            dir.path(),
+            &[],
+            &PhoneManifestSaveOptions {
+                device_id: Some("phone-a".to_string()),
+                updated_at_ms: Some(3000),
+                manifest_version: Some(5),
+                replace: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(after_replace.recordings.len(), 1);
+        assert_eq!(after_replace.recordings[0].device_id.as_deref(), Some("phone-b"));
+
+        // 6. Rejects > MAX_PHONE_MANIFEST_ENTRIES (5001)
+        let too_many: Vec<PhoneRecordingMeta> = (0..=MAX_PHONE_MANIFEST_ENTRIES)
+            .map(|i| entry(&format!("s_{i}"), "m", 1_700_000_000_000 + i as u64, None))
+            .collect();
+        let cap_err = save_phone_manifest(dir.path(), &too_many).unwrap_err();
+        assert!(cap_err.contains("max entry count"));
+        assert_eq!(load_phone_manifest(dir.path()).unwrap().recordings.len(), 1);
     }
 }

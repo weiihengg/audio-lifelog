@@ -11,12 +11,16 @@ let lastReceiverError = "";
 
 async function refreshAll() {
   try {
+    let phoneError = "";
     const [status, llmConfig, hindsightConfig, sessions, phoneRecordings] = await Promise.all([
       ipc.getStatus(),
       ipc.getLlmConfig(),
       ipc.getHindsightConfig().catch(() => null),
       ipc.getSessions(),
-      ipc.listPhoneRecordings().catch(() => []),
+      ipc.listPhoneRecordings().catch((err) => {
+        phoneError = `Could not load phone recordings list: ${err}`;
+        return store.getState().phoneRecordings;
+      }),
     ]);
     lastReceiverError = status?.receiver_error || "";
     store.setState({
@@ -25,7 +29,7 @@ async function refreshAll() {
       hindsightConfig,
       sessions,
       phoneRecordings,
-      globalError: lastReceiverError,
+      globalError: lastReceiverError || phoneError,
     });
   } catch (err) {
     store.setState({ globalError: `Could not connect to workstation service: ${err}` });
@@ -36,16 +40,22 @@ async function refreshSessionsOnly() {
   if (pollingBusy) return;
   pollingBusy = true;
   try {
+    let phoneError = "";
     const [status, sessions, phoneRecordings] = await Promise.all([
       ipc.getStatus(),
       ipc.getSessions(),
-      ipc.listPhoneRecordings().catch(() => []),
+      ipc.listPhoneRecordings().catch((err) => {
+        phoneError = `Could not load phone recordings list: ${err}`;
+        return store.getState().phoneRecordings;
+      }),
     ]);
     const patch = { status, sessions, phoneRecordings };
     const nextReceiverError = status?.receiver_error || "";
     if (nextReceiverError) {
       lastReceiverError = nextReceiverError;
       patch.globalError = nextReceiverError;
+    } else if (phoneError) {
+      patch.globalError = phoneError;
     } else if (lastReceiverError) {
       if (store.getState().globalError === lastReceiverError) {
         patch.globalError = "";

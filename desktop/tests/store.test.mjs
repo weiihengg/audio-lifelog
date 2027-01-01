@@ -8,6 +8,7 @@ import {
 } from "../src/core/store.js";
 import {
   detectPresetId,
+  extractRecordingTimestampMs,
   formatBytes,
   formatDurationMs,
   formatTime,
@@ -172,5 +173,20 @@ describe("core/copy", () => {
     assert.equal(formatDurationMs(125_000), "2:05");
     assert.equal(formatDurationMs(3_665_000), "1:01:05");
     assert.equal(formatDurationMs(null), "");
+  });
+
+  it("extracts recording timestamps from recorded_at_ms and session_id fallbacks (#131)", () => {
+    const cases = [
+      { name: "explicit recorded_at_ms wins", item: { session_id: "2020-01-01_x", recorded_at_ms: 1_700_000_000_000 }, expected: 1_700_000_000_000 },
+      { name: "import_<seconds>_ converted to ms", item: { session_id: "import_1700000000_standup" }, expected: 1_700_000_000_000 },
+      { name: "import_<ms>_ kept as ms", item: { session_id: "import_1700000000123_standup" }, expected: 1_700_000_000_123 },
+      { name: "ISO YYYY-MM-DD fallback", item: { session_id: "lecture_2026-12-15_notes" }, expected: new Date(2026, 11, 15).getTime() },
+      { name: "compact YYYYMMDD fallback", item: { session_id: "rec_20261214_walk" }, expected: new Date(2026, 11, 14).getTime() },
+      { name: "undated returns 0", item: { session_id: "mystery_recording" }, expected: 0 },
+      { name: "zero recorded_at_ms falls back to id", item: { session_id: "2026-11-05_sync", recorded_at_ms: 0 }, expected: new Date(2026, 10, 5).getTime() },
+    ];
+    for (const tc of cases) {
+      assert.equal(extractRecordingTimestampMs(tc.item), tc.expected, tc.name);
+    }
   });
 });
