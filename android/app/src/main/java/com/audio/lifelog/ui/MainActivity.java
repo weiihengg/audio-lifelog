@@ -60,10 +60,24 @@ public final class MainActivity extends Activity {
     private TextView workstationLinkText;
     private TextView workstationLinkDetail;
     private View conditionChecklistCard;
+    private View checkWifiRow;
+    private View checkWifiDot;
     private TextView checkWifiStatus;
+    private View checkMotionRow;
+    private View checkMotionDot;
     private TextView checkMotionStatus;
+    private View checkPostureRow;
+    private View checkPostureDot;
     private TextView checkPostureStatus;
+    private View checkStillnessRow;
+    private View checkStillnessDot;
     private TextView checkStillnessStatus;
+    private View checkPrivateRow;
+    private View checkPrivateDot;
+    private TextView checkPrivateStatus;
+    private View checkMicRow;
+    private View checkMicDot;
+    private TextView checkMicStatus;
     private UiHapticFeedback haptics;
     private boolean permissionRequestInFlight;
     private final Consumer<LifelogStatusSnapshot> statusListener =
@@ -102,10 +116,24 @@ public final class MainActivity extends Activity {
                         com.audio.lifelog.settings.SettingsActivity.class));
             });
         }
+        checkWifiRow = findViewById(R.id.check_wifi_row);
+        checkWifiDot = findViewById(R.id.check_wifi_dot);
         checkWifiStatus = findViewById(R.id.check_wifi_status);
+        checkMotionRow = findViewById(R.id.check_motion_row);
+        checkMotionDot = findViewById(R.id.check_motion_dot);
         checkMotionStatus = findViewById(R.id.check_motion_status);
+        checkPostureRow = findViewById(R.id.check_posture_row);
+        checkPostureDot = findViewById(R.id.check_posture_dot);
         checkPostureStatus = findViewById(R.id.check_posture_status);
+        checkStillnessRow = findViewById(R.id.check_stillness_row);
+        checkStillnessDot = findViewById(R.id.check_stillness_dot);
         checkStillnessStatus = findViewById(R.id.check_stillness_status);
+        checkPrivateRow = findViewById(R.id.check_private_row);
+        checkPrivateDot = findViewById(R.id.check_private_dot);
+        checkPrivateStatus = findViewById(R.id.check_private_status);
+        checkMicRow = findViewById(R.id.check_mic_row);
+        checkMicDot = findViewById(R.id.check_mic_dot);
+        checkMicStatus = findViewById(R.id.check_mic_status);
 
         findViewById(R.id.arm_button).setOnClickListener(v -> onArmClicked());
         findViewById(R.id.stop_button).setOnClickListener(v -> {
@@ -335,27 +363,64 @@ public final class MainActivity extends Activity {
         }
         if (conditionChecklistCard != null) {
             conditionChecklistCard.setVisibility(View.VISIBLE);
-            if (!armed) {
-                checkWifiStatus.setText("Wi-Fi: Standby");
-                checkMotionStatus.setText("Motion: Standby");
-                checkPostureStatus.setText("Posture: Disarmed");
-                checkStillnessStatus.setText("Stillness: --");
-            } else {
-                checkWifiStatus.setText(!snapshot.wifiFilterEnabled()
-                        ? "Wi-Fi: Off"
-                        : (snapshot.wifiAllowed() ? "Wi-Fi: ✓ Allowed" : "Wi-Fi: ✗ Blocked"));
-                checkMotionStatus.setText(!snapshot.transitInhibitEnabled()
-                        ? "Motion: Ready"
-                        : (snapshot.inTransit() ? "Motion: ✗ Transit" : "Motion: ✓ Still"));
-                checkPostureStatus.setText("Posture: "
-                        + (snapshot.postureReady() ? "✓ " : "") + snapshot.postureLabel());
-                checkStillnessStatus.setText(snapshot.stillnessReady()
-                        ? "Stillness: ✓ Ready"
-                        : String.format(Locale.US, "Stillness: %.1f/%.1fs",
-                                Math.min(snapshot.stillnessSeconds(),
-                                        snapshot.stillnessRequiredSeconds()),
-                                snapshot.stillnessRequiredSeconds()));
-            }
+            boolean quietActive = isQuietScheduleActiveNow();
+            boolean micGranted = PermissionChecks.hasRecordAudio(this);
+            java.util.List<ConditionReadinessModel.Item> items =
+                    ConditionReadinessModel.evaluate(snapshot, quietActive, micGranted);
+            bindConditionItem(checkWifiRow, checkWifiDot, checkWifiStatus, items.get(0));
+            bindConditionItem(checkMotionRow, checkMotionDot, checkMotionStatus, items.get(1));
+            bindConditionItem(checkPostureRow, checkPostureDot, checkPostureStatus, items.get(2));
+            bindConditionItem(checkStillnessRow, checkStillnessDot, checkStillnessStatus, items.get(3));
+            bindConditionItem(checkPrivateRow, checkPrivateDot, checkPrivateStatus, items.get(4));
+            bindConditionItem(checkMicRow, checkMicDot, checkMicStatus, items.get(5));
+        }
+    }
+
+    private boolean isQuietScheduleActiveNow() {
+        try {
+            com.audio.lifelog.settings.Settings settings =
+                    new SharedPreferencesSettingsRepository(this).load();
+            return com.audio.lifelog.settings.QuietScheduleEvaluator.isQuietAt(
+                    settings.quietSchedules(), java.time.ZonedDateTime.now());
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private void bindConditionItem(
+            View row, View dot, TextView status, ConditionReadinessModel.Item item) {
+        if (status == null || item == null) {
+            return;
+        }
+        int colorRes;
+        int textColorRes;
+        switch (item.tone()) {
+            case READY:
+                colorRes = R.color.lifelog_accent_synced;
+                textColorRes = R.color.lifelog_accent_synced;
+                break;
+            case WAITING:
+                colorRes = R.color.lifelog_accent_armed;
+                textColorRes = R.color.lifelog_accent_armed;
+                break;
+            case BLOCKED:
+                colorRes = R.color.lifelog_accent_recording;
+                textColorRes = R.color.lifelog_accent_recording;
+                break;
+            case NEUTRAL:
+            default:
+                colorRes = R.color.lifelog_accent_disarmed;
+                textColorRes = R.color.lifelog_ink_secondary;
+                break;
+        }
+        int dotColor = getColor(colorRes);
+        if (dot != null) {
+            dot.setBackgroundTintList(ColorStateList.valueOf(dotColor));
+        }
+        status.setText(item.label() + ": " + item.readout());
+        status.setTextColor(getColor(textColorRes));
+        if (row != null) {
+            row.setContentDescription(item.contentDescription());
         }
     }
 

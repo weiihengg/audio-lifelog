@@ -478,16 +478,12 @@ public final class SettingsActivity extends Activity {
         testSensors.setArmed(true);
     }
 
-    private static String formatTestStatus(LifelogStatusSnapshot snapshot) {
-        String stillness = snapshot.stillnessReady()
-                ? "✓ Ready"
-                : String.format(java.util.Locale.US, "%.1f / %.1fs",
-                        Math.min(snapshot.stillnessSeconds(),
-                                snapshot.stillnessRequiredSeconds()),
-                        snapshot.stillnessRequiredSeconds());
-        return "Place your phone flat on a desk and keep it still...\n\n"
-                + "Posture: " + (snapshot.postureReady() ? "✓ " : "") + snapshot.postureLabel()
-                + "\nStillness: " + stillness;
+    private String formatTestStatus(LifelogStatusSnapshot snapshot) {
+        boolean quietActive = com.audio.lifelog.settings.QuietScheduleEvaluator.isQuietAt(
+                repository.load().quietSchedules(), java.time.ZonedDateTime.now());
+        boolean micGranted = com.audio.lifelog.permissions.PermissionChecks.hasRecordAudio(this);
+        return com.audio.lifelog.ui.ConditionReadinessModel.formatDryRunMessage(
+                snapshot, quietActive, micGranted);
     }
 
     private static int deskModeIndex(DeskTriggerMode mode) {

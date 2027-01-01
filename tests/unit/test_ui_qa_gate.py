@@ -26,6 +26,9 @@ ACTIVITY_DASHBOARD_XML = (
 ANDROID_COLORS_XML = (
     REPO_ROOT / "android" / "app" / "src" / "main" / "res" / "values" / "colors.xml"
 )
+ANDROID_THEMES_XML = (
+    REPO_ROOT / "android" / "app" / "src" / "main" / "res" / "values" / "themes.xml"
+)
 AUDIT_DASHBOARD_JAVA = (
     REPO_ROOT
     / "android"
@@ -78,6 +81,7 @@ class UiQaGateTest(unittest.TestCase):
             "UX-AUD-01",
             "UX-AUD-02",
             "UX-FLO-02",
+            "UX-FLO-09",
             "UX-VIS-01",
             "UX-A11Y-01",
             "NOT EXECUTED (OS/hardware gap)",
@@ -222,7 +226,10 @@ class UiQaGateTest(unittest.TestCase):
             if f"{ANDROID_NS}text" in el.attrib
         ]
         for label in ("Wi-Fi", "Motion", "Desk", "Still", "Private", "Mic"):
-            self.assertIn(label, texts, f"Missing plain-English checklist label: {label}")
+            self.assertTrue(
+                any(t == label or t.startswith(f"{label}: ") for t in texts),
+                f"Missing plain-English checklist label: {label} (got {texts})",
+            )
         for jargon in ("WF", "MO", "PO", "ST", "PR"):
             self.assertNotIn(jargon, texts, f"Cryptic abbreviation leaked into activity_main.xml: {jargon}")
 
@@ -271,6 +278,87 @@ class UiQaGateTest(unittest.TestCase):
                     f"Android contrast {fg_key} ({colors[fg_key]}) on {bg_key} ({colors[bg_key]}) "
                     f"is {ratio:.2f}:1 (< 4.5:1 WCAG AA)",
                 )
+
+    def test_android_transient_surfaces_use_monochrome_canvas_not_material_lavender(self) -> None:
+        root = ET.parse(ANDROID_THEMES_XML).getroot()
+        styles: dict[str, dict[str, str]] = {}
+        for style in root.findall("style"):
+            items = {
+                item.attrib["name"]: (item.text or "").strip()
+                for item in style.findall("item")
+                if "name" in item.attrib
+            }
+            if "parent" in style.attrib:
+                items["$parent"] = style.attrib["parent"]
+            styles[style.attrib.get("name", "")] = items
+
+        for theme_name in ("Theme.Lifelog", "ThemeOverlay.Lifelog.Dialog"):
+            items = styles.get(theme_name, {})
+            for token in (
+                "colorSurfaceBright",
+                "colorSurfaceContainerLowest",
+                "colorSurfaceContainerLow",
+                "colorSurfaceContainer",
+                "colorSurfaceContainerHigh",
+                "colorSurfaceContainerHighest",
+            ):
+                self.assertEqual(
+                    items.get(token),
+                    "@color/lifelog_canvas",
+                    f"{theme_name}.{token} must resolve to the monochrome canvas (#FFFFFF), "
+                    "not a Material 3 lavender container token",
+                )
+            self.assertEqual(
+                items.get("alertDialogStyle"),
+                "@style/Widget.Lifelog.AlertDialog",
+                f"{theme_name} must route MaterialAlertDialogBuilder through "
+                "Widget.Lifelog.AlertDialog",
+            )
+
+        theme = styles.get("Theme.Lifelog", {})
+        self.assertEqual(theme.get("popupMenuBackground"), "@drawable/bg_popup_surface")
+        self.assertEqual(theme.get("popupMenuStyle"), "@style/Widget.Lifelog.PopupMenu")
+        self.assertEqual(
+            theme.get("listPopupWindowStyle"),
+            "@style/Widget.Lifelog.PopupMenu.ListPopupWindow",
+        )
+
+        dialog_style = styles.get("Widget.Lifelog.AlertDialog", {})
+        self.assertEqual(dialog_style.get("$parent"), "MaterialAlertDialog.Material3")
+        self.assertEqual(dialog_style.get("backgroundTint"), "@color/lifelog_canvas")
+        self.assertNotIn(
+            "backgroundTint",
+            styles.get("ThemeOverlay.Lifelog.Dialog", {}),
+            "Theme-overlay-level backgroundTint is ignored by MaterialAlertDialogBuilder; "
+            "set backgroundTint on alertDialogStyle instead",
+        )
+
+        for style_name in (
+            "Widget.Lifelog.PopupMenu",
+            "Widget.Lifelog.PopupMenu.ListPopupWindow",
+            "Widget.Lifelog.Spinner",
+        ):
+            self.assertEqual(
+                styles.get(style_name, {}).get("android:popupBackground"),
+                "@drawable/bg_popup_surface",
+                f"{style_name} must use the monochrome popup surface drawable",
+            )
+
+    def test_android_main_activity_has_six_semantic_condition_readiness_indicators(self) -> None:
+        root = ET.parse(ACTIVITY_MAIN_XML).getroot()
+        ns = "{http://schemas.android.com/apk/res/android}"
+        ids = {
+            elem.attrib.get(f"{ns}id", "").replace("@+id/", "")
+            for elem in root.iter()
+            if f"{ns}id" in elem.attrib
+        }
+        for key in ("wifi", "motion", "posture", "stillness", "private", "mic"):
+            self.assertIn(f"check_{key}_row", ids, f"Missing condition row for {key}")
+            self.assertIn(f"check_{key}_dot", ids, f"Missing semantic dot for {key}")
+            self.assertIn(f"check_{key}_status", ids, f"Missing live readout for {key}")
+        raw_xml = ACTIVITY_MAIN_XML.read_text(encoding="utf-8")
+        self.assertNotIn("GlyphMatrixView", raw_xml)
+        self.assertNotIn("GlyphBarView", raw_xml)
 
     def test_android_dashboard_has_waveform_and_calm_playback_state_contract(self) -> None:
         root = ET.parse(ACTIVITY_DASHBOARD_XML).getroot()
