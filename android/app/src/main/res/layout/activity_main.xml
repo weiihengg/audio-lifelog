@@ -136,189 +136,287 @@
         android:visibility="visible">
 
         <LinearLayout
+            android:id="@+id/condition_light_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingHorizontal="16dp"
-            android:paddingVertical="14dp">
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="12dp">
 
-            <!-- Row 1: Wi-Fi | Motion -->
+            <!-- Wi-Fi -->
             <LinearLayout
-                android:layout_width="match_parent"
+                android:id="@+id/check_wifi_row"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal">
+                android:layout_weight="1"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:paddingHorizontal="3dp">
 
-                <LinearLayout
-                    android:id="@+id/check_wifi_row"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="22dp">
 
                     <View
                         android:id="@+id/check_wifi_dot"
-                        android:layout_width="8dp"
-                        android:layout_height="8dp"
-                        android:background="@drawable/bg_status_dot"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/bg_condition_light_box"
                         android:importantForAccessibility="no" />
 
                     <TextView
-                        android:id="@+id/check_wifi_status"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:fontFeatureSettings="tnum"
-                        android:text="Wi-Fi: Standby"
-                        android:textColor="@color/lifelog_ink_secondary"
-                        android:textSize="12sp" />
-                </LinearLayout>
+                        android:id="@+id/check_wifi_glyph"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:importantForAccessibility="no"
+                        android:textColor="@color/lifelog_on_primary"
+                        android:textSize="11sp" />
+                </FrameLayout>
 
-                <LinearLayout
-                    android:id="@+id/check_motion_row"
-                    android:layout_width="0dp"
+                <TextView
+                    android:id="@+id/check_wifi_status"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:layout_marginTop="6dp"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Wi-Fi"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <!-- Motion -->
+            <LinearLayout
+                android:id="@+id/check_motion_row"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:paddingHorizontal="3dp">
+
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="22dp">
 
                     <View
                         android:id="@+id/check_motion_dot"
-                        android:layout_width="8dp"
-                        android:layout_height="8dp"
-                        android:background="@drawable/bg_status_dot"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/bg_condition_light_box"
                         android:importantForAccessibility="no" />
 
                     <TextView
-                        android:id="@+id/check_motion_status"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:fontFeatureSettings="tnum"
-                        android:text="Motion: Standby"
-                        android:textColor="@color/lifelog_ink_secondary"
-                        android:textSize="12sp" />
-                </LinearLayout>
+                        android:id="@+id/check_motion_glyph"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:importantForAccessibility="no"
+                        android:textColor="@color/lifelog_on_primary"
+                        android:textSize="11sp" />
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/check_motion_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Motion"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="11sp" />
             </LinearLayout>
 
-            <!-- Row 2: Desk | Still -->
+            <!-- Desk -->
             <LinearLayout
-                android:layout_width="match_parent"
+                android:id="@+id/check_posture_row"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="horizontal">
+                android:layout_weight="1"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:paddingHorizontal="3dp">
 
-                <LinearLayout
-                    android:id="@+id/check_posture_row"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="22dp">
 
                     <View
                         android:id="@+id/check_posture_dot"
-                        android:layout_width="8dp"
-                        android:layout_height="8dp"
-                        android:background="@drawable/bg_status_dot"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/bg_condition_light_box"
                         android:importantForAccessibility="no" />
 
                     <TextView
-                        android:id="@+id/check_posture_status"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:fontFeatureSettings="tnum"
-                        android:text="Desk: Disarmed"
-                        android:textColor="@color/lifelog_ink_secondary"
-                        android:textSize="12sp" />
-                </LinearLayout>
+                        android:id="@+id/check_posture_glyph"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:importantForAccessibility="no"
+                        android:textColor="@color/lifelog_on_primary"
+                        android:textSize="11sp" />
+                </FrameLayout>
 
-                <LinearLayout
-                    android:id="@+id/check_stillness_row"
-                    android:layout_width="0dp"
+                <TextView
+                    android:id="@+id/check_posture_status"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:layout_marginTop="6dp"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Desk"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <!-- Still -->
+            <LinearLayout
+                android:id="@+id/check_stillness_row"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:paddingHorizontal="3dp">
+
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="22dp">
 
                     <View
                         android:id="@+id/check_stillness_dot"
-                        android:layout_width="8dp"
-                        android:layout_height="8dp"
-                        android:background="@drawable/bg_status_dot"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/bg_condition_light_box"
                         android:importantForAccessibility="no" />
 
                     <TextView
-                        android:id="@+id/check_stillness_status"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:fontFeatureSettings="tnum"
-                        android:text="Still: --"
-                        android:textColor="@color/lifelog_ink_secondary"
-                        android:textSize="12sp" />
-                </LinearLayout>
+                        android:id="@+id/check_stillness_glyph"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:importantForAccessibility="no"
+                        android:textColor="@color/lifelog_on_primary"
+                        android:textSize="11sp" />
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/check_stillness_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Still"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="11sp" />
             </LinearLayout>
 
-            <!-- Row 3: Private | Mic -->
+            <!-- Private -->
             <LinearLayout
-                android:layout_width="match_parent"
+                android:id="@+id/check_private_row"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="horizontal">
+                android:layout_weight="1"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:paddingHorizontal="3dp">
 
-                <LinearLayout
-                    android:id="@+id/check_private_row"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="22dp">
 
                     <View
                         android:id="@+id/check_private_dot"
-                        android:layout_width="8dp"
-                        android:layout_height="8dp"
-                        android:background="@drawable/bg_status_dot"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/bg_condition_light_box"
                         android:importantForAccessibility="no" />
 
                     <TextView
-                        android:id="@+id/check_private_status"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:fontFeatureSettings="tnum"
-                        android:text="Private: Standby"
-                        android:textColor="@color/lifelog_ink_secondary"
-                        android:textSize="12sp" />
-                </LinearLayout>
+                        android:id="@+id/check_private_glyph"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:importantForAccessibility="no"
+                        android:textColor="@color/lifelog_on_primary"
+                        android:textSize="11sp" />
+                </FrameLayout>
 
-                <LinearLayout
-                    android:id="@+id/check_mic_row"
-                    android:layout_width="0dp"
+                <TextView
+                    android:id="@+id/check_private_status"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:layout_marginTop="6dp"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Private"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <!-- Mic -->
+            <LinearLayout
+                android:id="@+id/check_mic_row"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:paddingHorizontal="3dp">
+
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="22dp">
 
                     <View
                         android:id="@+id/check_mic_dot"
-                        android:layout_width="8dp"
-                        android:layout_height="8dp"
-                        android:background="@drawable/bg_status_dot"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/bg_condition_light_box"
                         android:importantForAccessibility="no" />
 
                     <TextView
-                        android:id="@+id/check_mic_status"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:fontFeatureSettings="tnum"
-                        android:text="Mic: Standby"
-                        android:textColor="@color/lifelog_ink_secondary"
-                        android:textSize="12sp" />
-                </LinearLayout>
+                        android:id="@+id/check_mic_glyph"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:importantForAccessibility="no"
+                        android:textColor="@color/lifelog_on_primary"
+                        android:textSize="11sp" />
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/check_mic_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Mic"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="11sp" />
             </LinearLayout>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>

@@ -72,8 +72,33 @@ public class MainActivityUiQaTest {
         assertTrue(statusText.getText().toString().toLowerCase().contains("record"));
         assertTrue(modeCaption.getText().toString().toLowerCase().contains("capturing"));
 
-        // #112: All 6 functional readiness items show semantic green when satisfied, with TalkBack labels.
+        // #112: Single-row light boxes show semantic green + ✓ when satisfied, with TalkBack labels.
         int green = activity.getColor(R.color.lifelog_accent_synced);
+        int red = activity.getColor(R.color.lifelog_accent_recording);
+        int[] rowIds = {
+                R.id.check_wifi_row,
+                R.id.check_motion_row,
+                R.id.check_posture_row,
+                R.id.check_stillness_row,
+                R.id.check_private_row,
+                R.id.check_mic_row
+        };
+        int[] dotIds = {
+                R.id.check_wifi_dot,
+                R.id.check_motion_dot,
+                R.id.check_posture_dot,
+                R.id.check_stillness_dot,
+                R.id.check_private_dot,
+                R.id.check_mic_dot
+        };
+        int[] glyphIds = {
+                R.id.check_wifi_glyph,
+                R.id.check_motion_glyph,
+                R.id.check_posture_glyph,
+                R.id.check_stillness_glyph,
+                R.id.check_private_glyph,
+                R.id.check_mic_glyph
+        };
         int[] statusIds = {
                 R.id.check_wifi_status,
                 R.id.check_motion_status,
@@ -82,20 +107,28 @@ public class MainActivityUiQaTest {
                 R.id.check_private_status,
                 R.id.check_mic_status
         };
-        for (int id : statusIds) {
-            TextView tv = activity.findViewById(id);
+        String[] expectedLabels = {"Wi-Fi", "Motion", "Desk", "Still", "Private", "Mic"};
+        for (int i = 0; i < statusIds.length; i++) {
+            View row = activity.findViewById(rowIds[i]);
+            View dot = activity.findViewById(dotIds[i]);
+            TextView glyph = activity.findViewById(glyphIds[i]);
+            TextView tv = activity.findViewById(statusIds[i]);
+            assertNotNull(row);
+            assertNotNull(dot);
+            assertNotNull(glyph);
             assertNotNull(tv);
-            assertTrue("Expected green or blocked color on " + id,
-                    tv.getCurrentTextColor() == green
-                            || tv.getCurrentTextColor() == activity.getColor(R.color.lifelog_accent_recording));
+            assertEquals(expectedLabels[i], tv.getText().toString());
+            assertTrue("Expected green or blocked color on " + expectedLabels[i],
+                    tv.getCurrentTextColor() == green || tv.getCurrentTextColor() == red);
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, dot.getImportantForAccessibility());
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, glyph.getImportantForAccessibility());
+            assertNotNull(row.getContentDescription());
         }
         assertEquals(green, ((TextView) activity.findViewById(R.id.check_wifi_status)).getCurrentTextColor());
         assertEquals(green, ((TextView) activity.findViewById(R.id.check_motion_status)).getCurrentTextColor());
         assertEquals(green, ((TextView) activity.findViewById(R.id.check_posture_status)).getCurrentTextColor());
         assertEquals(green, ((TextView) activity.findViewById(R.id.check_stillness_status)).getCurrentTextColor());
-        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO,
-                activity.findViewById(R.id.check_wifi_dot).getImportantForAccessibility());
-        assertNotNull(activity.findViewById(R.id.check_wifi_row).getContentDescription());
+        assertEquals("✓", ((TextView) activity.findViewById(R.id.check_wifi_glyph)).getText().toString());
 
         WorkstationLinkBus.publish(WorkstationLinkSnapshot.transferring(1000L));
         assertTrue(linkText.getText().toString().toLowerCase().contains("syncing"));

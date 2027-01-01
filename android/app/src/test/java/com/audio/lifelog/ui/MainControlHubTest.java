@@ -84,18 +84,27 @@ public class MainControlHubTest {
                 .create().start().resume().get();
         TextView statusText = activity.findViewById(R.id.status_text);
         View checklist = activity.findViewById(R.id.condition_checklist_card);
+        View postureRow = activity.findViewById(R.id.check_posture_row);
+        View stillnessRow = activity.findViewById(R.id.check_stillness_row);
         TextView posture = activity.findViewById(R.id.check_posture_status);
         TextView stillness = activity.findViewById(R.id.check_stillness_status);
+        TextView postureGlyph = activity.findViewById(R.id.check_posture_glyph);
+        TextView stillnessGlyph = activity.findViewById(R.id.check_stillness_glyph);
 
         assertEquals(activity.getString(R.string.status_recording), statusText.getText().toString());
         assertEquals(View.VISIBLE, checklist.getVisibility());
-        assertTrue(posture.getText().toString().contains("Face-down"));
-        assertTrue(stillness.getText().toString().contains("Ready"));
+        assertEquals("Desk", posture.getText().toString());
+        assertEquals("Still", stillness.getText().toString());
+        assertEquals("✓", postureGlyph.getText().toString());
+        assertEquals("✓", stillnessGlyph.getText().toString());
+        assertTrue(postureRow.getContentDescription().toString().contains("Face-down"));
+        assertTrue(stillnessRow.getContentDescription().toString().contains("Ready"));
 
         LifelogStatusBus.publish(LifelogStatusSnapshot.disarmed(DeskTriggerMode.FACE_UP_OR_DOWN));
         assertEquals(activity.getString(R.string.status_disarmed), statusText.getText().toString());
         assertEquals(View.VISIBLE, checklist.getVisibility());
-        assertTrue(posture.getText().toString().contains("Disarmed"));
+        assertEquals("", postureGlyph.getText().toString());
+        assertTrue(postureRow.getContentDescription().toString().contains("Disarmed"));
     }
 
     @Test

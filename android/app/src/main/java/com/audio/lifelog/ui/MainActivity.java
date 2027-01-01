@@ -61,21 +61,27 @@ public final class MainActivity extends Activity {
     private View conditionChecklistCard;
     private View checkWifiRow;
     private View checkWifiDot;
+    private TextView checkWifiGlyph;
     private TextView checkWifiStatus;
     private View checkMotionRow;
     private View checkMotionDot;
+    private TextView checkMotionGlyph;
     private TextView checkMotionStatus;
     private View checkPostureRow;
     private View checkPostureDot;
+    private TextView checkPostureGlyph;
     private TextView checkPostureStatus;
     private View checkStillnessRow;
     private View checkStillnessDot;
+    private TextView checkStillnessGlyph;
     private TextView checkStillnessStatus;
     private View checkPrivateRow;
     private View checkPrivateDot;
+    private TextView checkPrivateGlyph;
     private TextView checkPrivateStatus;
     private View checkMicRow;
     private View checkMicDot;
+    private TextView checkMicGlyph;
     private TextView checkMicStatus;
     private UiHapticFeedback haptics;
     private boolean permissionRequestInFlight;
@@ -117,21 +123,27 @@ public final class MainActivity extends Activity {
         }
         checkWifiRow = findViewById(R.id.check_wifi_row);
         checkWifiDot = findViewById(R.id.check_wifi_dot);
+        checkWifiGlyph = findViewById(R.id.check_wifi_glyph);
         checkWifiStatus = findViewById(R.id.check_wifi_status);
         checkMotionRow = findViewById(R.id.check_motion_row);
         checkMotionDot = findViewById(R.id.check_motion_dot);
+        checkMotionGlyph = findViewById(R.id.check_motion_glyph);
         checkMotionStatus = findViewById(R.id.check_motion_status);
         checkPostureRow = findViewById(R.id.check_posture_row);
         checkPostureDot = findViewById(R.id.check_posture_dot);
+        checkPostureGlyph = findViewById(R.id.check_posture_glyph);
         checkPostureStatus = findViewById(R.id.check_posture_status);
         checkStillnessRow = findViewById(R.id.check_stillness_row);
         checkStillnessDot = findViewById(R.id.check_stillness_dot);
+        checkStillnessGlyph = findViewById(R.id.check_stillness_glyph);
         checkStillnessStatus = findViewById(R.id.check_stillness_status);
         checkPrivateRow = findViewById(R.id.check_private_row);
         checkPrivateDot = findViewById(R.id.check_private_dot);
+        checkPrivateGlyph = findViewById(R.id.check_private_glyph);
         checkPrivateStatus = findViewById(R.id.check_private_status);
         checkMicRow = findViewById(R.id.check_mic_row);
         checkMicDot = findViewById(R.id.check_mic_dot);
+        checkMicGlyph = findViewById(R.id.check_mic_glyph);
         checkMicStatus = findViewById(R.id.check_mic_status);
 
         findViewById(R.id.arm_button).setOnClickListener(v -> onArmClicked());
@@ -366,12 +378,12 @@ public final class MainActivity extends Activity {
             boolean micGranted = PermissionChecks.hasRecordAudio(this);
             java.util.List<ConditionReadinessModel.Item> items =
                     ConditionReadinessModel.evaluate(snapshot, quietActive, micGranted);
-            bindConditionItem(checkWifiRow, checkWifiDot, checkWifiStatus, items.get(0));
-            bindConditionItem(checkMotionRow, checkMotionDot, checkMotionStatus, items.get(1));
-            bindConditionItem(checkPostureRow, checkPostureDot, checkPostureStatus, items.get(2));
-            bindConditionItem(checkStillnessRow, checkStillnessDot, checkStillnessStatus, items.get(3));
-            bindConditionItem(checkPrivateRow, checkPrivateDot, checkPrivateStatus, items.get(4));
-            bindConditionItem(checkMicRow, checkMicDot, checkMicStatus, items.get(5));
+            bindConditionItem(checkWifiRow, checkWifiDot, checkWifiGlyph, checkWifiStatus, items.get(0));
+            bindConditionItem(checkMotionRow, checkMotionDot, checkMotionGlyph, checkMotionStatus, items.get(1));
+            bindConditionItem(checkPostureRow, checkPostureDot, checkPostureGlyph, checkPostureStatus, items.get(2));
+            bindConditionItem(checkStillnessRow, checkStillnessDot, checkStillnessGlyph, checkStillnessStatus, items.get(3));
+            bindConditionItem(checkPrivateRow, checkPrivateDot, checkPrivateGlyph, checkPrivateStatus, items.get(4));
+            bindConditionItem(checkMicRow, checkMicDot, checkMicGlyph, checkMicStatus, items.get(5));
         }
     }
 
@@ -387,36 +399,44 @@ public final class MainActivity extends Activity {
     }
 
     private void bindConditionItem(
-            View row, View dot, TextView status, ConditionReadinessModel.Item item) {
+            View row, View dot, TextView glyph, TextView status, ConditionReadinessModel.Item item) {
         if (status == null || item == null) {
             return;
         }
         int colorRes;
         int textColorRes;
+        String symbol;
         switch (item.tone()) {
             case READY:
                 colorRes = R.color.lifelog_accent_synced;
                 textColorRes = R.color.lifelog_accent_synced;
+                symbol = "✓";
                 break;
             case WAITING:
                 colorRes = R.color.lifelog_accent_armed;
                 textColorRes = R.color.lifelog_accent_armed;
+                symbol = "…";
                 break;
             case BLOCKED:
                 colorRes = R.color.lifelog_accent_recording;
                 textColorRes = R.color.lifelog_accent_recording;
+                symbol = "✗";
                 break;
             case NEUTRAL:
             default:
                 colorRes = R.color.lifelog_accent_disarmed;
                 textColorRes = R.color.lifelog_ink_secondary;
+                symbol = "";
                 break;
         }
-        int dotColor = getColor(colorRes);
+        int boxColor = getColor(colorRes);
         if (dot != null) {
-            dot.setBackgroundTintList(ColorStateList.valueOf(dotColor));
+            dot.setBackgroundTintList(ColorStateList.valueOf(boxColor));
         }
-        status.setText(item.label() + ": " + item.readout());
+        if (glyph != null) {
+            glyph.setText(symbol);
+        }
+        status.setText(item.label());
         status.setTextColor(getColor(textColorRes));
         if (row != null) {
             row.setContentDescription(item.contentDescription());

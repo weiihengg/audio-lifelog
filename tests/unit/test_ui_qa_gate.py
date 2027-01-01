@@ -445,15 +445,28 @@ class UiQaGateTest(unittest.TestCase):
     def test_android_main_activity_has_six_semantic_condition_readiness_indicators(self) -> None:
         root = ET.parse(ACTIVITY_MAIN_XML).getroot()
         ns = "{http://schemas.android.com/apk/res/android}"
-        ids = {
-            elem.attrib.get(f"{ns}id", "").replace("@+id/", "")
+        by_id = {
+            elem.attrib.get(f"{ns}id", "").replace("@+id/", ""): elem
             for elem in root.iter()
             if f"{ns}id" in elem.attrib
         }
+        self.assertIn("condition_light_row", by_id, "Missing single-row light strip container")
+        light_row = by_id["condition_light_row"]
+        self.assertEqual(
+            light_row.attrib.get(f"{ns}orientation"),
+            "horizontal",
+            "Condition lights must render in a single horizontal row",
+        )
         for key in ("wifi", "motion", "posture", "stillness", "private", "mic"):
-            self.assertIn(f"check_{key}_row", ids, f"Missing condition row for {key}")
-            self.assertIn(f"check_{key}_dot", ids, f"Missing semantic dot for {key}")
-            self.assertIn(f"check_{key}_status", ids, f"Missing live readout for {key}")
+            self.assertIn(f"check_{key}_row", by_id, f"Missing condition cell for {key}")
+            self.assertIn(f"check_{key}_dot", by_id, f"Missing light box for {key}")
+            self.assertIn(f"check_{key}_glyph", by_id, f"Missing non-color symbol for {key}")
+            self.assertIn(f"check_{key}_status", by_id, f"Missing short bottom label for {key}")
+            self.assertEqual(
+                by_id[f"check_{key}_dot"].attrib.get(f"{ns}background"),
+                "@drawable/bg_condition_light_box",
+                f"check_{key}_dot must use the rounded light-box drawable",
+            )
         raw_xml = ACTIVITY_MAIN_XML.read_text(encoding="utf-8")
         self.assertNotIn("GlyphMatrixView", raw_xml)
         self.assertNotIn("GlyphBarView", raw_xml)
