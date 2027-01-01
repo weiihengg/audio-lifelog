@@ -30,7 +30,8 @@ public final class Settings {
             true,
             Collections.emptyList(),
             "",
-            UpdateChannel.STABLE);
+            UpdateChannel.STABLE,
+            15);
 
     private final DeskTriggerMode deskTriggerMode;
     private final boolean wifiFilterEnabled;
@@ -52,6 +53,7 @@ public final class Settings {
     private final List<QuietSchedule> quietSchedules;
     private final String workstationCertSha256;
     private final UpdateChannel updateChannel;
+    private final int glyphBrightnessPercent;
 
     private Settings(DeskTriggerMode deskTriggerMode, boolean wifiFilterEnabled,
             List<String> allowedSsids, boolean transitInhibitEnabled,
@@ -61,7 +63,7 @@ public final class Settings {
             boolean autoCheckUpdatesOnLaunch, SyncFrequency syncFrequency,
             DayOfWeek weeklySyncDay, boolean syncRequireCharging, boolean syncRequireUnmetered,
             List<QuietSchedule> quietSchedules, String workstationCertSha256,
-            UpdateChannel updateChannel) {
+            UpdateChannel updateChannel, int glyphBrightnessPercent) {
         this.deskTriggerMode = deskTriggerMode;
         this.wifiFilterEnabled = wifiFilterEnabled;
         this.allowedSsids = allowedSsids;
@@ -82,6 +84,7 @@ public final class Settings {
         this.quietSchedules = quietSchedules;
         this.workstationCertSha256 = workstationCertSha256 == null ? "" : workstationCertSha256;
         this.updateChannel = updateChannel == null ? UpdateChannel.STABLE : updateChannel;
+        this.glyphBrightnessPercent = Math.max(1, Math.min(100, glyphBrightnessPercent));
     }
 
     public static Settings defaults() {
@@ -186,6 +189,11 @@ public final class Settings {
         return updateChannel;
     }
 
+    /** Rear Nothing Glyph Matrix brightness scale (1..100%). */
+    public int glyphBrightnessPercent() {
+        return glyphBrightnessPercent;
+    }
+
     public Builder toBuilder() {
         return new Builder(this);
     }
@@ -212,6 +220,7 @@ public final class Settings {
         private List<QuietSchedule> quietSchedules;
         private String workstationCertSha256;
         private UpdateChannel updateChannel;
+        private int glyphBrightnessPercent;
 
         private Builder(Settings source) {
             this.deskTriggerMode = source.deskTriggerMode;
@@ -234,6 +243,7 @@ public final class Settings {
             this.quietSchedules = source.quietSchedules;
             this.workstationCertSha256 = source.workstationCertSha256;
             this.updateChannel = source.updateChannel;
+            this.glyphBrightnessPercent = source.glyphBrightnessPercent;
         }
 
         public Builder deskTriggerMode(DeskTriggerMode value) {
@@ -353,13 +363,18 @@ public final class Settings {
             return this;
         }
 
+        public Builder glyphBrightnessPercent(int percent) {
+            this.glyphBrightnessPercent = Math.max(1, Math.min(100, percent));
+            return this;
+        }
+
         public Settings build() {
             return new Settings(deskTriggerMode, wifiFilterEnabled, allowedSsids,
                     transitInhibitEnabled, debounceSeconds, liftGraceSeconds, nightlySyncEnabled,
                     workstation, retentionPolicy, preSharedToken, chunkDuration, wifiAutoArmOnRejoin,
                     autoCheckUpdatesOnLaunch, syncFrequency, weeklySyncDay,
                     syncRequireCharging, syncRequireUnmetered, quietSchedules,
-                    workstationCertSha256, updateChannel);
+                    workstationCertSha256, updateChannel, glyphBrightnessPercent);
         }
     }
 }

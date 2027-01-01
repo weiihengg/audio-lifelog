@@ -118,6 +118,7 @@ public final class GlyphHardwareFactory {
 
         private boolean connected;
         private boolean closed;
+        private boolean pendingClear;
         private int[] pendingFrame;
 
         private ReflectiveGlyphHardwareSink(
@@ -185,6 +186,12 @@ public final class GlyphHardwareFactory {
                     }
                 }
                 connected = true;
+                if (pendingClear) {
+                    pendingClear = false;
+                    pendingFrame = null;
+                    invokeTurnOffLocked();
+                    return;
+                }
                 int[] toFlush = pendingFrame;
                 pendingFrame = null;
                 if (toFlush != null) {
@@ -197,6 +204,26 @@ public final class GlyphHardwareFactory {
             synchronized (lock) {
                 connected = false;
             }
+        }
+
+        private static void safeWarn(String message) {
+            try {
+                Log.w(TAG, message);
+            } catch (RuntimeException ignored) {
+                // Unit tests run on pure JVM where android.util.Log is unmocked.
+            }
+        }
+
+        private void invokeTurnOffLocked() {
+            if (turnOff != null) {
+                try {
+                    turnOff.invoke(manager);
+                    return;
+                } catch (ReflectiveOperationException | SecurityException err) {
+                    Log.w(TAG, "Failed to turn off Glyph matrix; sending zero frame", err);
+                }
+            }
+            invokeSetFrame(new int[size * size]);
         }
 
         private void invokeSetFrame(int[] frame) {
@@ -222,10 +249,18 @@ public final class GlyphHardwareFactory {
             if (pwmFrame == null) {
                 return;
             }
+            int expectedLength = size * size;
+            if (frameSize != size || pwmFrame.length != expectedLength) {
+                safeWarn("Ignoring mismatched Glyph frame (expected " + size + "x" + size
+                        + " [" + expectedLength + "], got frameSize=" + frameSize
+                        + ", len=" + pwmFrame.length + ")");
+                return;
+            }
             synchronized (lock) {
                 if (closed) {
                     return;
                 }
+                pendingClear = false;
                 if (!connected) {
                     pendingFrame = pwmFrame.clone();
                     return;
@@ -242,17 +277,11 @@ public final class GlyphHardwareFactory {
                 }
                 pendingFrame = null;
                 if (!connected) {
+                    pendingClear = true;
                     return;
                 }
-                if (turnOff != null) {
-                    try {
-                        turnOff.invoke(manager);
-                        return;
-                    } catch (ReflectiveOperationException | SecurityException err) {
-                        Log.w(TAG, "Failed to turn off Glyph matrix; sending zero frame", err);
-                    }
-                }
-                invokeSetFrame(new int[size * size]);
+                pendingClear = false;
+                invokeTurnOffLocked();
             }
         }
 
@@ -265,6 +294,7 @@ public final class GlyphHardwareFactory {
                 boolean wasConnected = connected;
                 closed = true;
                 connected = false;
+                pendingClear = false;
                 pendingFrame = null;
                 if (wasConnected) {
                     if (turnOff != null) {

@@ -9,9 +9,11 @@ import android.os.IBinder;
 import android.os.Message;
 import android.os.Messenger;
 
+import com.audio.lifelog.debounce.State;
 import com.audio.lifelog.integration.LifelogStatusBus;
 import com.audio.lifelog.integration.LifelogStatusSnapshot;
 import com.audio.lifelog.service.LifelogCommands;
+import com.audio.lifelog.settings.SharedPreferencesSettingsRepository;
 
 import java.lang.reflect.Field;
 import java.util.function.Consumer;
@@ -116,18 +118,80 @@ public final class LifelogGlyphToyService extends Service {
         }
     }
 
+    private static final long SNAKE_TICK_MS = Math.round(GlyphMatrixRenderer.SNAKE_STEP_SECONDS * 1000.0);
+    private static final int RIPPLE_STEPS = 6;
+    private static final long RIPPLE_STEP_MS = 100L;
+
     private HandlerThread workerThread;
     private volatile Handler workerHandler;
     private Messenger messenger;
     private volatile LifelogGlyphToyController controller;
+    private volatile boolean bound;
     private Protocol protocol;
     private long startMs;
 
-    private final Consumer<LifelogStatusSnapshot> statusListener = snapshot -> {
-        if (workerHandler != null && controller != null) {
-            workerHandler.post(() -> controller.onSnapshot(snapshot, phaseSeconds()));
+    private final Runnable snakeTickRunnable = new Runnable() {
+        @Override
+        public void run() {
+            Handler h = workerHandler;
+            LifelogGlyphToyController c = controller;
+            if (!bound || h == null || c == null || c.currentState() != State.RECORDING) {
+                return;
+            }
+            c.setBrightnessPercent(readBrightnessPercent());
+            c.onTick(phaseSeconds());
+            h.postDelayed(this, SNAKE_TICK_MS);
         }
     };
+
+    private final Consumer<LifelogStatusSnapshot> statusListener = snapshot -> {
+        Handler h = workerHandler;
+        LifelogGlyphToyController c = controller;
+        if (h != null && c != null) {
+            h.post(() -> handleSnapshot(h, c, snapshot));
+        }
+    };
+
+    private void handleSnapshot(
+            Handler h, LifelogGlyphToyController c, LifelogStatusSnapshot snapshot) {
+        c.setBrightnessPercent(readBrightnessPercent());
+        LifelogGlyphToyController.TransitionKind transition = c.onSnapshot(snapshot, phaseSeconds());
+        h.removeCallbacks(snakeTickRunnable);
+        if (transition != LifelogGlyphToyController.TransitionKind.NONE) {
+            boolean outward = transition == LifelogGlyphToyController.TransitionKind.WATER_DROP_START;
+            playRipple(h, c, outward, 1);
+            return;
+        }
+        if (bound && c.currentState() == State.RECORDING) {
+            h.postDelayed(snakeTickRunnable, SNAKE_TICK_MS);
+        }
+    }
+
+    private void playRipple(
+            Handler h, LifelogGlyphToyController c, boolean outward, int step) {
+        if (!bound) {
+            return;
+        }
+        if (step <= RIPPLE_STEPS) {
+            double progress = (double) step / (RIPPLE_STEPS + 1);
+            c.onTransitionFrame(progress, outward);
+            h.postDelayed(() -> playRipple(h, c, outward, step + 1), RIPPLE_STEP_MS);
+            return;
+        }
+        // Settle cleanly into the active state (outer snake if RECORDING, dark/anchor otherwise).
+        c.onTick(phaseSeconds());
+        if (c.currentState() == State.RECORDING) {
+            h.postDelayed(snakeTickRunnable, SNAKE_TICK_MS);
+        }
+    }
+
+    private int readBrightnessPercent() {
+        try {
+            return new SharedPreferencesSettingsRepository(this).load().glyphBrightnessPercent();
+        } catch (RuntimeException ignored) {
+            return GlyphMatrixRenderer.DEFAULT_BRIGHTNESS_PERCENT;
+        }
+    }
 
     @Override
     public void onCreate() {
@@ -165,6 +229,7 @@ public final class LifelogGlyphToyService extends Service {
 
     @Override
     public IBinder onBind(Intent intent) {
+        bound = true;
         LifelogStatusBus.addListener(statusListener);
         statusListener.accept(LifelogStatusBus.current());
         return messenger.getBinder();
@@ -172,18 +237,27 @@ public final class LifelogGlyphToyService extends Service {
 
     @Override
     public boolean onUnbind(Intent intent) {
+        bound = false;
         LifelogStatusBus.removeListener(statusListener);
-        if (workerHandler != null && controller != null) {
-            workerHandler.post(controller::release);
+        Handler h = workerHandler;
+        LifelogGlyphToyController c = controller;
+        if (h != null && c != null) {
+            h.removeCallbacksAndMessages(null);
+            // Clear LEDs without permanently closing the sink so future rebinds succeed.
+            h.post(c::clearDisplay);
         }
         return false;
     }
 
     @Override
     public void onDestroy() {
+        bound = false;
         LifelogStatusBus.removeListener(statusListener);
-        if (workerHandler != null && controller != null) {
-            workerHandler.post(controller::release);
+        Handler h = workerHandler;
+        LifelogGlyphToyController c = controller;
+        if (h != null && c != null) {
+            h.removeCallbacksAndMessages(null);
+            h.post(c::release);
         }
         if (workerThread != null) {
             workerThread.quitSafely();

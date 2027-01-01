@@ -41,6 +41,7 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
     private static final String KEY_WIFI_AUTO_ARM = "wifi_auto_arm_on_rejoin";
     private static final String KEY_AUTO_UPDATE = "auto_check_updates_on_launch";
     private static final String KEY_UPDATE_CHANNEL = "update_channel";
+    private static final String KEY_GLYPH_BRIGHTNESS = "glyph_brightness_percent";
     private static final String KEY_QUIET_SCHEDULES = "quiet_schedules_v1";
 
     private final SharedPreferences prefs;
@@ -123,6 +124,8 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
                 Settings.defaults().autoCheckUpdatesOnLaunch()));
         builder.updateChannel(UpdateChannel.fromStored(
                 prefs.getString(KEY_UPDATE_CHANNEL, UpdateChannel.STABLE.name())));
+        builder.glyphBrightnessPercent(prefs.getInt(
+                KEY_GLYPH_BRIGHTNESS, Settings.defaults().glyphBrightnessPercent()));
         builder.quietSchedules(decodeQuietSchedules(prefs.getString(KEY_QUIET_SCHEDULES, "")));
         String certSha = prefs.getString(KEY_CERT_SHA256, "");
         builder.workstationCertSha256(certSha == null ? "" : certSha);
@@ -156,6 +159,7 @@ public final class SharedPreferencesSettingsRepository implements SettingsReposi
                 .putBoolean(KEY_WIFI_AUTO_ARM, settings.wifiAutoArmOnRejoin())
                 .putBoolean(KEY_AUTO_UPDATE, settings.autoCheckUpdatesOnLaunch())
                 .putString(KEY_UPDATE_CHANNEL, settings.updateChannel().name())
+                .putInt(KEY_GLYPH_BRIGHTNESS, settings.glyphBrightnessPercent())
                 .putString(KEY_QUIET_SCHEDULES, encodeQuietSchedules(settings.quietSchedules()));
         if (!editor.commit()) {
             throw new IllegalStateException("Failed to persist settings");

@@ -128,8 +128,10 @@ public class GlyphHardwareFactoryTest {
         assertNotNull(manager.callback);
 
         // Frames sent before onServiceConnected are buffered rather than pushed prematurely.
-        int[] firstFrame = new int[]{1, 2, 3};
-        int[] latestFrame = new int[]{4, 5, 6};
+        int[] firstFrame = new int[GlyphMatrixRenderer.SIZE_PHONE_3 * GlyphMatrixRenderer.SIZE_PHONE_3];
+        firstFrame[0] = 1;
+        int[] latestFrame = new int[GlyphMatrixRenderer.SIZE_PHONE_3 * GlyphMatrixRenderer.SIZE_PHONE_3];
+        latestFrame[0] = 4;
         sink.showFrame(firstFrame, GlyphMatrixRenderer.SIZE_PHONE_3);
         sink.showFrame(latestFrame, GlyphMatrixRenderer.SIZE_PHONE_3);
         assertEquals(List.of("init"), manager.calls);
@@ -142,7 +144,8 @@ public class GlyphHardwareFactoryTest {
 
         // Disconnecting pauses direct frame pushes and re-buffers until reconnect.
         manager.callback.onServiceDisconnected(null);
-        int[] afterDisconnect = new int[]{7, 8, 9};
+        int[] afterDisconnect = new int[GlyphMatrixRenderer.SIZE_PHONE_3 * GlyphMatrixRenderer.SIZE_PHONE_3];
+        afterDisconnect[0] = 7;
         sink.showFrame(afterDisconnect, GlyphMatrixRenderer.SIZE_PHONE_3);
         assertEquals(3, manager.calls.size());
 
@@ -193,7 +196,8 @@ public class GlyphHardwareFactoryTest {
         GlyphHardwareSink sink = GlyphHardwareFactory.createReflectiveSink(
                 manager, "DEVICE_25111p", GlyphMatrixRenderer.SIZE_PHONE_4A_PRO, FakeCallback.class);
 
-        int[] frame = new int[]{10, 20};
+        int[] frame = new int[GlyphMatrixRenderer.SIZE_PHONE_4A_PRO * GlyphMatrixRenderer.SIZE_PHONE_4A_PRO];
+        frame[0] = 10;
         manager.callback.onServiceConnected(null);
         sink.showFrame(frame, GlyphMatrixRenderer.SIZE_PHONE_4A_PRO);
         assertArrayEquals(frame, manager.lastMatrixFrame);
@@ -220,5 +224,24 @@ public class GlyphHardwareFactoryTest {
         assertEquals(LifelogGlyphToyController.EVENT_CHANGE, fallback.eventChange);
         assertEquals(LifelogGlyphToyController.EVENT_ACTION_DOWN, fallback.eventActionDown);
         assertEquals(LifelogGlyphToyController.EVENT_AOD, fallback.eventAod);
+    }
+
+    @Test
+    public void clearWhileDisconnectedFlushesTurnOffOnConnectAndRejectsBadFrameLength() throws Exception {
+        FakeGlyphMatrixManager manager = new FakeGlyphMatrixManager(true);
+        GlyphHardwareSink sink = GlyphHardwareFactory.createReflectiveSink(
+                manager, "DEVICE_25111p", GlyphMatrixRenderer.SIZE_PHONE_4A_PRO, FakeCallback.class);
+
+        // Queue a frame, then clear while still disconnected -> clear must win on reconnect.
+        int[] valid = new int[GlyphMatrixRenderer.SIZE_PHONE_4A_PRO * GlyphMatrixRenderer.SIZE_PHONE_4A_PRO];
+        valid[0] = 120;
+        sink.showFrame(valid, GlyphMatrixRenderer.SIZE_PHONE_4A_PRO);
+        sink.clear();
+        manager.callback.onServiceConnected(null);
+        assertEquals(List.of("init", "register:DEVICE_25111p", "turnOff"), manager.calls);
+
+        // Mismatched length must be dropped safely without invoking the manager.
+        sink.showFrame(new int[]{1, 2, 3}, GlyphMatrixRenderer.SIZE_PHONE_4A_PRO);
+        assertEquals(List.of("init", "register:DEVICE_25111p", "turnOff"), manager.calls);
     }
 }
