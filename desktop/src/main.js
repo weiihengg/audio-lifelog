@@ -1,5 +1,10 @@
 import { ipc } from "./core/ipc.js";
-import { createStore, selectActiveSession, selectVisibleSessions } from "./core/store.js";
+import {
+  createStore,
+  fetchPhoneRecordingsWithFallback,
+  selectActiveSession,
+  selectVisibleSessions,
+} from "./core/store.js";
 import { mountInspector } from "./views/inspector.js";
 import { mountSessionList } from "./views/session_list.js";
 import { mountSettingsModal } from "./views/settings_modal.js";
@@ -8,22 +13,26 @@ import { mountSidebar } from "./views/sidebar.js";
 const store = createStore();
 let pollingBusy = false;
 let lastReceiverError = "";
+let lastPhoneError = "";
 
 async function refreshAll() {
   try {
-    const [status, llmConfig, hindsightConfig, sessions] = await Promise.all([
+    const [status, llmConfig, hindsightConfig, sessions, phoneResult] = await Promise.all([
       ipc.getStatus(),
       ipc.getLlmConfig(),
       ipc.getHindsightConfig().catch(() => null),
       ipc.getSessions(),
+      fetchPhoneRecordingsWithFallback(() => ipc.listPhoneRecordings(), store.getState().phoneRecordings),
     ]);
     lastReceiverError = status?.receiver_error || "";
+    lastPhoneError = phoneResult.phoneError;
     store.setState({
       status,
       llmConfig,
       hindsightConfig,
       sessions,
-      globalError: lastReceiverError,
+      phoneRecordings: phoneResult.phoneRecordings,
+      globalError: lastReceiverError || lastPhoneError,
     });
   } catch (err) {
     store.setState({ globalError: `Could not connect to workstation service: ${err}` });
@@ -34,20 +43,29 @@ async function refreshSessionsOnly() {
   if (pollingBusy) return;
   pollingBusy = true;
   try {
-    const [status, sessions] = await Promise.all([
+    const [status, sessions, phoneResult] = await Promise.all([
       ipc.getStatus(),
       ipc.getSessions(),
+      fetchPhoneRecordingsWithFallback(() => ipc.listPhoneRecordings(), store.getState().phoneRecordings),
     ]);
-    const patch = { status, sessions };
+    const patch = { status, sessions, phoneRecordings: phoneResult.phoneRecordings };
     const nextReceiverError = status?.receiver_error || "";
     if (nextReceiverError) {
       lastReceiverError = nextReceiverError;
       patch.globalError = nextReceiverError;
+    } else if (phoneResult.phoneError) {
+      lastPhoneError = phoneResult.phoneError;
+      patch.globalError = phoneResult.phoneError;
     } else if (lastReceiverError) {
       if (store.getState().globalError === lastReceiverError) {
         patch.globalError = "";
       }
       lastReceiverError = "";
+    } else if (lastPhoneError) {
+      if (store.getState().globalError === lastPhoneError) {
+        patch.globalError = "";
+      }
+      lastPhoneError = "";
     }
     store.setState(patch);
   } catch (err) {

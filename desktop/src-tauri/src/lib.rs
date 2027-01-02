@@ -21,9 +21,10 @@ use workstation_core::processor::{
 };
 use workstation_core::receiver::{build_router, ReceiverState, DEFAULT_PORT};
 use workstation_core::storage::{
-    ensure_layout, is_safe_segment, list_sessions, load_or_create_token, load_storage_root,
-    read_session_audio_bytes, regenerate_token, resolve_session_file, sanitize_segment,
-    save_storage_root, SessionSummary, TransferRecord, ALLOWED_AUDIO_EXTS,
+    ensure_layout, is_safe_segment, list_sessions, load_or_create_token, load_phone_manifest,
+    load_storage_root, merge_phone_manifest_with_sessions, read_session_audio_bytes,
+    regenerate_token, resolve_session_file, sanitize_segment, save_storage_root,
+    PhoneRecordingView, SessionSummary, TransferRecord, ALLOWED_AUDIO_EXTS,
 };
 use workstation_core::tls::{load_or_create_tls_identity, rustls_server_config, serve_tls};
 use workstation_core::updater::{
@@ -214,6 +215,22 @@ fn get_transfers(state: State<'_, AppState>) -> Result<Vec<TransferRecord>, Stri
 fn get_sessions(state: State<'_, AppState>) -> Result<Vec<SessionSummary>, String> {
     let root = read_lock(&state.receiver.storage_root, "storage_root")?.clone();
     list_sessions(&root).map_err(|e| format!("Failed to list sessions: {e}"))
+}
+
+#[tauri::command]
+fn list_phone_recordings(state: State<'_, AppState>) -> Result<Vec<PhoneRecordingView>, String> {
+    let root = read_lock(&state.receiver.storage_root, "storage_root")?.clone();
+    let known_shas: HashSet<String> = read_lock(&state.receiver.transfers, "transfers")?
+        .iter()
+        .map(|t| t.sha256.to_ascii_lowercase())
+        .collect();
+    let manifest = load_phone_manifest(&root)?;
+    let local = list_sessions(&root).map_err(|e| format!("Failed to list sessions: {e}"))?;
+    Ok(merge_phone_manifest_with_sessions(
+        &manifest,
+        &local,
+        &known_shas,
+    ))
 }
 
 #[tauri::command]
@@ -833,6 +850,7 @@ pub fn run() {
             get_status,
             get_transfers,
             get_sessions,
+            list_phone_recordings,
             get_session_file_text,
             get_session_audio_bytes,
             save_session_file_as,

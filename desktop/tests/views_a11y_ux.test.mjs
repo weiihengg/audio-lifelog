@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createStore } from "../src/core/store.js";
 import { FakeElement, installFakeDom } from "./helpers/fake_dom.mjs";
 
@@ -313,6 +314,159 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       store.setState({ search: "zzz-missing" });
       list.render(store.getState());
       assert.match(el.textContent, /No recordings match your search/i);
+    } finally {
+      restore();
+    }
+  });
+
+  it("session list groups recordings by day, collapses older days, auto-expands on search, and shows On phone badge (#131)", async () => {
+    const restore = installFakeDom();
+    try {
+      const { mountSessionList } = await import("../src/views/session_list.js");
+      const nowMs = new Date(2026, 11, 30, 15, 0, 0).getTime();
+      const todayMs = new Date(2026, 11, 30, 9, 15, 0).getTime();
+      const yestMs = new Date(2026, 11, 29, 17, 45, 0).getTime();
+      const store = createStore({
+        sessions: [
+          { session_id: "2026-12-30_local_standup", stage: "Incoming", files: [] },
+        ],
+        phoneRecordings: [
+          {
+            session_id: "2026-12-30_phone_memo",
+            display_name: "Walk memo",
+            recorded_at_ms: todayMs,
+            duration_ms: 95_000,
+            size_bytes: 512_000,
+            sync_status: "on_phone",
+          },
+          {
+            session_id: "2026-12-29_phone_lecture",
+            display_name: "History lecture",
+            recorded_at_ms: yestMs,
+            duration_ms: 300_000,
+            size_bytes: 2_048_000,
+            sync_status: "on_phone",
+          },
+        ],
+      });
+      const el = new FakeElement("section");
+      const list = mountSessionList(el, store, { now: () => nowMs });
+      list.render(store.getState());
+
+      const headers = el.querySelectorAll(".day-group-header");
+      assert.equal(headers.length, 2);
+      assert.equal(headers[0].getAttribute("aria-expanded"), "true", "most recent day expanded by default");
+      assert.equal(headers[1].getAttribute("aria-expanded"), "false", "older days collapsed by default");
+      const todayPanelId = headers[0].getAttribute("aria-controls");
+      const yestPanelId = headers[1].getAttribute("aria-controls");
+      assert.ok(todayPanelId && el.querySelector(`#${todayPanelId}`), "aria-controls must reference panel id");
+      assert.ok(yestPanelId && el.querySelector(`#${yestPanelId}`), "collapsed aria-controls must reference panel id");
+      assert.equal(el.querySelector(`#${todayPanelId}`).hidden, false);
+      assert.equal(el.querySelector(`#${yestPanelId}`).hidden, true);
+      assert.match(headers[0].textContent, /Today/);
+      assert.match(headers[1].textContent, /Yesterday/);
+
+      // On phone row displays badge (icon + text) and metadata
+      const phoneRow = el.querySelector('[data-sync-status="on_phone"]');
+      assert.ok(phoneRow, "on_phone row must render in Inbox");
+      assert.match(phoneRow.querySelector(".on-phone-badge").textContent, /On phone/);
+      assert.match(phoneRow.querySelector(".session-row-meta").textContent, /1:35/);
+
+      // Expand Yesterday manually, verify in-place focus retention and state survives refresh
+      headers[1].focus();
+      await headers[1].click();
+      assert.equal(document.activeElement, headers[1], "toggle keeps keyboard focus on same button");
+      assert.equal(el.querySelectorAll(".day-group-header")[1].getAttribute("aria-expanded"), "true");
+      assert.equal(el.querySelector(`#${yestPanelId}`).hidden, false);
+      list.render(store.getState());
+      assert.equal(el.querySelectorAll(".day-group-header")[1].getAttribute("aria-expanded"), "true");
+      assert.equal(
+        document.activeElement?.getAttribute("data-day-toggle"),
+        "2026-12-29",
+        "re-render restores focus to focused day header"
+      );
+
+      // Collapse Yesterday, then search matching yesterday auto-expands it; clicking during search must not corrupt saved manual state
+      await el.querySelectorAll(".day-group-header")[1].click();
+      assert.equal(el.querySelectorAll(".day-group-header")[1].getAttribute("aria-expanded"), "false");
+      store.setState({ search: "History" });
+      list.render(store.getState());
+      const matchHeaders = el.querySelectorAll(".day-group-header");
+      assert.equal(matchHeaders.length, 1);
+      assert.equal(matchHeaders[0].getAttribute("aria-expanded"), "true");
+      await matchHeaders[0].click();
+      assert.equal(matchHeaders[0].getAttribute("aria-expanded"), "true", "search match stays expanded on click");
+
+      store.setState({ search: "" });
+      list.render(store.getState());
+      assert.equal(el.querySelectorAll(".day-group-header")[1].getAttribute("aria-expanded"), "false");
+
+      // Reduced-motion CSS disables .day-group-header transition
+      const componentsCss = readFileSync(
+        new URL("../src/styles/components.css", import.meta.url),
+        "utf8"
+      );
+      const reducedMotionBlock = componentsCss.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/);
+      assert.ok(reducedMotionBlock, "prefers-reduced-motion block must exist in components.css");
+      assert.match(
+        reducedMotionBlock[1],
+        /\.day-group-header\s*\{\s*transition:\s*none;\s*\}/,
+        ".day-group-header must disable transition under prefers-reduced-motion"
+      );
+
+      // On a fresh list where Yesterday was not manually collapsed, emptying Today auto-expands Yesterday
+      const el2 = new FakeElement("section");
+      const store2 = createStore({
+        sessions: [{ session_id: "2026-12-30_local_standup", stage: "Incoming", files: [] }],
+        phoneRecordings: [store.getState().phoneRecordings[1]],
+      });
+      const list2 = mountSessionList(el2, store2, { now: () => nowMs });
+      list2.render(store2.getState());
+      assert.equal(el2.querySelectorAll(".day-group-header")[1].getAttribute("aria-expanded"), "false");
+      store2.setState({ sessions: [] });
+      list2.render(store2.getState());
+      const onlyHeaders = el2.querySelectorAll(".day-group-header");
+      assert.equal(onlyHeaders.length, 1);
+      assert.match(onlyHeaders[0].textContent, /Yesterday/);
+      assert.equal(onlyHeaders[0].getAttribute("aria-expanded"), "true");
+    } finally {
+      restore();
+    }
+  });
+
+  it("inspector disables playback for On phone metadata-only recordings (#131)", async () => {
+    const restore = installFakeDom();
+    try {
+      const { mountInspector } = await import("../src/views/inspector.js");
+      const store = createStore({
+        nav: "inbox",
+        sessions: [],
+        phoneRecordings: [
+          {
+            session_id: "2026-12-30_remote",
+            display_name: "Voice memo on phone",
+            recorded_at_ms: new Date(2026, 11, 30, 10, 0, 0).getTime(),
+            duration_ms: 60_000,
+            size_bytes: 256_000,
+            sync_status: "on_phone",
+          },
+        ],
+      });
+      const el = new FakeElement("main");
+      const render = mountInspector(el, store, {
+        onTranscribe() {},
+        onSummarize() {},
+        onImport() {},
+        onOpenSettings() {},
+      });
+      render(store.getState());
+
+      assert.match(el.querySelector(".doc-title").textContent, /Voice memo on phone/);
+      assert.match(el.querySelector(".on-phone-badge").textContent, /On phone/);
+      const playBtn = el.querySelector(".play-toggle");
+      assert.ok(playBtn, "shows disabled Play button for On phone recording");
+      assert.equal(playBtn.disabled, true);
+      assert.match(el.querySelector(".audio-disabled-note").textContent, /still on your phone/i);
     } finally {
       restore();
     }

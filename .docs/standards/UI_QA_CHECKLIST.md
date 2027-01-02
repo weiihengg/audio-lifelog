@@ -44,6 +44,15 @@ Persistent single-source scorecard for agents and reviewers verifying **ease of 
 | UX-MEM-03 | **Status pill, retry & duplicate-click guard** — Inspector displays `Indexed` / `Pending` / `Sync failed`, `role="alert"` error callout, `Needs Retry` count/filter inclusion, `Indexing…` disabled button during active retain, and `Re-index` after clearing. | `PASS` | `N/A` | `desktop/tests/hindsight_ui.test.mjs`, `desktop/tests/store.test.mjs`. |
 | UX-MEM-04 | **Live self-hosted Hindsight server & native WebView** — end-to-end retain against a running Hindsight server on macOS/Windows packaged apps. | `NOT EXECUTED (OS/hardware gap)` | `N/A` | Manual verification required with a running Hindsight server. |
 
+## 2c. Phone Metadata Discovery & Day-Grouped List (#131)
+
+| ID | User-Facing Expectation | Desktop | Android | Automated Seam |
+|---|---|---|---|---|
+| UX-DAY-01 | **Default expand & collapse persistence** — recordings group newest-first (`Today`, `Yesterday`, formatted date, `Earlier`) with the most recent day expanded by default, older days collapsed, manual toggles persisting across refreshes, and the new first bucket auto-expanding if the prior first day empties. | `PASS` | `N/A` | `desktop/tests/views_a11y_ux.test.mjs`, `desktop/tests/store.test.mjs` (`groupRecordingsByDay`, `extractRecordingTimestampMs`). |
+| UX-DAY-02 | **Search auto-expand without losing manual state** — typing a search query auto-expands matching days; clearing search restores prior manual expand/collapse choices. | `PASS` | `N/A` | `desktop/tests/views_a11y_ux.test.mjs`. |
+| UX-DAY-03 | **`On phone` badge & disabled playback** — metadata-only phone recordings show `↗ On phone` (icon + text, never color alone) and disable Play in the Inspector with a plain-English note until imported. | `PASS` | `PASS` | `desktop/tests/views_a11y_ux.test.mjs`, `PhoneManifestBuilderTest`. |
+| UX-DAY-04 | **Day-group keyboard accessibility & reduced motion** — day headers expose `aria-expanded` and `aria-controls` pointing at a live panel `id`, toggle in place without losing focus (and restore focus across re-renders), and disable header transitions under `prefers-reduced-motion: reduce`. | `PASS` | `N/A` | `desktop/tests/views_a11y_ux.test.mjs` (includes `prefers-reduced-motion` assertion on `desktop/src/styles/components.css`). |
+
 ## 3. High-Quality Visual Design, Accessibility & Anti-Slop Gates
 
 | ID | Standard | Status | Automated Seam |
