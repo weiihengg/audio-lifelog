@@ -1,3 +1,4 @@
+import { createAppSliceGuard } from "./core/app_slice.js";
 import { ipc } from "./core/ipc.js";
 import { applyProgressEvent } from "./core/model_catalog.js";
 import {
@@ -215,40 +216,7 @@ const renderInspector = mountInspector(document.getElementById("inspector-pane")
   onOpenSettings: (tab) => settingsModal.open(tab),
 });
 
-let prevAppSlice = null;
-function hasAppSliceChanged(state) {
-  const prev = prevAppSlice;
-  const next = {
-    globalError: state.globalError,
-    nav: state.nav,
-    search: state.search,
-    selectedId: state.selectedId,
-    inspectorTab: state.inspectorTab,
-    status: state.status,
-    sessions: state.sessions,
-    llmConfig: state.llmConfig,
-    hindsightConfig: state.hindsightConfig,
-    whisperModel: state.whisperModel,
-    updateChannel: state.updateChannel,
-    inFlight: state.inFlight,
-  };
-  prevAppSlice = next;
-  if (!prev) return true;
-  return (
-    prev.globalError !== next.globalError ||
-    prev.nav !== next.nav ||
-    prev.search !== next.search ||
-    prev.selectedId !== next.selectedId ||
-    prev.inspectorTab !== next.inspectorTab ||
-    prev.status !== next.status ||
-    prev.sessions !== next.sessions ||
-    prev.llmConfig !== next.llmConfig ||
-    prev.hindsightConfig !== next.hindsightConfig ||
-    prev.whisperModel !== next.whisperModel ||
-    prev.updateChannel !== next.updateChannel ||
-    prev.inFlight !== next.inFlight
-  );
-}
+const hasAppSliceChanged = createAppSliceGuard();
 
 store.subscribe((state) => {
   if (!hasAppSliceChanged(state)) return;
