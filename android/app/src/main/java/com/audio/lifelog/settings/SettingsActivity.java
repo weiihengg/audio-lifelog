@@ -75,9 +75,11 @@ public final class SettingsActivity extends Activity {
     private static final int[] DEBOUNCE_RADIO_IDS = {
             R.id.debounce_15_radio, R.id.debounce_30_radio, R.id.debounce_60_radio
     };
+    private static final int DEBOUNCE_CUSTOM_RADIO_ID = R.id.debounce_custom_radio;
     private static final int[] LIFT_GRACE_RADIO_IDS = {
             View.generateViewId(), View.generateViewId(), View.generateViewId()
     };
+    private static final int LIFT_GRACE_CUSTOM_RADIO_ID = View.generateViewId();
     private static final long[] TIMING_PRESET_SECONDS = {15L, 30L, 60L};
     /** Orders match ChunkDuration's declaration and the radio layout; never re-sort one alone. */
     private static final int[] CHUNK_RADIO_IDS = {
@@ -101,8 +103,10 @@ public final class SettingsActivity extends Activity {
     private WifiSsidReader ssidReader;
     private CompoundButton transitInhibit;
     private RadioGroup debounceGroup;
+    private View debounceCustomRow;
     private EditText debounceCustom;
     private RadioGroup liftGraceGroup;
+    private View liftGraceCustomRow;
     private EditText liftGraceCustom;
     private android.widget.LinearLayout quietSchedulesList;
     private RadioGroup chunkGroup;
@@ -142,6 +146,15 @@ public final class SettingsActivity extends Activity {
         repository = new SharedPreferencesSettingsRepository(this);
         haptics = UiHapticFeedback.from(this);
         setContentView(R.layout.activity_settings);
+        View backButton = findViewById(R.id.back_button);
+        if (backButton != null) {
+            backButton.setOnClickListener(v -> {
+                if (haptics != null) {
+                    haptics.performClick();
+                }
+                finish();
+            });
+        }
 
         deskMode = findViewById(R.id.desk_mode_spinner);
         applyMonochromeAdapter(deskMode, R.array.desk_modes);
@@ -153,10 +166,12 @@ public final class SettingsActivity extends Activity {
         ssidReader = new WifiSsidReader(this);
         transitInhibit = findViewById(R.id.transit_inhibit_toggle);
         debounceGroup = findViewById(R.id.debounce_group);
-        debounceCustom = buildCustomSecondsInput(debounceGroup, "Custom debounce (seconds)");
-        liftGraceGroup = buildLiftGraceGroup(debounceGroup);
-        liftGraceCustom = buildCustomSecondsInput(liftGraceGroup, "Custom lift grace (seconds)");
-        quietSchedulesList = buildQuietSchedulesSection(liftGraceCustom);
+        debounceCustomRow = buildCustomSecondsRow(debounceGroup, "e.g. 90");
+        debounceCustom = debounceCustomRow.findViewWithTag("custom_seconds_input");
+        liftGraceGroup = buildLiftGraceGroup(debounceCustomRow);
+        liftGraceCustomRow = buildCustomSecondsRow(liftGraceGroup, "e.g. 45");
+        liftGraceCustom = liftGraceCustomRow.findViewWithTag("custom_seconds_input");
+        quietSchedulesList = buildQuietSchedulesSection(liftGraceCustomRow);
         chunkGroup = findViewById(R.id.chunk_group);
         nightlySync = findViewById(R.id.nightly_sync_toggle);
         syncFrequencyGroup = findViewById(R.id.sync_frequency_group);
@@ -210,8 +225,10 @@ public final class SettingsActivity extends Activity {
             wifiAutoArm.setChecked(settings.wifiAutoArmOnRejoin());
             allowedSsids.setText(String.join(", ", settings.allowedSsids()));
             transitInhibit.setChecked(settings.transitInhibitEnabled() && motionAccessGranted());
-            syncTimingControls(debounceGroup, DEBOUNCE_RADIO_IDS, debounceCustom, settings.debounceSeconds());
-            syncTimingControls(liftGraceGroup, LIFT_GRACE_RADIO_IDS, liftGraceCustom, settings.liftGraceSeconds());
+            syncTimingControls(debounceGroup, DEBOUNCE_RADIO_IDS, DEBOUNCE_CUSTOM_RADIO_ID,
+                    debounceCustomRow, debounceCustom, settings.debounceSeconds());
+            syncTimingControls(liftGraceGroup, LIFT_GRACE_RADIO_IDS, LIFT_GRACE_CUSTOM_RADIO_ID,
+                    liftGraceCustomRow, liftGraceCustom, settings.liftGraceSeconds());
             renderQuietSchedules(settings.quietSchedules());
             chunkGroup.check(CHUNK_RADIO_IDS[settings.chunkDuration().ordinal()]);
             nightlySync.setChecked(settings.nightlySyncEnabled());
@@ -251,7 +268,9 @@ public final class SettingsActivity extends Activity {
         deskMode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                saveFromViews();
+                if (!suppressToggleSave) {
+                    saveFromViews();
+                }
             }
 
             @Override
@@ -404,10 +423,20 @@ public final class SettingsActivity extends Activity {
             if (haptics != null) {
                 haptics.performTick();
             }
+            if (checkedId == DEBOUNCE_CUSTOM_RADIO_ID) {
+                debounceCustomRow.setVisibility(View.VISIBLE);
+                debounceCustom.requestFocus();
+                showKeyboard(debounceCustom);
+                return;
+            }
             long preset = presetSecondsFor(checkedId, DEBOUNCE_RADIO_IDS, 30L);
             suppressToggleSave = true;
             try {
+                debounceCustom.setError(null);
                 debounceCustom.setText(Long.toString(preset));
+                debounceCustom.clearFocus();
+                hideKeyboard(debounceCustom);
+                debounceCustomRow.setVisibility(View.GONE);
             } finally {
                 suppressToggleSave = false;
             }
@@ -420,10 +449,20 @@ public final class SettingsActivity extends Activity {
             if (haptics != null) {
                 haptics.performTick();
             }
+            if (checkedId == LIFT_GRACE_CUSTOM_RADIO_ID) {
+                liftGraceCustomRow.setVisibility(View.VISIBLE);
+                liftGraceCustom.requestFocus();
+                showKeyboard(liftGraceCustom);
+                return;
+            }
             long preset = presetSecondsFor(checkedId, LIFT_GRACE_RADIO_IDS, 30L);
             suppressToggleSave = true;
             try {
+                liftGraceCustom.setError(null);
                 liftGraceCustom.setText(Long.toString(preset));
+                liftGraceCustom.clearFocus();
+                hideKeyboard(liftGraceCustom);
+                liftGraceCustomRow.setVisibility(View.GONE);
             } finally {
                 suppressToggleSave = false;
             }
@@ -433,7 +472,9 @@ public final class SettingsActivity extends Activity {
         retention.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                saveFromViews();
+                if (!suppressToggleSave) {
+                    saveFromViews();
+                }
             }
 
             @Override
@@ -457,8 +498,12 @@ public final class SettingsActivity extends Activity {
             public void afterTextChanged(Editable s) { }
         };
         allowedSsids.addTextChangedListener(onText);
-        debounceCustom.addTextChangedListener(customTimingWatcher(debounceGroup, DEBOUNCE_RADIO_IDS));
-        liftGraceCustom.addTextChangedListener(customTimingWatcher(liftGraceGroup, LIFT_GRACE_RADIO_IDS));
+        debounceCustom.setContentDescription("Custom pause and resume window in seconds");
+        liftGraceCustom.setContentDescription("Custom lift grace window in seconds");
+        debounceCustom.addTextChangedListener(customTimingWatcher(
+                debounceGroup, DEBOUNCE_RADIO_IDS, DEBOUNCE_CUSTOM_RADIO_ID, debounceCustom, 1L));
+        liftGraceCustom.addTextChangedListener(customTimingWatcher(
+                liftGraceGroup, LIFT_GRACE_RADIO_IDS, LIFT_GRACE_CUSTOM_RADIO_ID, liftGraceCustom, 0L));
         workstationHost.addTextChangedListener(onText);
         workstationPort.addTextChangedListener(onText);
         preSharedToken.addTextChangedListener(onText);
@@ -829,7 +874,7 @@ public final class SettingsActivity extends Activity {
         } catch (IllegalArgumentException invalid) {
             LifelogDialogs.builder(this)
                     .setTitle(R.string.settings_pairing_qr_invalid_title)
-                    .setMessage(invalid.getMessage())
+                    .setMessage(R.string.settings_pairing_qr_invalid_message)
                     .setPositiveButton(android.R.string.ok, null)
                     .show();
             return false;
@@ -957,7 +1002,7 @@ public final class SettingsActivity extends Activity {
         Settings current = repository.load();
         SyncTarget target = SyncTarget.resolve(current.workstation(), null);
         if (!target.resolved()) {
-            showProbeStatus(ProbeResult.unreachable("Configure a manual URL or host:port first").formatSummary());
+            showProbeStatus(getString(R.string.settings_workstation_address_required));
             return;
         }
         showProbeStatus(getString(R.string.settings_testing_connection));
@@ -1060,7 +1105,9 @@ public final class SettingsActivity extends Activity {
         return SyncFrequency.DAILY;
     }
 
-    private void syncTimingControls(RadioGroup group, int[] radioIds, EditText input, long seconds) {
+    private void syncTimingControls(
+            RadioGroup group, int[] radioIds, int customRadioId, View customRow,
+            EditText input, long seconds) {
         int match = -1;
         for (int i = 0; i < TIMING_PRESET_SECONDS.length; i++) {
             if (TIMING_PRESET_SECONDS[i] == seconds) {
@@ -1070,8 +1117,14 @@ public final class SettingsActivity extends Activity {
         }
         if (match != -1) {
             group.check(match);
+            if (customRow != null) {
+                customRow.setVisibility(View.GONE);
+            }
         } else {
-            group.clearCheck();
+            group.check(customRadioId);
+            if (customRow != null) {
+                customRow.setVisibility(View.VISIBLE);
+            }
         }
         input.setText(Long.toString(seconds));
     }
@@ -1085,7 +1138,24 @@ public final class SettingsActivity extends Activity {
         return fallback;
     }
 
-    private TextWatcher customTimingWatcher(RadioGroup group, int[] radioIds) {
+    private void showKeyboard(View target) {
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.showSoftInput(target, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        }
+    }
+
+    private void hideKeyboard(View target) {
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(target.getWindowToken(), 0);
+        }
+    }
+
+    private TextWatcher customTimingWatcher(
+            RadioGroup group, int[] radioIds, int customRadioId, EditText input, long minAllowed) {
         return new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
@@ -1095,8 +1165,9 @@ public final class SettingsActivity extends Activity {
                 if (suppressToggleSave) {
                     return;
                 }
-                long parsed = parsePositiveSeconds(s.toString(), -1L, 0L);
-                if (parsed >= 0) {
+                long parsed = parsePositiveSeconds(s.toString(), -1L, minAllowed);
+                if (parsed >= minAllowed) {
+                    input.setError(null);
                     suppressToggleSave = true;
                     try {
                         int match = -1;
@@ -1109,12 +1180,14 @@ public final class SettingsActivity extends Activity {
                         if (match != -1) {
                             group.check(match);
                         } else {
-                            group.clearCheck();
+                            group.check(customRadioId);
                         }
                     } finally {
                         suppressToggleSave = false;
                     }
                     saveFromViews();
+                } else {
+                    input.setError(getString(R.string.settings_custom_seconds_invalid, minAllowed));
                 }
             }
 
@@ -1143,33 +1216,51 @@ public final class SettingsActivity extends Activity {
         return liftGraceCustom;
     }
 
-    private EditText buildCustomSecondsInput(View anchor, String hint) {
+    private View buildCustomSecondsRow(View anchor, String hint) {
         android.view.ViewGroup parent = (android.view.ViewGroup) anchor.getParent();
+        android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+        row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setBackgroundResource(R.drawable.bg_input_surface);
+        row.setPadding(dp(12), dp(2), dp(12), dp(2));
+        row.setVisibility(View.GONE);
+
         EditText input = new EditText(this);
+        input.setTag("custom_seconds_input");
         input.setHint(hint);
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        input.setBackgroundResource(R.drawable.bg_pill_outline);
+        input.setBackground(null);
         input.setTextColor(getColor(R.color.lifelog_ink_primary));
         input.setHintTextColor(getColor(R.color.lifelog_ink_tertiary));
-        input.setTextSize(13f);
-        int padH = dp(12);
-        int padV = dp(8);
-        input.setPadding(padH, padV, padH, padV);
+        input.setFontFeatureSettings("tnum");
+        input.setTextSize(14f);
+        input.setMinHeight(dp(48));
+        row.addView(input, new android.widget.LinearLayout.LayoutParams(
+                0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView unit = new TextView(this);
+        unit.setText(R.string.settings_seconds_unit);
+        unit.setTextColor(getColor(R.color.lifelog_ink_secondary));
+        unit.setTextSize(12f);
+        unit.setPadding(dp(8), 0, 0, 0);
+        row.addView(unit);
+
         android.widget.LinearLayout.LayoutParams params = new android.widget.LinearLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(8);
         int index = parent.indexOfChild(anchor) + 1;
-        parent.addView(input, index, params);
-        return input;
+        parent.addView(row, index, params);
+        return row;
     }
 
     private RadioGroup buildLiftGraceGroup(View anchor) {
         android.view.ViewGroup parent = (android.view.ViewGroup) anchor.getParent();
-        int insertIndex = parent.indexOfChild(anchor) + 2;
+        int insertIndex = parent.indexOfChild(anchor) + 1;
 
         TextView label = new TextView(this);
-        label.setText("Lift Grace (keep recording silently on pickup)");
+        label.setText(R.string.settings_lift_grace_label);
+        label.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
         label.setTextColor(getColor(R.color.lifelog_ink_primary));
         label.setTextSize(14f);
         android.widget.LinearLayout.LayoutParams labelParams = new android.widget.LinearLayout.LayoutParams(
@@ -1178,6 +1269,16 @@ public final class SettingsActivity extends Activity {
         labelParams.topMargin = dp(16);
         parent.addView(label, insertIndex, labelParams);
 
+        TextView hint = new TextView(this);
+        hint.setText(R.string.settings_lift_grace_hint);
+        hint.setTextColor(getColor(R.color.lifelog_ink_secondary));
+        hint.setTextSize(12f);
+        android.widget.LinearLayout.LayoutParams hintParams = new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        hintParams.topMargin = dp(2);
+        parent.addView(hint, insertIndex + 1, hintParams);
+
         RadioGroup group = new RadioGroup(this);
         group.setOrientation(RadioGroup.HORIZONTAL);
         android.widget.LinearLayout.LayoutParams groupParams = new android.widget.LinearLayout.LayoutParams(
@@ -1185,20 +1286,36 @@ public final class SettingsActivity extends Activity {
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
         groupParams.topMargin = dp(8);
         String[] labels = {"15s", "30s", "60s"};
+        android.graphics.Typeface medium =
+                android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL);
         for (int i = 0; i < LIFT_GRACE_RADIO_IDS.length; i++) {
             android.widget.RadioButton radio = new android.widget.RadioButton(this);
             radio.setId(LIFT_GRACE_RADIO_IDS[i]);
             radio.setButtonDrawable(null);
             radio.setBackgroundResource(R.drawable.bg_segmented_pill);
+            radio.setTypeface(medium);
+            radio.setFontFeatureSettings("tnum");
             radio.setGravity(android.view.Gravity.CENTER);
             radio.setText(labels[i]);
             radio.setTextColor(getColorStateList(R.color.selector_segmented_pill_text));
             radio.setTextSize(13f);
-            RadioGroup.LayoutParams rp = new RadioGroup.LayoutParams(0, dp(38), 1f);
-            rp.setMarginEnd(i < 2 ? dp(4) : 0);
+            RadioGroup.LayoutParams rp = new RadioGroup.LayoutParams(0, dp(44), 1f);
+            rp.setMarginEnd(dp(4));
             group.addView(radio, rp);
         }
-        parent.addView(group, insertIndex + 1, groupParams);
+        android.widget.RadioButton customRadio = new android.widget.RadioButton(this);
+        customRadio.setId(LIFT_GRACE_CUSTOM_RADIO_ID);
+        customRadio.setButtonDrawable(null);
+        customRadio.setBackgroundResource(R.drawable.bg_segmented_pill);
+        customRadio.setTypeface(medium);
+        customRadio.setGravity(android.view.Gravity.CENTER);
+        customRadio.setText(R.string.settings_custom_option);
+        customRadio.setTextColor(getColorStateList(R.color.selector_segmented_pill_text));
+        customRadio.setTextSize(12f);
+        RadioGroup.LayoutParams crp = new RadioGroup.LayoutParams(0, dp(44), 1.15f);
+        group.addView(customRadio, crp);
+
+        parent.addView(group, insertIndex + 2, groupParams);
         return group;
     }
 
@@ -1211,7 +1328,8 @@ public final class SettingsActivity extends Activity {
         int insertIndex = parent.indexOfChild(anchor) + 1;
 
         TextView header = new TextView(this);
-        header.setText("Quiet Schedules (Sleep / Commute)");
+        header.setText(R.string.settings_quiet_schedules_label);
+        header.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
         header.setTextColor(getColor(R.color.lifelog_ink_primary));
         header.setTextSize(14f);
         android.widget.LinearLayout.LayoutParams hp = new android.widget.LinearLayout.LayoutParams(
@@ -1220,30 +1338,45 @@ public final class SettingsActivity extends Activity {
         hp.topMargin = dp(16);
         parent.addView(header, insertIndex, hp);
 
+        TextView hint = new TextView(this);
+        hint.setText(R.string.settings_quiet_schedules_hint);
+        hint.setTextColor(getColor(R.color.lifelog_ink_secondary));
+        hint.setTextSize(12f);
+        android.widget.LinearLayout.LayoutParams htp = new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        htp.topMargin = dp(2);
+        parent.addView(hint, insertIndex + 1, htp);
+
         android.widget.LinearLayout list = new android.widget.LinearLayout(this);
         list.setOrientation(android.widget.LinearLayout.VERTICAL);
         android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(6);
-        parent.addView(list, insertIndex + 1, lp);
+        lp.topMargin = dp(4);
+        parent.addView(list, insertIndex + 2, lp);
 
-        Button addBtn = new Button(this);
-        addBtn.setText("Add Quiet Schedule");
-        addBtn.setBackgroundResource(R.drawable.bg_pill_outline);
-        addBtn.setTextColor(getColor(R.color.lifelog_ink_primary));
+        com.google.android.material.button.MaterialButton addBtn =
+                new com.google.android.material.button.MaterialButton(
+                        this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        addBtn.setText(R.string.settings_add_quiet_schedule);
         addBtn.setAllCaps(false);
+        addBtn.setTextSize(13f);
+        addBtn.setCornerRadius(dp(10));
+        addBtn.setStrokeColor(ColorStateList.valueOf(getColor(R.color.lifelog_outline_strong)));
+        addBtn.setStrokeWidth(dp(1));
+        addBtn.setTextColor(getColor(R.color.lifelog_ink_primary));
         addBtn.setOnClickListener(v -> {
             if (haptics != null) {
                 haptics.performClick();
             }
-            openAddQuietScheduleDialog();
+            openQuietScheduleDialog(null);
         });
         android.widget.LinearLayout.LayoutParams bp = new android.widget.LinearLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+                dp(48));
         bp.topMargin = dp(8);
-        parent.addView(addBtn, insertIndex + 2, bp);
+        parent.addView(addBtn, insertIndex + 3, bp);
 
         return list;
     }
@@ -1253,65 +1386,110 @@ public final class SettingsActivity extends Activity {
             return;
         }
         quietSchedulesList.removeAllViews();
-        for (QuietSchedule schedule : schedules) {
+        android.graphics.Typeface medium =
+                android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL);
+        for (int i = 0; i < schedules.size(); i++) {
+            QuietSchedule schedule = schedules.get(i);
             android.widget.LinearLayout row = new android.widget.LinearLayout(this);
             row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
             row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            row.setBackgroundResource(R.drawable.bg_pill_outline);
-            row.setPadding(dp(12), dp(8), dp(12), dp(8));
-            android.widget.LinearLayout.LayoutParams rp = new android.widget.LinearLayout.LayoutParams(
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
-            rp.topMargin = dp(6);
+            row.setMinimumHeight(dp(52));
+            row.setPadding(0, dp(8), 0, dp(8));
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setOnClickListener(v -> {
+                if (haptics != null) {
+                    haptics.performClick();
+                }
+                openQuietScheduleDialog(schedule);
+            });
 
-            TextView info = new TextView(this);
-            info.setText(schedule.label() + " · " + schedule.timeRangeLabel());
-            info.setTextColor(getColor(R.color.lifelog_ink_primary));
-            info.setTextSize(13f);
-            row.addView(info, new android.widget.LinearLayout.LayoutParams(
+            android.widget.LinearLayout textCol = new android.widget.LinearLayout(this);
+            textCol.setOrientation(android.widget.LinearLayout.VERTICAL);
+            TextView title = new TextView(this);
+            title.setText(schedule.label());
+            title.setTypeface(medium);
+            title.setTextColor(getColor(R.color.lifelog_ink_primary));
+            title.setTextSize(14f);
+            textCol.addView(title);
+
+            TextView subtitle = new TextView(this);
+            String range = schedule.timeRangeLabel().replace(" - ", " – ");
+            subtitle.setText(range + " · Tap to edit");
+            subtitle.setFontFeatureSettings("tnum");
+            subtitle.setTextColor(getColor(R.color.lifelog_ink_secondary));
+            subtitle.setTextSize(12f);
+            textCol.addView(subtitle);
+
+            row.addView(textCol, new android.widget.LinearLayout.LayoutParams(
                     0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            android.widget.Switch toggle = new android.widget.Switch(this);
+            com.google.android.material.materialswitch.MaterialSwitch toggle =
+                    new com.google.android.material.materialswitch.MaterialSwitch(this);
+            toggle.setThumbTintList(ColorStateList.valueOf(getColor(R.color.lifelog_canvas)));
+            toggle.setTrackTintList(getColorStateList(R.color.selector_switch_track));
             toggle.setChecked(schedule.enabled());
+            toggle.setContentDescription(schedule.label() + " quiet schedule");
             toggle.setOnCheckedChangeListener((b, checked) -> {
+                if (haptics != null) {
+                    haptics.performTick();
+                }
                 updateQuietScheduleEnabled(schedule.id(), checked);
             });
             row.addView(toggle);
 
-            Button remove = new Button(this);
-            remove.setText("×");
-            remove.setTextColor(getColor(R.color.lifelog_ink_secondary));
-            remove.setBackground(null);
-            remove.setOnClickListener(v -> removeQuietSchedule(schedule.id()));
-            row.addView(remove);
-
-            quietSchedulesList.addView(row, rp);
+            quietSchedulesList.addView(row);
+            if (i < schedules.size() - 1) {
+                View divider = new View(this);
+                divider.setBackgroundColor(getColor(R.color.lifelog_outline));
+                quietSchedulesList.addView(divider, new android.widget.LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+            }
         }
     }
 
-    private void openAddQuietScheduleDialog() {
+    private void openQuietScheduleDialog(QuietSchedule existing) {
+        boolean isEdit = existing != null;
         View body = getLayoutInflater().inflate(R.layout.dialog_quiet_schedule, null);
         EditText labelInput = body.findViewById(R.id.quiet_label_input);
         EditText startInput = body.findViewById(R.id.quiet_start_input);
         EditText endInput = body.findViewById(R.id.quiet_end_input);
-        labelInput.setText("Sleep");
-        startInput.setText("22:30");
-        endInput.setText("06:30");
+        labelInput.setText(isEdit ? existing.label() : "Sleep");
+        startInput.setText(isEdit ? formatMinutes(existing.startMinuteOfDay()) : "22:30");
+        endInput.setText(isEdit ? formatMinutes(existing.endMinuteOfDay()) : "06:30");
 
         java.time.DayOfWeek[] allDays = java.time.DayOfWeek.values();
         android.widget.CompoundButton[] dayBoxes =
                 new android.widget.CompoundButton[allDays.length];
         for (int i = 0; i < allDays.length; i++) {
             dayBoxes[i] = body.findViewById(QUIET_DAY_IDS[i]);
-            dayBoxes[i].setChecked(true);
+            dayBoxes[i].setChecked(!isEdit || existing.days().contains(allDays[i]));
         }
 
-        LifelogDialogs.builder(this)
-                .setTitle(R.string.quiet_schedule_title)
+        AlertDialog.Builder builder = LifelogDialogs.builder(this)
+                .setTitle(isEdit ? R.string.quiet_schedule_edit_title : R.string.quiet_schedule_title)
                 .setView(body)
-                .setPositiveButton(R.string.quiet_schedule_add, (d, w) -> {
-                    int startMin = parseHhMm(startInput.getText().toString(), 22 * 60 + 30);
-                    int endMin = parseHhMm(endInput.getText().toString(), 6 * 60 + 30);
+                .setPositiveButton(isEdit ? R.string.quiet_schedule_save : R.string.quiet_schedule_add, null)
+                .setNegativeButton(android.R.string.cancel, null);
+        if (isEdit) {
+            builder.setNeutralButton(R.string.quiet_schedule_delete,
+                    (d, w) -> confirmDeleteQuietSchedule(existing.id()));
+        }
+        AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(d -> {
+            Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (positive != null) {
+                positive.setOnClickListener(v -> {
+                    int startMin = parseHhMmStrict(startInput.getText().toString());
+                    int endMin = parseHhMmStrict(endInput.getText().toString());
+                    if (startMin < 0) {
+                        startInput.setError(getString(R.string.quiet_schedule_invalid_time));
+                        return;
+                    }
+                    if (endMin < 0) {
+                        endInput.setError(getString(R.string.quiet_schedule_invalid_time));
+                        return;
+                    }
                     java.util.Set<java.time.DayOfWeek> days =
                             java.util.EnumSet.noneOf(java.time.DayOfWeek.class);
                     for (int i = 0; i < allDays.length; i++) {
@@ -1319,21 +1497,70 @@ public final class SettingsActivity extends Activity {
                             days.add(allDays[i]);
                         }
                     }
+                    if (days.isEmpty()) {
+                        labelInput.setError(getString(R.string.quiet_schedule_need_day));
+                        return;
+                    }
                     String label = labelInput.getText().toString().trim();
                     if (label.isEmpty()) {
                         label = "Quiet";
                     }
-                    QuietSchedule created = QuietSchedule.ofMinutes(
-                            "qs-" + System.currentTimeMillis(), label, startMin, endMin, days, true);
                     Settings current = repository.load();
-                    List<QuietSchedule> next = new ArrayList<>(current.quietSchedules());
-                    next.add(created);
+                    List<QuietSchedule> next = new ArrayList<>();
+                    if (isEdit) {
+                        QuietSchedule updated = QuietSchedule.ofMinutes(
+                                existing.id(), label, startMin, endMin, days, existing.enabled());
+                        for (QuietSchedule s : current.quietSchedules()) {
+                            next.add(s.id().equals(existing.id()) ? updated : s);
+                        }
+                    } else {
+                        next.addAll(current.quietSchedules());
+                        next.add(QuietSchedule.ofMinutes(
+                                "qs-" + java.util.UUID.randomUUID(), label, startMin, endMin, days, true));
+                    }
                     repository.save(current.toBuilder().quietSchedules(next).build());
                     renderQuietSchedules(next);
                     notifySettingsChanged();
-                })
+                    dialog.dismiss();
+                });
+            }
+        });
+        dialog.show();
+    }
+
+    private void confirmDeleteQuietSchedule(String id) {
+        LifelogDialogs.builder(this)
+                .setTitle(R.string.quiet_schedule_delete_title)
+                .setMessage(R.string.quiet_schedule_delete_message)
+                .setPositiveButton(R.string.quiet_schedule_delete, (d, w) -> removeQuietSchedule(id))
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
+    }
+
+    private static int parseHhMmStrict(String raw) {
+        if (raw == null) {
+            return -1;
+        }
+        String[] parts = raw.trim().split(":");
+        if (parts.length != 2) {
+            return -1;
+        }
+        try {
+            int h = Integer.parseInt(parts[0].trim());
+            int m = Integer.parseInt(parts[1].trim());
+            if (h < 0 || h > 23 || m < 0 || m > 59) {
+                return -1;
+            }
+            return h * 60 + m;
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
+    private static String formatMinutes(int minutesOfDay) {
+        int h = Math.max(0, Math.min(23, minutesOfDay / 60));
+        int m = Math.max(0, Math.min(59, minutesOfDay % 60));
+        return String.format(java.util.Locale.US, "%02d:%02d", h, m);
     }
 
     private void updateQuietScheduleEnabled(String id, boolean enabled) {

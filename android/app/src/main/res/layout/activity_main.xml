@@ -33,7 +33,7 @@
         android:paddingVertical="6dp"
         android:text="@string/privacy_trust_badge"
         android:textColor="@color/lifelog_ink_secondary"
-        android:textSize="10sp" />
+        android:textSize="11sp" />
 
     <!-- Quiet Instrument Typographic Status Centerpiece -->
     <LinearLayout
@@ -65,16 +65,17 @@
                 android:accessibilityLiveRegion="polite"
                 android:fontFamily="sans-serif-medium"
                 android:gravity="center"
+                android:maxLines="2"
                 android:text="@string/status_disarmed"
                 android:textColor="@color/lifelog_ink_primary"
-                android:textSize="18sp" />
+                android:textSize="26sp" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/mode_caption"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="8dp"
             android:gravity="center"
             android:lineSpacingExtra="2dp"
             android:text="@string/mic_standby_caption"
@@ -85,8 +86,8 @@
         <LinearLayout
             android:id="@+id/workstation_link_row"
             android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:layout_marginTop="20dp"
+            android:layout_height="44dp"
+            android:layout_marginTop="24dp"
             android:background="@drawable/bg_pill_outline"
             android:clickable="true"
             android:focusable="true"
@@ -141,6 +142,18 @@
             android:orientation="vertical"
             android:paddingHorizontal="16dp"
             android:paddingVertical="14dp">
+
+            <TextView
+                android:id="@+id/conditions_header_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.05"
+                android:text="@string/conditions_header_label"
+                android:textAllCaps="true"
+                android:textColor="@color/lifelog_ink_secondary"
+                android:textSize="11sp" />
 
             <!-- Row 1: Wi-Fi | Motion -->
             <LinearLayout
@@ -323,7 +336,7 @@
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
-    <!-- Primary Controls -->
+    <!-- Primary Control: single visible toggle between Arm and Stop/Disarm -->
     <com.google.android.material.button.MaterialButton
         android:id="@+id/arm_button"
         style="@style/Widget.Lifelog.Button.Primary"
@@ -336,59 +349,78 @@
         android:id="@+id/stop_button"
         style="@style/Widget.Lifelog.Button.Outlined"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:layout_marginTop="10dp"
+        android:layout_height="56dp"
         android:text="@string/stop_service"
-        android:textSize="14sp" />
+        android:textColor="@color/lifelog_accent_recording"
+        android:textSize="15sp"
+        android:visibility="gone"
+        app:strokeColor="@color/lifelog_accent_recording" />
 
     <!-- Bottom Quick-Access Deck -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
+        android:layout_marginTop="12dp"
         android:orientation="horizontal">
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/dashboard_button"
-            style="@style/Widget.Lifelog.Button.Outlined"
+            style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="0dp"
             android:layout_height="48dp"
-            android:layout_marginEnd="6dp"
             android:layout_weight="1"
+            android:fontFamily="sans-serif-medium"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:paddingHorizontal="6dp"
             android:text="@string/open_audit"
-            android:textSize="12sp"
-            app:cornerRadius="14dp" />
+            android:textAllCaps="false"
+            android:textColor="@color/lifelog_ink_primary"
+            android:textSize="13sp" />
+
+        <View
+            android:layout_width="1dp"
+            android:layout_height="20dp"
+            android:layout_gravity="center_vertical"
+            android:background="@color/lifelog_outline"
+            android:importantForAccessibility="no" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/event_log_button"
-            style="@style/Widget.Lifelog.Button.Outlined"
+            style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="0dp"
             android:layout_height="48dp"
-            android:layout_marginHorizontal="3dp"
             android:layout_weight="1"
+            android:fontFamily="sans-serif-medium"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:paddingHorizontal="6dp"
             android:text="@string/open_event_log"
-            android:textSize="12sp"
-            app:cornerRadius="14dp" />
+            android:textAllCaps="false"
+            android:textColor="@color/lifelog_ink_primary"
+            android:textSize="13sp" />
+
+        <View
+            android:layout_width="1dp"
+            android:layout_height="20dp"
+            android:layout_gravity="center_vertical"
+            android:background="@color/lifelog_outline"
+            android:importantForAccessibility="no" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/settings_button"
-            style="@style/Widget.Lifelog.Button.Outlined"
+            style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="0dp"
             android:layout_height="48dp"
-            android:layout_marginStart="6dp"
             android:layout_weight="1"
+            android:fontFamily="sans-serif-medium"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:paddingHorizontal="6dp"
             android:text="@string/open_settings"
-            android:textSize="12sp"
-            app:cornerRadius="14dp" />
+            android:textAllCaps="false"
+            android:textColor="@color/lifelog_ink_primary"
+            android:textSize="13sp" />
     </LinearLayout>
 
 </LinearLayout>

@@ -81,6 +81,15 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
         super.onCreate(savedInstanceState);
         haptics = UiHapticFeedback.from(this);
         setContentView(R.layout.activity_dashboard);
+        android.view.View backButton = findViewById(R.id.back_button);
+        if (backButton != null) {
+            backButton.setOnClickListener(v -> {
+                if (haptics != null) {
+                    haptics.performClick();
+                }
+                finish();
+            });
+        }
 
         dashboardStatus = findViewById(R.id.dashboard_status);
         emptyState = findViewById(R.id.empty_state);
@@ -112,10 +121,13 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
             public View getView(int position, View convertView, ViewGroup parent) {
                 View row = super.getView(position, convertView, parent);
                 FinalizedSession session = getItem(position);
+                if (session == null) {
+                    return row;
+                }
                 ((TextView) row.findViewById(R.id.row_identity)).setText(session.identityLabel());
                 ((TextView) row.findViewById(R.id.row_details)).setText(
-                        session.timestampLabel() + "  •  " + session.durationLabel()
-                                + "  •  " + session.sizeLabel() + "  •  " + session.codec());
+                        session.timestampLabel() + " · " + session.durationLabel()
+                                + " · " + session.sizeLabel() + " · " + session.codec());
                 SyncBadge badge = controller.badgeFor(session);
                 TextView badgeView = row.findViewById(R.id.row_sync_badge);
                 badgeView.setText(badge.text());
@@ -264,8 +276,8 @@ public class AuditDashboardActivity extends Activity implements DashboardUi {
     public void showSelected(FinalizedSession session) {
         selectedLabel.setText(session.identityLabel());
         selectedContext.setText(contextLine(R.string.context_network, session.networkName())
-                + "  •  " + contextLine(R.string.context_orientation, session.orientationMode())
-                + "  •  " + contextLine(R.string.context_battery, session.batteryImpact()));
+                + " · " + contextLine(R.string.context_orientation, session.orientationMode())
+                + " · " + contextLine(R.string.context_battery, session.batteryImpact()));
         playbackCodecLabel.setText(formatCodecSummary(session.codec()));
         scrub.setEnabled(false); // enabled only once play() prepares this part
         scrub.setPlaying(false);

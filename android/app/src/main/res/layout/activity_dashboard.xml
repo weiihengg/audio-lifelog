@@ -6,18 +6,37 @@
     android:background="@color/lifelog_canvas"
     android:orientation="vertical"
     android:paddingHorizontal="20dp"
-    android:paddingTop="24dp"
+    android:paddingTop="16dp"
     android:paddingBottom="16dp">
 
     <!-- Header & Offload Actions -->
-    <TextView
-        android:id="@+id/dashboard_status"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:fontFamily="sans-serif-medium"
-        android:text="@string/audit_title"
-        android:textColor="@color/lifelog_ink_primary"
-        android:textSize="22sp" />
+        android:layout_height="48dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageButton
+            android:id="@+id/back_button"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="-12dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/cd_navigate_back"
+            android:src="@drawable/ic_arrow_back"
+            app:tint="@color/lifelog_ink_primary" />
+
+        <TextView
+            android:id="@+id/dashboard_status"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:fontFamily="sans-serif-medium"
+            android:text="@string/audit_title"
+            android:textColor="@color/lifelog_ink_primary"
+            android:textSize="22sp" />
+    </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -98,9 +117,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:fontFamily="monospace"
+                android:fontFamily="sans-serif"
+                android:fontFeatureSettings="tnum"
                 android:textColor="@color/lifelog_ink_secondary"
-                android:textSize="11sp" />
+                android:textSize="12sp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -133,9 +153,10 @@
                     android:id="@+id/playback_codec_label"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
+                    android:fontFamily="sans-serif"
+                    android:fontFeatureSettings="tnum"
                     android:textColor="@color/lifelog_ink_secondary"
-                    android:textSize="11sp" />
+                    android:textSize="12sp" />
             </LinearLayout>
 
             <com.audio.lifelog.ui.WaveformScrubView
@@ -193,7 +214,8 @@
                     android:layout_weight="1"
                     android:text="@string/delete"
                     android:textColor="@color/lifelog_accent_recording"
-                    android:textSize="13sp" />
+                    android:textSize="13sp"
+                    app:strokeColor="@color/lifelog_outline_strong" />
             </LinearLayout>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>

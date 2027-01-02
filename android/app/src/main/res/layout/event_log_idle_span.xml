@@ -4,20 +4,20 @@
     android:id="@+id/idle_span_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginVertical="4dp"
+    android:layout_marginVertical="3dp"
     android:background="@drawable/bg_card_surface"
     android:gravity="center_vertical"
     android:minHeight="48dp"
     android:orientation="horizontal"
-    android:paddingHorizontal="12dp"
-    android:paddingVertical="8dp">
+    android:paddingHorizontal="14dp"
+    android:paddingVertical="10dp">
 
     <TextView
         android:id="@+id/idle_span_symbol"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginEnd="8dp"
-        android:fontFamily="monospace"
+        android:fontFamily="sans-serif"
         android:importantForAccessibility="no"
         android:textColor="@color/lifelog_ink_tertiary"
         android:textSize="12sp"
@@ -28,21 +28,19 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:fontFamily="monospace"
+        android:fontFamily="sans-serif"
         android:fontFeatureSettings="tnum"
         android:textColor="@color/lifelog_ink_secondary"
-        android:textSize="11sp"
-        tools:text="Observed idle · 09:15 → 11:42 (2h 27m) · 14 events" />
+        android:textSize="12sp"
+        tools:text="Standby · 01:02 → 11:17 (10h 14m) · 8 events" />
 
-    <TextView
+    <ImageView
         android:id="@+id/idle_span_chevron"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
+        android:layout_width="18dp"
+        android:layout_height="18dp"
         android:layout_marginStart="8dp"
-        android:fontFamily="monospace"
         android:importantForAccessibility="no"
-        android:textColor="@color/lifelog_ink_tertiary"
-        android:textSize="13sp"
-        tools:text="▸" />
+        android:rotation="-90"
+        android:src="@drawable/ic_chevron_down" />
 
 </LinearLayout>

@@ -255,7 +255,8 @@ public class SettingsActivityTest {
         Activity activity = Robolectric.buildActivity(SettingsActivity.class)
                 .create().start().resume().get();
         android.widget.Button addButton = findButtonByText(
-                activity.getWindow().getDecorView(), "Add Quiet Schedule");
+                activity.getWindow().getDecorView(),
+                activity.getString(R.string.settings_add_quiet_schedule));
         org.junit.Assert.assertNotNull("Settings must expose Add Quiet Schedule", addButton);
         addButton.performClick();
 

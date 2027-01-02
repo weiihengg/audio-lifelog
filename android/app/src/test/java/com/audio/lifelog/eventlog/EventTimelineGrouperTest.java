@@ -273,15 +273,15 @@ public class EventTimelineGrouperTest {
 
         EventTimelineGrouper.DayGroup day = grouper.group(entries).get(0);
         assertTrue(day.summaryLabel(), day.summaryLabel().contains("1 recording"));
-        assertTrue(day.summaryLabel(), day.summaryLabel().contains("2h 27m observed idle"));
+        assertTrue(day.summaryLabel(), day.summaryLabel().contains("2h 27m standby"));
 
         EventTimelineGrouper.TimelineBlock rec = day.blocks().get(0);
         EventTimelineGrouper.TimelineBlock idle = day.blocks().get(1);
         assertTrue(rec.summaryLabel(), rec.summaryLabel().contains("Finalized"));
-        assertTrue(idle.summaryLabel(), idle.summaryLabel().contains("Observed idle"));
+        assertTrue(idle.summaryLabel(), idle.summaryLabel().contains("Standby"));
         assertTrue(idle.summaryLabel(), idle.summaryLabel().contains("09:15 → 11:42"));
         assertTrue(idle.summaryLabel(), idle.summaryLabel().contains("2h 27m"));
-        assertTrue(idle.summaryLabel(), idle.summaryLabel().contains("2 events"));
+        assertTrue(idle.summaryLabel(), idle.summaryLabel().replace('\u00A0', ' ').contains("2 events"));
         assertNotNull(rec.id());
         assertNotNull(idle.id());
     }
@@ -296,7 +296,7 @@ public class EventTimelineGrouperTest {
         );
         EventTimelineGrouper.TimelineBlock rec = grouper.group(entries).get(0).blocks().get(0);
         assertEquals(2, rec.chunkCount());
-        assertTrue(rec.summaryLabel(), rec.summaryLabel().contains("2 parts"));
+        assertTrue(rec.summaryLabel(), rec.summaryLabel().replace('\u00A0', ' ').contains("2 parts"));
         assertFalse(rec.summaryLabel(), rec.summaryLabel().contains("chunk"));
     }
 
@@ -365,7 +365,7 @@ public class EventTimelineGrouperTest {
         EventTimelineGrouper.DayGroup day = new EventTimelineGrouper(clock).group(entries).get(0);
 
         assertEquals(20 * 60_000L, day.totalIdleMillis());
-        assertTrue(day.summaryLabel(), day.summaryLabel().contains("20m observed idle"));
+        assertTrue(day.summaryLabel(), day.summaryLabel().contains("20m standby"));
     }
 
     @Test

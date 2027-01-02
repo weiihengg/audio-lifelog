@@ -151,7 +151,7 @@ public class EventLogActivityTest {
         assertEquals(EventLogActivity.VIEW_TYPE_DAY_HEADER, list.getAdapter().getItemViewType(0));
         assertEquals(EventLogActivity.VIEW_TYPE_RECORDING_BLOCK, list.getAdapter().getItemViewType(1));
         assertTrue(rowText(activity, 1).contains("Recording"));
-        assertTrue(rowText(activity, 1).contains("1 part"));
+        assertTrue(rowText(activity, 1).replace('\u00A0', ' ').contains("1 part"));
 
         // Expand recording block to inspect exact raw event
         list.performItemClick(list.getAdapter().getView(1, null, list), 1, 1);
@@ -181,8 +181,8 @@ public class EventLogActivityTest {
 
         View spanView = list.getAdapter().getView(1, null, list);
         String spanText = textOf(spanView);
-        assertTrue(spanText, spanText.contains("Observed idle"));
-        assertTrue(spanText, spanText.contains("3 events"));
+        assertTrue(spanText, spanText.contains("Standby"));
+        assertTrue(spanText, spanText.replace('\u00A0', ' ').contains("3 events"));
         TextView symbolView = spanView.findViewById(R.id.idle_span_symbol);
         assertEquals(activity.getString(R.string.event_log_idle_symbol),
                 symbolView.getText().toString());
@@ -239,7 +239,7 @@ public class EventLogActivityTest {
         View idleView = list.getAdapter().getView(2, null, list);
         assertTrue(recView.getContentDescription().toString().contains("Recording"));
         assertTrue(recView.getContentDescription().toString().contains("Finalized"));
-        assertTrue(idleView.getContentDescription().toString().contains("Observed idle"));
+        assertTrue(idleView.getContentDescription().toString().contains("Standby"));
         assertTrue(rowText(activity, 0).contains("1 recording"));
     }
 

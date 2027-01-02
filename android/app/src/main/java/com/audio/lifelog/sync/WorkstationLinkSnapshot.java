@@ -95,7 +95,7 @@ public final class WorkstationLinkSnapshot {
             case CONNECTED:
                 return connected("v" + result.version() + " · " + result.latencyMs() + " ms", nowEpochMs);
             case UNAUTHORIZED:
-                return offline("Unauthorized — check pairing key", nowEpochMs);
+                return offline("Couldn't pair · Check pairing key", nowEpochMs);
             case UNREACHABLE:
             default:
                 return offline(result.reason(), nowEpochMs);

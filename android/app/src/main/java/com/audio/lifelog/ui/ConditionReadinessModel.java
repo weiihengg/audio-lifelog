@@ -70,14 +70,14 @@ public final class ConditionReadinessModel {
         List<Item> items = new ArrayList<>(6);
 
         if (!armed) {
-            items.add(item("Wi-Fi", ReadinessTone.NEUTRAL, "Standby", "Standby"));
-            items.add(item("Motion", ReadinessTone.NEUTRAL, "Standby", "Standby"));
+            items.add(item("Wi-Fi", ReadinessTone.NEUTRAL, "Off", "Off"));
+            items.add(item("Motion", ReadinessTone.NEUTRAL, "Off", "Off"));
             items.add(item("Desk", ReadinessTone.NEUTRAL, "Disarmed", "Disarmed"));
-            items.add(item("Still", ReadinessTone.NEUTRAL, "--", "Not watching"));
-            items.add(item("Private", ReadinessTone.NEUTRAL, "Standby", "Standby"));
+            items.add(item("Still", ReadinessTone.NEUTRAL, "Off", "Not watching"));
+            items.add(item("Private", ReadinessTone.NEUTRAL, "Off", "Off"));
             items.add(item("Mic", ReadinessTone.NEUTRAL,
-                    micPermissionGranted ? "Standby" : "Denied",
-                    micPermissionGranted ? "Standby" : "Microphone permission denied"));
+                    micPermissionGranted ? "Off" : "Denied",
+                    micPermissionGranted ? "Off" : "Microphone permission denied"));
             return items;
         }
 
@@ -144,7 +144,7 @@ public final class ConditionReadinessModel {
             LifelogStatusSnapshot snapshot,
             boolean quietScheduleActive,
             boolean micPermissionGranted) {
-        return "Place your phone flat on a desk and keep it still...\n\n"
+        return "Place your phone flat on a desk and keep it still…\n\n"
                 + formatDryRunConditions(snapshot, quietScheduleActive, micPermissionGranted);
     }
 

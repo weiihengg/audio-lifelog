@@ -75,7 +75,7 @@ public class SettingsUpdateUiTest {
         Activity activity = Robolectric.buildActivity(SettingsActivity.class).create().get();
         Button button = activity.findViewById(R.id.check_updates_button);
         assertNotNull(button);
-        assertEquals("Check for Updates", button.getText().toString());
+        assertEquals("Check for updates", button.getText().toString());
     }
 
     @Test

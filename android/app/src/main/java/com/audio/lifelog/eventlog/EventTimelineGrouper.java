@@ -98,7 +98,7 @@ public final class EventTimelineGrouper {
 
         private String buildSummaryLabel() {
             int count = events.size();
-            String eventWord = count == 1 ? "1 event" : count + " events";
+            String eventWord = count == 1 ? "1\u00A0event" : count + "\u00A0events";
             if (kind == BlockKind.RECORDING) {
                 StringBuilder sb = new StringBuilder();
                 if (outcome != null) {
@@ -108,12 +108,12 @@ public final class EventTimelineGrouper {
                 }
                 if (chunkCount > 0) {
                     sb.append(" · ").append(chunkCount)
-                            .append(chunkCount == 1 ? " part" : " parts");
+                            .append(chunkCount == 1 ? "\u00A0part" : "\u00A0parts");
                 }
                 sb.append(" · ").append(eventWord);
                 return sb.toString();
             }
-            return "Observed idle · " + timeRangeLabel + " (" + durationLabel + ") · " + eventWord;
+            return "Standby · " + timeRangeLabel + " (" + durationLabel + ") · " + eventWord;
         }
 
         public String id() {
@@ -202,7 +202,7 @@ public final class EventTimelineGrouper {
             StringBuilder sb = new StringBuilder();
             sb.append(recordingCount).append(recordingCount == 1 ? " recording" : " recordings");
             if (totalIdleMillis > 0L) {
-                sb.append(" · ").append(formatDuration(totalIdleMillis)).append(" observed idle");
+                sb.append(" · ").append(formatDuration(totalIdleMillis)).append(" standby");
             }
             if (interruptedCount > 0) {
                 sb.append(" · ").append(interruptedCount).append(" interrupted");
@@ -506,7 +506,7 @@ public final class EventTimelineGrouper {
             return start + " → now";
         }
         String end = fmt.format(Instant.ofEpochMilli(endUtc));
-        if (start.equals(end) && startUtc == endUtc) {
+        if (start.equals(end)) {
             return start;
         }
         return start + " → " + end;
