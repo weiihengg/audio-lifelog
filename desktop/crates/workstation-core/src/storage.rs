@@ -1093,5 +1093,35 @@ mod tests {
         let cap_err = save_phone_manifest(dir.path(), &too_many).unwrap_err();
         assert!(cap_err.contains("max entry count"));
         assert_eq!(load_phone_manifest(dir.path()).unwrap().recordings.len(), 1);
+
+        // 7. Cross-device duplicate session_id keeps both entries separately
+        let dup_dir = TempDir::new().unwrap();
+        save_phone_manifest_merged(
+            dup_dir.path(),
+            &[entry("same_id", "Phone A", 1_700_000_010_000, None)],
+            &PhoneManifestSaveOptions {
+                device_id: Some("phone-a".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let both = save_phone_manifest_merged(
+            dup_dir.path(),
+            &[entry("same_id", "Phone B", 1_700_000_010_000, None)],
+            &PhoneManifestSaveOptions {
+                device_id: Some("phone-b".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(both.recordings.len(), 2);
+
+        // 8. Exactly MAX_PHONE_MANIFEST_ENTRIES (5000) is accepted
+        let exact_dir = TempDir::new().unwrap();
+        let exact: Vec<PhoneRecordingMeta> = (0..MAX_PHONE_MANIFEST_ENTRIES)
+            .map(|i| entry(&format!("x_{i}"), "m", 1_700_000_000_000 + i as u64, None))
+            .collect();
+        let saved_exact = save_phone_manifest(exact_dir.path(), &exact).unwrap();
+        assert_eq!(saved_exact.recordings.len(), MAX_PHONE_MANIFEST_ENTRIES);
     }
 }

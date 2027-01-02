@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   createStore,
+  fetchPhoneRecordingsWithFallback,
   selectActiveSession,
   selectNavCounts,
   selectVisibleSessions,
@@ -188,5 +189,24 @@ describe("core/copy", () => {
     for (const tc of cases) {
       assert.equal(extractRecordingTimestampMs(tc.item), tc.expected, tc.name);
     }
+  });
+
+  it("retains last-good phoneRecordings and surfaces error on IPC failure, then clears on recovery (#131)", async () => {
+    const previous = [{ session_id: "kept_1", sync_status: "on_phone" }];
+    const failed = await fetchPhoneRecordingsWithFallback(
+      async () => {
+        throw new Error("boom");
+      },
+      previous
+    );
+    assert.deepEqual(failed.phoneRecordings, previous);
+    assert.match(failed.phoneError, /Could not load phone recordings list: Error: boom/);
+
+    const recovered = await fetchPhoneRecordingsWithFallback(
+      async () => [{ session_id: "fresh_2", sync_status: "on_phone" }],
+      failed.phoneRecordings
+    );
+    assert.deepEqual(recovered.phoneRecordings, [{ session_id: "fresh_2", sync_status: "on_phone" }]);
+    assert.equal(recovered.phoneError, "");
   });
 });

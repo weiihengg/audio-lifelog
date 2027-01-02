@@ -1,5 +1,10 @@
 import { ipc } from "./core/ipc.js";
-import { createStore, selectActiveSession, selectVisibleSessions } from "./core/store.js";
+import {
+  createStore,
+  fetchPhoneRecordingsWithFallback,
+  selectActiveSession,
+  selectVisibleSessions,
+} from "./core/store.js";
 import { mountInspector } from "./views/inspector.js";
 import { mountSessionList } from "./views/session_list.js";
 import { mountSettingsModal } from "./views/settings_modal.js";
@@ -9,31 +14,29 @@ import { mountSyncBanner } from "./views/sync_banner.js";
 const store = createStore();
 let pollingBusy = false;
 let lastReceiverError = "";
+let lastPhoneError = "";
 
 async function refreshAll() {
   try {
-    let phoneError = "";
-    const [status, llmConfig, hindsightConfig, sessions, phoneRecordings, phoneSync] =
+    const [status, llmConfig, hindsightConfig, sessions, phoneResult, phoneSync] =
       await Promise.all([
         ipc.getStatus(),
         ipc.getLlmConfig(),
         ipc.getHindsightConfig().catch(() => null),
         ipc.getSessions(),
-        ipc.listPhoneRecordings().catch((err) => {
-          phoneError = `Could not load phone recordings list: ${err}`;
-          return store.getState().phoneRecordings;
-        }),
+        fetchPhoneRecordingsWithFallback(() => ipc.listPhoneRecordings(), store.getState().phoneRecordings),
         ipc.getPhoneSyncStatus().catch(() => store.getState().phoneSync),
       ]);
     lastReceiverError = status?.receiver_error || "";
+    lastPhoneError = phoneResult.phoneError;
     store.setState({
       status,
       llmConfig,
       hindsightConfig,
       sessions,
-      phoneRecordings,
+      phoneRecordings: phoneResult.phoneRecordings,
       phoneSync,
-      globalError: lastReceiverError || phoneError,
+      globalError: lastReceiverError || lastPhoneError,
     });
   } catch (err) {
     store.setState({ globalError: `Could not connect to workstation service: ${err}` });
@@ -44,28 +47,35 @@ async function refreshSessionsOnly() {
   if (pollingBusy) return;
   pollingBusy = true;
   try {
-    let phoneError = "";
-    const [status, sessions, phoneRecordings, phoneSync] = await Promise.all([
+    const [status, sessions, phoneResult, phoneSync] = await Promise.all([
       ipc.getStatus(),
       ipc.getSessions(),
-      ipc.listPhoneRecordings().catch((err) => {
-        phoneError = `Could not load phone recordings list: ${err}`;
-        return store.getState().phoneRecordings;
-      }),
+      fetchPhoneRecordingsWithFallback(() => ipc.listPhoneRecordings(), store.getState().phoneRecordings),
       ipc.getPhoneSyncStatus().catch(() => store.getState().phoneSync),
     ]);
-    const patch = { status, sessions, phoneRecordings, phoneSync };
+    const patch = {
+      status,
+      sessions,
+      phoneRecordings: phoneResult.phoneRecordings,
+      phoneSync,
+    };
     const nextReceiverError = status?.receiver_error || "";
     if (nextReceiverError) {
       lastReceiverError = nextReceiverError;
       patch.globalError = nextReceiverError;
-    } else if (phoneError) {
-      patch.globalError = phoneError;
+    } else if (phoneResult.phoneError) {
+      lastPhoneError = phoneResult.phoneError;
+      patch.globalError = phoneResult.phoneError;
     } else if (lastReceiverError) {
       if (store.getState().globalError === lastReceiverError) {
         patch.globalError = "";
       }
       lastReceiverError = "";
+    } else if (lastPhoneError) {
+      if (store.getState().globalError === lastPhoneError) {
+        patch.globalError = "";
+      }
+      lastPhoneError = "";
     }
     store.setState(patch);
   } catch (err) {
