@@ -266,8 +266,8 @@
 
 .global-banner {
   padding: var(--s-2) var(--s-6);
-  background: var(--live-bg);
-  border-bottom: 1px solid #fecdd3;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--line);
   color: var(--live);
   font-size: 12px;
   display: flex;

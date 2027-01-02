@@ -18,7 +18,8 @@
             android:layout_width="10dp"
             android:layout_height="10dp"
             android:layout_marginTop="16dp"
-            android:background="@drawable/bg_status_dot" />
+            android:background="@drawable/bg_status_dot"
+            android:importantForAccessibility="no" />
 
         <View
             android:id="@+id/timeline_line"
@@ -29,75 +30,69 @@
             android:background="@color/lifelog_outline" />
     </LinearLayout>
 
-    <!-- Event Card -->
-    <com.google.android.material.card.MaterialCardView
-        style="@style/Widget.Lifelog.Card"
+    <!-- Swiss Hairline Event Row (no card per event) -->
+    <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
-        android:layout_marginBottom="8dp"
-        android:layout_weight="1">
+        android:layout_marginBottom="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:paddingTop="8dp">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:padding="12dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/row_timestamp"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:fontFamily="monospace"
-                    android:textColor="@color/lifelog_ink_secondary"
-                    android:textSize="11sp"
-                    tools:text="2026-11-30 14:20:01" />
-
-                <TextView
-                    android:id="@+id/row_type"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:textColor="@color/lifelog_ink_primary"
-                    android:textSize="12sp"
-                    tools:text="STATE_TRANSITION" />
-            </LinearLayout>
+            android:orientation="horizontal">
 
             <TextView
-                android:id="@+id/row_state"
-                android:layout_width="match_parent"
+                android:id="@+id/row_timestamp"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:fontFamily="monospace"
-                android:textColor="@color/lifelog_ink_primary"
-                android:textSize="13sp"
-                tools:text="IDLE -> RECORDING" />
-
-            <TextView
-                android:id="@+id/row_reason"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_weight="1"
+                android:fontFeatureSettings="tnum"
                 android:textColor="@color/lifelog_ink_secondary"
-                android:textSize="12sp"
-                tools:text="REASON: FACE_DOWN_STILL" />
+                android:textSize="11sp"
+                tools:text="2026-11-30 14:20:01" />
 
             <TextView
-                android:id="@+id/row_detail"
-                android:layout_width="match_parent"
+                android:id="@+id/row_type"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:fontFamily="monospace"
-                android:textColor="@color/lifelog_ink_tertiary"
-                android:textSize="11sp"
-                tools:text="battery=87%" />
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/lifelog_ink_primary"
+                android:textSize="12sp"
+                tools:text="STATE_TRANSITION" />
         </LinearLayout>
-    </com.google.android.material.card.MaterialCardView>
+
+        <TextView
+            android:id="@+id/row_state"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFamily="sans-serif-medium"
+            android:textColor="@color/lifelog_ink_primary"
+            android:textSize="13sp"
+            tools:text="IDLE -> RECORDING" />
+
+        <TextView
+            android:id="@+id/row_reason"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:textColor="@color/lifelog_ink_secondary"
+            android:textSize="12sp"
+            tools:text="REASON: FACE_DOWN_STILL" />
+
+        <TextView
+            android:id="@+id/row_detail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFeatureSettings="tnum"
+            android:textColor="@color/lifelog_ink_secondary"
+            android:textSize="11sp"
+            tools:text="battery=87%" />
+    </LinearLayout>
 
 </LinearLayout>

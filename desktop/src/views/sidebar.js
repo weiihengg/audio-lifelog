@@ -33,14 +33,17 @@ function statusSummary(state, nowMs) {
     return { key: "working", glyph: "active-dot", pulsing: true, label: "Transcribing…", sub: "Working locally" };
   }
   if (jobs.includes("indexing")) {
-    return { key: "working", dot: "amber", label: "Indexing…", sub: "Saving to memory" };
+    return { key: "working", glyph: "active-dot", pulsing: true, label: "Indexing…", sub: "Saving to memory" };
   }
   const lastSeen = st.last_peer_seen_at_ms;
-  if (typeof lastSeen === "number" && lastSeen > 0) {
+  if (typeof lastSeen === "number" && Number.isFinite(lastSeen) && lastSeen > 0) {
     const ageMs = Math.max(0, nowMs - lastSeen);
     const ago = formatRelativeAgo(ageMs);
     if (ageMs <= CONNECTED_WINDOW_MS) {
-      const sub = st.last_upload_at_ms
+      const hasValidUpload = typeof st.last_upload_at_ms === "number"
+        && Number.isFinite(st.last_upload_at_ms)
+        && st.last_upload_at_ms > 0;
+      const sub = hasValidUpload
         ? `Last upload ${formatRelativeAgo(Math.max(0, nowMs - st.last_upload_at_ms))}`
         : `Seen ${ago}`;
       return { key: "connected", glyph: "solid-ring", pulsing: false, label: "Phone connected", sub };
@@ -115,8 +118,6 @@ export function mountSidebar(container, store, { onImport, onOpenSettings, now =
   statusGlyph.setAttribute("aria-hidden", "true");
   const copyWrap = document.createElement("span");
   copyWrap.className = "sidebar-status-copy";
-  copyWrap.setAttribute("role", "status");
-  copyWrap.setAttribute("aria-live", "polite");
   const stLabel = document.createElement("span");
   stLabel.className = "sidebar-status-label";
   const stSub = document.createElement("span");
@@ -129,7 +130,13 @@ export function mountSidebar(container, store, { onImport, onOpenSettings, now =
   statusBtn.append(statusGlyph, copyWrap, chevron);
   statusBtn.addEventListener("click", () => onOpenSettings("phone"));
 
-  actions.append(importBtn, settingsBtn, statusBtn);
+  const statusLive = document.createElement("span");
+  statusLive.className = "sr-only";
+  statusLive.setAttribute("role", "status");
+  statusLive.setAttribute("aria-live", "polite");
+  let lastAnnouncedKey = "";
+
+  actions.append(importBtn, settingsBtn, statusBtn, statusLive);
   container.replaceChildren(brand, nav, spacer, actions);
 
   return function render(state) {
@@ -152,5 +159,9 @@ export function mountSidebar(container, store, { onImport, onOpenSettings, now =
     statusGlyph.className = `connection-glyph is-${summary.glyph}`;
     if (stLabel.textContent !== summary.label) stLabel.textContent = summary.label;
     if (stSub.textContent !== summary.sub) stSub.textContent = summary.sub;
+    if (summary.key !== lastAnnouncedKey) {
+      lastAnnouncedKey = summary.key;
+      statusLive.textContent = `${summary.label}. ${summary.sub}`;
+    }
   };
 }

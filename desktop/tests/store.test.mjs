@@ -16,6 +16,7 @@ import {
   formatTranscript,
   groupRecordingsByDay,
   humanSessionTitle,
+  parseTranscriptSegments,
   stageLabel,
 } from "../src/core/copy.js";
 
@@ -208,5 +209,20 @@ describe("core/copy", () => {
     );
     assert.deepEqual(recovered.phoneRecordings, [{ session_id: "fresh_2", sync_status: "on_phone" }]);
     assert.equal(recovered.phoneError, "");
+  });
+
+  it("parses valid transcript segments and rejects malformed JSON or non-object docs", () => {
+    assert.deepEqual(
+      parseTranscriptSegments(
+        JSON.stringify({ segments: [null, { start: 65, text: " Hello " }, { start: -1, text: "No ts" }] })
+      ),
+      [
+        { start: 65, label: "1:05", text: "Hello" },
+        { start: null, label: "", text: "No ts" },
+      ]
+    );
+    assert.equal(parseTranscriptSegments("not json"), null);
+    assert.equal(parseTranscriptSegments("{}"), null);
+    assert.equal(parseTranscriptSegments("null"), null);
   });
 });
