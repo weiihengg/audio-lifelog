@@ -25,6 +25,8 @@ public interface HttpConnection {
 
     void setReadTimeout(int millis);
 
+    default void setInstanceFollowRedirects(boolean followRedirects) {}
+
     OutputStream getOutputStream() throws IOException;
 
     int getResponseCode() throws IOException;

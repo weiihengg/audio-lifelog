@@ -5,5 +5,6 @@ pub mod network;
 pub mod processor;
 pub mod receiver;
 pub mod storage;
+pub mod sync_queue;
 pub mod tls;
 pub mod updater;

@@ -9,7 +9,12 @@ import {
   sessionDotTone,
   stageLabel,
 } from "../core/copy.js";
-import { selectActiveSession, selectVisibleSessions } from "../core/store.js";
+import {
+  countUnimportedPhoneRecordings,
+  isPhoneSyncActive,
+  selectActiveSession,
+  selectVisibleSessions,
+} from "../core/store.js";
 
 function buildSessionMetaText(session, activeJob) {
   if (session.on_phone) {
@@ -29,7 +34,11 @@ function buildSessionMetaText(session, activeJob) {
   return stageLabel(session);
 }
 
-export function mountSessionList(container, store, { now = () => Date.now() } = {}) {
+export function mountSessionList(
+  container,
+  store,
+  { now = () => Date.now(), onSyncAllPhone = () => {}, onImportPhone = () => {} } = {}
+) {
   const expandedDays = new Set();
   const manuallyCollapsed = new Set();
   let lastFirstBucketKey = null;
@@ -45,6 +54,12 @@ export function mountSessionList(container, store, { now = () => Date.now() } = 
   countEl.className = "nav-count";
   titleRow.append(titleEl, countEl);
 
+  const syncAllBtn = document.createElement("button");
+  syncAllBtn.type = "button";
+  syncAllBtn.className = "btn primary sync-all-btn";
+  syncAllBtn.hidden = true;
+  syncAllBtn.addEventListener("click", () => onSyncAllPhone());
+
   const searchInput = document.createElement("input");
   searchInput.type = "search";
   searchInput.className = "input search-field";
@@ -54,7 +69,7 @@ export function mountSessionList(container, store, { now = () => Date.now() } = 
     store.setState({ search: searchInput.value });
   });
 
-  header.append(titleRow, searchInput);
+  header.append(titleRow, syncAllBtn, searchInput);
 
   const scroll = document.createElement("div");
   scroll.className = "list-scroll";
@@ -65,6 +80,18 @@ export function mountSessionList(container, store, { now = () => Date.now() } = 
   function render(state) {
     const navMeta = NAV_ITEMS.find((n) => n.id === state.nav) ?? NAV_ITEMS[0];
     titleEl.textContent = navMeta.label;
+    const unimportedCount = countUnimportedPhoneRecordings(state.sessions, state.phoneRecordings);
+    const syncActive = isPhoneSyncActive(state.phoneSync);
+    if (unimportedCount > 0) {
+      syncAllBtn.hidden = false;
+      syncAllBtn.disabled = syncActive;
+      syncAllBtn.textContent = syncActive
+        ? "Syncing from Phone…"
+        : `Queue Phone Sync (${unimportedCount})`;
+      syncAllBtn.title = "Queues recordings for your phone to upload on its next sync cycle.";
+    } else {
+      syncAllBtn.hidden = true;
+    }
     const visible = selectVisibleSessions(state);
     countEl.textContent = visible.length ? pluralize(visible.length, "item") : "";
 
@@ -206,7 +233,28 @@ export function mountSessionList(container, store, { now = () => Date.now() } = 
         btn.addEventListener("click", () => {
           store.setState({ selectedId: session.session_id });
         });
-        itemsWrap.appendChild(btn);
+
+        if (session.on_phone) {
+          const rowWrap = document.createElement("div");
+          rowWrap.className = "session-row-bottom";
+          const importBtn = document.createElement("button");
+          importBtn.type = "button";
+          importBtn.className = "btn on-phone-import-btn";
+          importBtn.disabled = syncActive;
+          importBtn.textContent = syncActive ? "Waiting…" : "Import";
+          importBtn.title = syncActive
+            ? "Waiting for current phone sync to finish."
+            : "Queue this recording for upload from your phone.";
+          importBtn.setAttribute(
+            "aria-label",
+            `Import ${session.display_name || humanSessionTitle(session.session_id)} from phone`
+          );
+          importBtn.addEventListener("click", () => onImportPhone([session.session_id]));
+          rowWrap.append(btn, importBtn);
+          itemsWrap.appendChild(rowWrap);
+        } else {
+          itemsWrap.appendChild(btn);
+        }
       }
       section.appendChild(itemsWrap);
 

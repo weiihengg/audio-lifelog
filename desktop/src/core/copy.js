@@ -66,6 +66,81 @@ export function formatBytes(bytes = 0) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+export function formatSpeedBps(speedBps = 0) {
+  if (typeof speedBps !== "number" || !Number.isFinite(speedBps) || speedBps <= 0) return "";
+  return `${formatBytes(speedBps)}/s`;
+}
+
+export function formatEtaSecs(etaSecs) {
+  if (typeof etaSecs !== "number" || !Number.isFinite(etaSecs) || etaSecs < 0) return "";
+  const whole = Math.ceil(etaSecs);
+  if (whole === 0) return "Almost done";
+  if (whole < 60) return `~${whole}s left`;
+  const m = Math.floor(whole / 60);
+  const s = whole % 60;
+  return s > 0 ? `~${m}m ${s}s left` : `~${m}m left`;
+}
+
+export function syncBannerSummary(syncState) {
+  if (!syncState || !syncState.state) {
+    return null;
+  }
+  const cancelled = syncState.cancelled_count ?? 0;
+  if (syncState.state === "idle") {
+    if (cancelled > 0) {
+      return {
+        title: syncState.error || "Sync cancelled.",
+        percent: 0,
+        metricsText: `${pluralize(cancelled, "recording")} cancelled`,
+        isActive: false,
+        isCancelling: false,
+        isCancelled: true,
+        isError: false,
+      };
+    }
+    return null;
+  }
+  const completed = syncState.completed_count ?? 0;
+  const total = syncState.total_count ?? 0;
+  const failed = syncState.failed_count ?? 0;
+  const percent = Math.max(0, Math.min(100, Math.round(syncState.percent ?? 0)));
+  let title = "Syncing from phone…";
+  if (syncState.state === "waiting_for_phone") {
+    title = "Waiting for your phone to send recordings…";
+  } else if (syncState.state === "syncing") {
+    title = "Importing recordings from your phone…";
+  } else if (syncState.state === "cancelling") {
+    title = "Cancelling sync…";
+  } else if (syncState.state === "completed") {
+    title = `Imported ${pluralize(completed, "recording")}.`;
+  } else if (syncState.state === "partial") {
+    title = syncState.error || `Imported ${completed} of ${total} recordings. ${pluralize(failed, "recording")} failed.`;
+  } else if (syncState.state === "failed") {
+    title = syncState.error || "Could not import recordings from your phone.";
+  }
+
+  const metrics = [];
+  if (total > 0) {
+    metrics.push(`${completed} of ${total}`);
+  }
+  if ((syncState.total_bytes ?? 0) > 0) {
+    metrics.push(`${formatBytes(syncState.bytes_received ?? 0)} of ${formatBytes(syncState.total_bytes)}`);
+  }
+  const speed = formatSpeedBps(syncState.speed_bps);
+  if (speed) metrics.push(speed);
+  const eta = formatEtaSecs(syncState.eta_secs);
+  if (eta) metrics.push(eta);
+
+  return {
+    title,
+    percent,
+    metricsText: metrics.join(" · "),
+    isActive: syncState.state === "waiting_for_phone" || syncState.state === "syncing" || syncState.state === "cancelling",
+    isCancelling: syncState.state === "cancelling",
+    isError: syncState.state === "failed" || syncState.state === "partial",
+  };
+}
+
 export function formatTranscript(rawJson) {
   try {
     const doc = JSON.parse(rawJson);

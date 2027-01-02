@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use workstation_core::hindsight::{
     hindsight_url_origin, load_hindsight_config, probe_hindsight_endpoint, retain_session_memory,
     save_hindsight_config, validate_and_normalize_hindsight_url, validate_bank_id, HindsightConfig,
@@ -26,6 +26,7 @@ use workstation_core::storage::{
     regenerate_token, resolve_session_file, sanitize_segment, save_storage_root,
     PhoneRecordingView, SessionSummary, TransferRecord, ALLOWED_AUDIO_EXTS,
 };
+use workstation_core::sync_queue::SyncProgressSnapshot;
 use workstation_core::tls::{load_or_create_tls_identity, rustls_server_config, serve_tls};
 use workstation_core::updater::{
     current_platform_exts, download_verified_asset, preflight_install_target,
@@ -34,6 +35,7 @@ use workstation_core::updater::{
 
 const ALLOWED_EXTERNAL_PREFIX: &str = "https://github.com/weiihengg/audio-lifelog";
 const MAX_INSPECTOR_TEXT_BYTES: usize = 512 * 1024;
+const PHONE_SYNC_PROGRESS_EVENT: &str = "phone-sync-progress";
 
 pub struct AppState {
     pub receiver: Arc<ReceiverState>,
@@ -231,6 +233,24 @@ fn list_phone_recordings(state: State<'_, AppState>) -> Result<Vec<PhoneRecordin
         &local,
         &known_shas,
     ))
+}
+
+#[tauri::command]
+fn start_phone_sync(
+    session_ids: Option<Vec<String>>,
+    state: State<'_, AppState>,
+) -> Result<SyncProgressSnapshot, String> {
+    state.receiver.start_phone_sync(session_ids)
+}
+
+#[tauri::command]
+fn cancel_phone_sync(state: State<'_, AppState>) -> Result<SyncProgressSnapshot, String> {
+    Ok(state.receiver.cancel_phone_sync())
+}
+
+#[tauri::command]
+fn get_phone_sync_status(state: State<'_, AppState>) -> Result<SyncProgressSnapshot, String> {
+    Ok(state.receiver.phone_sync_status())
 }
 
 #[tauri::command]
@@ -837,6 +857,11 @@ pub fn run() {
             cert_sha256,
         })
         .setup(|app| {
+            let handle = app.handle().clone();
+            let receiver_state = app.state::<AppState>().receiver.clone();
+            receiver_state.set_sync_progress_listener(Arc::new(move |snapshot| {
+                let _ = handle.emit(PHONE_SYNC_PROGRESS_EVENT, &snapshot);
+            }));
             setup_tray(app.handle())?;
             Ok(())
         })
@@ -851,6 +876,9 @@ pub fn run() {
             get_transfers,
             get_sessions,
             list_phone_recordings,
+            start_phone_sync,
+            cancel_phone_sync,
+            get_phone_sync_status,
             get_session_file_text,
             get_session_audio_bytes,
             save_session_file_as,
