@@ -117,7 +117,7 @@
     <string name="install_update">Install</string>
 
     <!-- v0.0.3 settings: all three defaults are unchanged zero-bloat choices. -->
-    <string name="settings_chunk_label">Recording chunk length</string>
+    <string name="settings_chunk_label">Recording part length</string>
     <string name="settings_chunk_30">30 min</string>
     <string name="settings_chunk_60">60 min</string>
     <string name="settings_chunk_off">Off</string>

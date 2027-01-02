@@ -323,9 +323,13 @@ public class EventLogActivityTest {
         Locale previous = Locale.getDefault();
         try {
             Locale.setDefault(new Locale("tr", "TR"));
+            // Under Turkish locale, 'i'.toUpperCase() produces 'İ' (U+0130), not 'I',
+            // which breaks "finalized" and "interruption" matching without Locale.ROOT.
             assertEquals(R.color.lifelog_accent_synced,
                     EventLogActivity.pipColorFor(
-                            com.audio.lifelog.events.EventType.STATE_TRANSITION, "resumed"));
+                            com.audio.lifelog.events.EventType.STATE_TRANSITION, "finalized"));
+            assertEquals(R.color.lifelog_accent_recording,
+                    EventLogActivity.pipColorFor("interruption", "", "audio focus lost"));
         } finally {
             Locale.setDefault(previous);
         }

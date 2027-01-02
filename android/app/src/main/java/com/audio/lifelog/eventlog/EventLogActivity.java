@@ -172,7 +172,7 @@ public final class EventLogActivity extends Activity {
         }
     }
 
-    private static int pipColorFor(String typeLabel, String stateChangeLabel, String detailLabel) {
+    static int pipColorFor(String typeLabel, String stateChangeLabel, String detailLabel) {
         if (typeLabel == null) {
             return R.color.lifelog_accent_disarmed;
         }
