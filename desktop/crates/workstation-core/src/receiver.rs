@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_PORT: u16 = 8765;
@@ -38,6 +38,7 @@ pub struct ReceiverState {
     active_uploads: AtomicUsize,
     last_peer_seen_at_ms: AtomicU64,
     last_upload: RwLock<Option<(u64, String)>>,
+    manifest_write_lock: Arc<Mutex<()>>,
 }
 
 struct ActiveUploadGuard<'a> {
@@ -81,6 +82,7 @@ impl ReceiverState {
             active_uploads: AtomicUsize::new(0),
             last_peer_seen_at_ms: AtomicU64::new(0),
             last_upload: RwLock::new(None),
+            manifest_write_lock: Arc::new(Mutex::new(())),
         }
     }
 
@@ -527,10 +529,12 @@ async fn post_phone_manifest_handler(
     let Json(req) = match payload {
         Ok(p) => p,
         Err(err) => {
-            return json_error(
-                StatusCode::BAD_REQUEST,
-                format!("Invalid phone manifest payload: {err}"),
-            );
+            let status = if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                StatusCode::PAYLOAD_TOO_LARGE
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            return json_error(status, format!("Invalid phone manifest payload: {err}"));
         }
     };
     let root = read_recover(&state.storage_root).clone();
@@ -540,7 +544,13 @@ async fn post_phone_manifest_handler(
         manifest_version: req.manifest_version,
         replace: req.replace,
     };
-    match tokio::task::spawn_blocking(move || save_phone_manifest_merged(&root, &req.recordings, &opts)).await {
+    let manifest_lock = Arc::clone(&state.manifest_write_lock);
+    match tokio::task::spawn_blocking(move || {
+        let _guard = manifest_lock.lock().unwrap_or_else(|e| e.into_inner());
+        save_phone_manifest_merged(&root, &req.recordings, &opts)
+    })
+    .await
+    {
         Ok(Ok(saved)) => (
             StatusCode::OK,
             Json(PhoneManifestPostResponse {
@@ -1099,7 +1109,8 @@ mod tests {
         assert_eq!(cap_res.status(), reqwest::StatusCode::BAD_REQUEST);
 
         // Corrupt manifest file causes GET to return 500 Internal Server Error
-        std::fs::write(dir.path().join(crate::storage::PHONE_MANIFEST_FILE), b"{not-json").unwrap();
+        let corrupt_bytes = b"{not-json";
+        std::fs::write(dir.path().join(crate::storage::PHONE_MANIFEST_FILE), corrupt_bytes).unwrap();
         let corrupt_get = client
             .get(format!("{base}/api/v1/phone/manifest"))
             .header("X-Lifelog-Token", "secret-token")
@@ -1107,5 +1118,132 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(corrupt_get.status(), reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+
+        // Corrupt manifest file causes POST to return 500 without overwriting corrupt file
+        let corrupt_post = client
+            .post(format!("{base}/api/v1/phone/manifest"))
+            .header("X-Lifelog-Token", "secret-token")
+            .json(&serde_json::json!({
+                "device_id": "phone-a",
+                "recordings": [
+                    { "session_id": "rec_after_corrupt", "display_name": "X", "recorded_at_ms": 5_000, "size_bytes": 10 }
+                ]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(corrupt_post.status(), reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            std::fs::read(dir.path().join(crate::storage::PHONE_MANIFEST_FILE)).unwrap(),
+            corrupt_bytes,
+            "corrupt manifest must not be silently overwritten on failed POST"
+        );
+    }
+
+    #[tokio::test]
+    async fn phone_manifest_enforces_body_limit_exact_cap_cross_device_dup_and_concurrency() {
+        let dir = TempDir::new().unwrap();
+        let (base, _state) = spawn_test_server(dir.path().to_path_buf(), "secret-token").await;
+        let client = reqwest::Client::new();
+
+        // 1. Oversized request body (> 8 MiB) returns 413 Payload Too Large (or 400 with axum rejection)
+        let big_body = vec![b' '; MAX_PHONE_MANIFEST_BODY_BYTES + 1024];
+        let big_res = client
+            .post(format!("{base}/api/v1/phone/manifest"))
+            .header("X-Lifelog-Token", "secret-token")
+            .header("Content-Type", "application/json")
+            .body(big_body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(big_res.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+
+        // 2. Cross-device duplicate session_id keeps both entries separately
+        for (dev, name) in [("phone-a", "From A"), ("phone-b", "From B")] {
+            let res = client
+                .post(format!("{base}/api/v1/phone/manifest"))
+                .header("X-Lifelog-Token", "secret-token")
+                .json(&serde_json::json!({
+                    "device_id": dev,
+                    "recordings": [
+                        { "session_id": "shared_id", "display_name": name, "recorded_at_ms": 10_000, "size_bytes": 42 }
+                    ]
+                }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), reqwest::StatusCode::OK);
+        }
+        let get_dup: serde_json::Value = client
+            .get(format!("{base}/api/v1/phone/manifest"))
+            .header("X-Lifelog-Token", "secret-token")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(get_dup["count"], 2, "same session_id on different devices must coexist");
+
+        // 3. Concurrent POSTs from multiple tasks must not lose updates
+        let mut handles = Vec::new();
+        for i in 0..10u64 {
+            let c = client.clone();
+            let url = format!("{base}/api/v1/phone/manifest");
+            handles.push(tokio::spawn(async move {
+                let res = c
+                    .post(&url)
+                    .header("X-Lifelog-Token", "secret-token")
+                    .json(&serde_json::json!({
+                        "device_id": format!("dev-{i}"),
+                        "recordings": [
+                            { "session_id": format!("conc_{i}"), "display_name": "c", "recorded_at_ms": 20_000 + i, "size_bytes": 10 }
+                        ]
+                    }))
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(res.status(), reqwest::StatusCode::OK);
+            }));
+        }
+        for h in handles {
+            h.await.unwrap();
+        }
+        let after_conc: serde_json::Value = client
+            .get(format!("{base}/api/v1/phone/manifest"))
+            .header("X-Lifelog-Token", "secret-token")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(after_conc["count"], 12, "2 cross-device + 10 concurrent entries must all persist");
+
+        // 4. Exactly MAX_PHONE_MANIFEST_ENTRIES (5000) is accepted (200 OK)
+        let exact_dir = TempDir::new().unwrap();
+        let (exact_base, _exact_state) = spawn_test_server(exact_dir.path().to_path_buf(), "secret-token").await;
+        let exact: Vec<serde_json::Value> = (0..crate::storage::MAX_PHONE_MANIFEST_ENTRIES)
+            .map(|i| {
+                serde_json::json!({
+                    "session_id": format!("e_{i}"),
+                    "display_name": "m",
+                    "recorded_at_ms": 1_000 + i as u64,
+                    "size_bytes": 1
+                })
+            })
+            .collect();
+        let exact_res = client
+            .post(format!("{exact_base}/api/v1/phone/manifest"))
+            .header("X-Lifelog-Token", "secret-token")
+            .json(&serde_json::json!({ "recordings": exact }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(exact_res.status(), reqwest::StatusCode::OK);
+        assert_eq!(
+            exact_res.json::<serde_json::Value>().await.unwrap()["count"],
+            crate::storage::MAX_PHONE_MANIFEST_ENTRIES
+        );
     }
 }

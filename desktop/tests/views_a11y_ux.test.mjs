@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createStore } from "../src/core/store.js";
 import { FakeElement, installFakeDom } from "./helpers/fake_dom.mjs";
 
@@ -385,7 +386,7 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
         "re-render restores focus to focused day header"
       );
 
-      // Collapse Yesterday, then search matching yesterday auto-expands it without losing manual state
+      // Collapse Yesterday, then search matching yesterday auto-expands it; clicking during search must not corrupt saved manual state
       await el.querySelectorAll(".day-group-header")[1].click();
       assert.equal(el.querySelectorAll(".day-group-header")[1].getAttribute("aria-expanded"), "false");
       store.setState({ search: "History" });
@@ -393,10 +394,25 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       const matchHeaders = el.querySelectorAll(".day-group-header");
       assert.equal(matchHeaders.length, 1);
       assert.equal(matchHeaders[0].getAttribute("aria-expanded"), "true");
+      await matchHeaders[0].click();
+      assert.equal(matchHeaders[0].getAttribute("aria-expanded"), "true", "search match stays expanded on click");
 
       store.setState({ search: "" });
       list.render(store.getState());
       assert.equal(el.querySelectorAll(".day-group-header")[1].getAttribute("aria-expanded"), "false");
+
+      // Reduced-motion CSS disables .day-group-header transition
+      const componentsCss = readFileSync(
+        new URL("../src/styles/components.css", import.meta.url),
+        "utf8"
+      );
+      const reducedMotionBlock = componentsCss.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/);
+      assert.ok(reducedMotionBlock, "prefers-reduced-motion block must exist in components.css");
+      assert.match(
+        reducedMotionBlock[1],
+        /\.day-group-header\s*\{\s*transition:\s*none;\s*\}/,
+        ".day-group-header must disable transition under prefers-reduced-motion"
+      );
 
       // On a fresh list where Yesterday was not manually collapsed, emptying Today auto-expands Yesterday
       const el2 = new FakeElement("section");

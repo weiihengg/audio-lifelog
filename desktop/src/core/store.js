@@ -178,6 +178,18 @@ export function selectVisibleSessions(state) {
   });
 }
 
+export async function fetchPhoneRecordingsWithFallback(listPhoneRecordings, currentRecordings = []) {
+  try {
+    const recordings = await listPhoneRecordings();
+    return { phoneRecordings: recordings, phoneError: "" };
+  } catch (err) {
+    return {
+      phoneRecordings: currentRecordings,
+      phoneError: `Could not load phone recordings list: ${err}`,
+    };
+  }
+}
+
 export function selectActiveSession(state) {
   const visible = selectVisibleSessions(state);
   if (state.selectedId) {

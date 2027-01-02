@@ -132,6 +132,10 @@ export function mountSessionList(container, store, { now = () => Date.now() } = 
       itemsWrap.hidden = !isExpanded;
 
       groupHeader.addEventListener("click", () => {
+        if (Boolean((store.getState().search ?? "").trim())) {
+          // During active search all matching days stay expanded; do not corrupt saved manual toggle state.
+          return;
+        }
         const nextExpanded = !expandedDays.has(group.key);
         if (nextExpanded) {
           expandedDays.add(group.key);
@@ -140,10 +144,9 @@ export function mountSessionList(container, store, { now = () => Date.now() } = 
           expandedDays.delete(group.key);
           manuallyCollapsed.add(group.key);
         }
-        const effectiveExpanded = Boolean((store.getState().search ?? "").trim()) || nextExpanded;
-        groupHeader.setAttribute("aria-expanded", String(effectiveExpanded));
-        chevron.textContent = effectiveExpanded ? "▾" : "▸";
-        itemsWrap.hidden = !effectiveExpanded;
+        groupHeader.setAttribute("aria-expanded", String(nextExpanded));
+        chevron.textContent = nextExpanded ? "▾" : "▸";
+        itemsWrap.hidden = !nextExpanded;
       });
       section.appendChild(groupHeader);
 
