@@ -122,9 +122,9 @@ public class MainActivityUiQaTest {
         assertNotNull(info.metaData);
         assertEquals("1", String.valueOf(info.metaData.get("com.nothing.glyph.toy.aod_support")));
 
-        Intent toyIntent = new Intent("com.nothing.glyph.action.TOY");
+        Intent toyIntent = new Intent("com.nothing.glyph.TOY");
         toyIntent.setPackage(RuntimeEnvironment.getApplication().getPackageName());
         List<ResolveInfo> resolved = pm.queryIntentServices(toyIntent, 0);
-        assertFalse("Manifest must advertise com.nothing.glyph.action.TOY", resolved.isEmpty());
+        assertFalse("Manifest must advertise com.nothing.glyph.TOY", resolved.isEmpty());
     }
 }

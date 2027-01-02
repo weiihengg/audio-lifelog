@@ -192,4 +192,5 @@
     </string-array>
     <string name="settings_glyph_brightness_label">Glyph brightness</string>
     <string name="settings_glyph_brightness_hint" formatted="false">Controls the rear Glyph Matrix intensity from ultra-dim (1%) to full discreet range (100%). Nothing OS system brightness still caps peak output.</string>
+    <string name="glyph_toy_summary">Quiet outer-rim recording indicator with water-drop start/stop ripples.</string>
 </resources>

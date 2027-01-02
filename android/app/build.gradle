@@ -13,6 +13,7 @@ def effectiveVersionCode = project.hasProperty('lifelogVersionCode')
 def effectiveVersionName = project.hasProperty('lifelogVersionName')
         ? project.property('lifelogVersionName').toString()
         : '0.0.0-dev'
+def effectiveNothingKey = (project.findProperty('nothingKey') ?: System.getenv('LIFELOG_NOTHING_KEY') ?: 'test').toString()
 
 // Signing inputs are references only: passwords and alias come from the
 // environment (populated from repository Secrets in CI), and the keystore
@@ -33,6 +34,7 @@ android {
         targetSdk 34
         versionCode effectiveVersionCode
         versionName effectiveVersionName
+        manifestPlaceholders = [nothingKey: effectiveNothingKey]
     }
 
     signingConfigs {
@@ -76,7 +78,10 @@ android {
 
 dependencies {
     // Optional proprietary Nothing Glyph Matrix SDK (never committed; gitignored in libs/).
-    def glyphSdkAar = file('libs/GlyphMatrixSDK.aar')
+    def glyphSdkAar = file('libs/glyph-matrix-sdk-2.0.aar')
+    if (!glyphSdkAar.exists()) {
+        glyphSdkAar = file('libs/GlyphMatrixSDK.aar')
+    }
     if (glyphSdkAar.exists()) {
         implementation files(glyphSdkAar)
     }

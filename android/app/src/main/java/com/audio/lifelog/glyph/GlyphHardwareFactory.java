@@ -18,6 +18,7 @@ public final class GlyphHardwareFactory {
     private static final String TAG = "GlyphHardwareFactory";
     private static final String MANAGER_CLASS = "com.nothing.ketchum.GlyphMatrixManager";
     private static final String CALLBACK_CLASS = "com.nothing.ketchum.GlyphMatrixManager$Callback";
+    private static final String COMMON_CLASS = "com.nothing.ketchum.Common";
     private static final String GLYPH_CONSTANTS_CLASS = "com.nothing.ketchum.Glyph";
     private static final String FALLBACK_DEVICE_PHONE_3 = "23112";
     private static final String FALLBACK_DEVICE_PHONE_4A_PRO = "25111p";
@@ -39,13 +40,36 @@ public final class GlyphHardwareFactory {
         }
     }
 
+    static int resolveMatrixSizeFromSdk(Class<?> commonClass) {
+        if (commonClass == null) {
+            return -1;
+        }
+        try {
+            Method getLength = commonClass.getMethod("getDeviceMatrixLength");
+            Object val = getLength.invoke(null);
+            if (val instanceof Number) {
+                int len = ((Number) val).intValue();
+                if (len == GlyphMatrixRenderer.SIZE_PHONE_3
+                        || len == GlyphMatrixRenderer.SIZE_PHONE_4A_PRO) {
+                    return len;
+                }
+            }
+        } catch (ReflectiveOperationException | SecurityException ignored) {
+            // Fall through to Build.MODEL check when Common.getDeviceMatrixLength() is unavailable.
+        }
+        return -1;
+    }
+
     static int resolveMatrixSize(String model) {
         String normalized = model == null ? "" : model.toLowerCase(Locale.ROOT);
         // Phone (3) ships the 25x25 matrix; Phone (4a) Pro ships 13x13 (137 LEDs).
         if (normalized.contains("phone (3)") || normalized.contains("a024")) {
             return GlyphMatrixRenderer.SIZE_PHONE_3;
         }
-        return GlyphMatrixRenderer.SIZE_PHONE_4A_PRO;
+        if (normalized.contains("phone (4a) pro") || normalized.contains("25111p")) {
+            return GlyphMatrixRenderer.SIZE_PHONE_4A_PRO;
+        }
+        return -1;
     }
 
     static String resolveDeviceId(int matrixSize) {
@@ -79,7 +103,23 @@ public final class GlyphHardwareFactory {
                 Log.w(TAG, "GlyphMatrixManager.getInstance returned null; falling back to NoOp");
                 return NoOpGlyphHardwareSink.INSTANCE;
             }
-            int size = resolveMatrixSize(Build.MODEL);
+            int size = -1;
+            try {
+                Class<?> commonCls = Class.forName(
+                        COMMON_CLASS, false, GlyphHardwareFactory.class.getClassLoader());
+                size = resolveMatrixSizeFromSdk(commonCls);
+            } catch (ClassNotFoundException ignored) {
+                // Fall back to model check if Common class is absent.
+            }
+            if (size == -1) {
+                size = resolveMatrixSize(Build.MODEL);
+            }
+            if (size != GlyphMatrixRenderer.SIZE_PHONE_3
+                    && size != GlyphMatrixRenderer.SIZE_PHONE_4A_PRO) {
+                Log.w(TAG, "Unsupported or unrecognized Nothing Glyph Matrix device ("
+                        + Build.MODEL + "); falling back to NoOp");
+                return NoOpGlyphHardwareSink.INSTANCE;
+            }
             String deviceId = resolveDeviceId(size);
             return createReflectiveSink(manager, deviceId, size, callbackCls);
         } catch (ReflectiveOperationException | SecurityException err) {

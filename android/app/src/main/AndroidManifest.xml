@@ -46,6 +46,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Lifelog">
 
+        <!-- Required by Nothing Glyph SDK on targetSdk < 36; defaults to "test" in CI/dev. -->
+        <meta-data
+            android:name="NothingKey"
+            android:value="${nothingKey}" />
+
         <activity
             android:name=".ui.MainActivity"
             android:exported="true">
@@ -78,14 +83,16 @@
         <!-- Nothing OS Glyph Toy integration (Phone 3 / Phone 4a Pro). Safe no-op elsewhere. -->
         <service
             android:name=".glyph.LifelogGlyphToyService"
-            android:exported="true"
-            android:permission="com.nothing.ketchum.permission.ENABLE">
+            android:exported="true">
             <intent-filter>
-                <action android:name="com.nothing.glyph.action.TOY" />
+                <action android:name="com.nothing.glyph.TOY" />
             </intent-filter>
             <meta-data
                 android:name="com.nothing.glyph.toy.name"
-                android:value="@string/app_name" />
+                android:resource="@string/app_name" />
+            <meta-data
+                android:name="com.nothing.glyph.toy.summary"
+                android:resource="@string/glyph_toy_summary" />
             <meta-data
                 android:name="com.nothing.glyph.toy.image"
                 android:resource="@mipmap/ic_launcher" />

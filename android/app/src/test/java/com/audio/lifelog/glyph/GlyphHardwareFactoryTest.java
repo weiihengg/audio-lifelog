@@ -87,6 +87,18 @@ public class GlyphHardwareFactoryTest {
         }
     }
 
+    public static final class FakeCommonPhone4aPro {
+        public static int getDeviceMatrixLength() {
+            return GlyphMatrixRenderer.SIZE_PHONE_4A_PRO;
+        }
+    }
+
+    public static final class FakeCommonUnsupported {
+        public static int getDeviceMatrixLength() {
+            return 0;
+        }
+    }
+
     public static final class FakeGlyphToyConstants {
         public static final int MSG_GLYPH_TOY = 42;
         public static final String MSG_GLYPH_TOY_DATA = "toy_event_data";
@@ -101,7 +113,7 @@ public class GlyphHardwareFactoryTest {
     }
 
     @Test
-    public void resolveMatrixSizeMatchesKnownModelsAndDefaultsTo13x13() {
+    public void resolveMatrixSizeMatchesKnownModelsAndRejectsUnknown() {
         assertEquals(
                 GlyphMatrixRenderer.SIZE_PHONE_3,
                 GlyphHardwareFactory.resolveMatrixSize("Nothing Phone (3)"));
@@ -112,8 +124,24 @@ public class GlyphHardwareFactoryTest {
                 GlyphMatrixRenderer.SIZE_PHONE_4A_PRO,
                 GlyphHardwareFactory.resolveMatrixSize("Nothing Phone (4a) Pro"));
         assertEquals(
-                GlyphMatrixRenderer.SIZE_PHONE_4A_PRO,
+                -1,
+                GlyphHardwareFactory.resolveMatrixSize("Nothing Phone (4a)"));
+        assertEquals(
+                -1,
                 GlyphHardwareFactory.resolveMatrixSize(null));
+    }
+
+    @Test
+    public void resolveMatrixSizeFromSdkUsesCommonGetDeviceMatrixLength() {
+        assertEquals(
+                GlyphMatrixRenderer.SIZE_PHONE_4A_PRO,
+                GlyphHardwareFactory.resolveMatrixSizeFromSdk(FakeCommonPhone4aPro.class));
+        assertEquals(
+                -1,
+                GlyphHardwareFactory.resolveMatrixSizeFromSdk(FakeCommonUnsupported.class));
+        assertEquals(
+                -1,
+                GlyphHardwareFactory.resolveMatrixSizeFromSdk(null));
     }
 
     @Test
