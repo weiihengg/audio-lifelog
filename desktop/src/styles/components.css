@@ -510,12 +510,6 @@
   transition: width 0.18s ease;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sync-progress-fill {
-    transition: none;
-  }
-}
-
 .sync-all-btn {
   width: 100%;
   justify-content: center;
@@ -920,6 +914,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sync-progress-fill {
+    transition: none;
+  }
   .day-group-header {
     transition: none;
   }

@@ -25,6 +25,26 @@ pub const DEFAULT_PORT: u16 = 8765;
 const MAX_TRANSFER_HISTORY: usize = 200;
 const MAX_PHONE_MANIFEST_BODY_BYTES: usize = 8 * 1024 * 1024; // 8 MiB metadata limit
 
+const IMPORTED_SHA_MARKER_FILE: &str = ".lifelog-imported-sha256";
+
+fn read_persisted_imported_sha(session_dir: &std::path::Path) -> Option<String> {
+    let raw = std::fs::read_to_string(session_dir.join(IMPORTED_SHA_MARKER_FILE)).ok()?;
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if is_valid_sha256_hex(&trimmed) {
+        Some(trimmed)
+    } else {
+        None
+    }
+}
+
+fn write_persisted_imported_sha(session_dir: &std::path::Path, sha256_hex: &str) -> std::io::Result<()> {
+    write_atomic_bytes(
+        &session_dir.join(IMPORTED_SHA_MARKER_FILE),
+        sha256_hex.trim().to_ascii_lowercase().as_bytes(),
+        false,
+    )
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConnectionTelemetry {
     pub active_uploads: usize,
@@ -550,14 +570,15 @@ async fn upload_handler(
                 i.session_id == session_id
                     && i.status == crate::sync_queue::SyncItemStatus::Completed
             });
+        let already_completed_on_disk = read_persisted_imported_sha(&incoming_dir).is_some();
         if (already_completed_with_same_sha && incoming_dir.is_dir())
+            || (already_completed_on_disk && incoming_dir.is_dir())
             || (queue_already_completed && incoming_dir.is_dir())
         {
+            let err_msg = "Session already imported; duplicate upload rejected.";
             drop_guard.disarm();
-            return json_error(
-                StatusCode::CONFLICT,
-                "Session already imported; duplicate upload rejected.",
-            );
+            state.report_sync_item_failed(&session_id, err_msg.to_string());
+            return json_error(StatusCode::CONFLICT, err_msg);
         }
     }
 
@@ -586,6 +607,13 @@ async fn upload_handler(
                 timestamp_ms,
                 verified: part.verified,
             });
+        }
+        if let Some(audio_sha) = records
+            .iter()
+            .find(|r| !r.filename.ends_with(".json"))
+            .map(|r| r.sha256.as_str())
+        {
+            write_persisted_imported_sha(&session_dir, audio_sha)?;
         }
         Ok(records)
     })
@@ -1749,5 +1777,120 @@ mod tests {
         // Cancel after failure is a clean no-op, not stuck in Cancelling.
         let after_cancel = state.cancel_phone_sync();
         assert_eq!(after_cancel.state, crate::sync_queue::SyncJobState::Failed);
+    }
+
+    #[tokio::test]
+    async fn queued_duplicate_upload_returns_409_and_does_not_hang_in_downloading() {
+        let dir = TempDir::new().unwrap();
+        let (base, state) = spawn_test_server(dir.path().to_path_buf(), "secret-token").await;
+        let client = reqwest::Client::new();
+
+        let audio = b"original-audio-bytes".to_vec();
+        let audio_sha = compute_sha256_hex(&audio);
+
+        // First upload succeeds without any queue item (simulates prior push upload).
+        let first_form = reqwest::multipart::Form::new().part(
+            "audio",
+            reqwest::multipart::Part::bytes(audio.clone()).file_name("part_001.m4a"),
+        );
+        let first_res = client
+            .post(format!("{base}/api/v1/sessions/upload"))
+            .header("X-Lifelog-Token", "secret-token")
+            .header("X-Lifelog-Session-ID", "rec_dup_q")
+            .header("X-Lifelog-SHA256", &audio_sha)
+            .multipart(first_form)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(first_res.status(), reqwest::StatusCode::OK);
+
+        // Directly seed a Queued item for the same session (e.g., race or stale manifest).
+        {
+            let view = PhoneRecordingView {
+                session_id: "rec_dup_q".to_string(),
+                display_name: "Queued Dup".to_string(),
+                recorded_at_ms: 4_000,
+                duration_ms: None,
+                size_bytes: audio.len() as u64,
+                sha256: None,
+                sync_status: "on_phone".to_string(),
+                stage: None,
+                device_id: Some("phone-a".to_string()),
+            };
+            let mut q = write_recover(&state.sync_queue);
+            q.start(&[view], None, 4_000).unwrap();
+        }
+
+        // Duplicate upload enters Downloading, hits 409 guard, and must finalize to Failed (not hang).
+        let dup_form = reqwest::multipart::Form::new().part(
+            "audio",
+            reqwest::multipart::Part::bytes(audio.clone()).file_name("part_001.m4a"),
+        );
+        let dup_res = client
+            .post(format!("{base}/api/v1/sessions/upload"))
+            .header("X-Lifelog-Token", "secret-token")
+            .header("X-Lifelog-Session-ID", "rec_dup_q")
+            .header("X-Lifelog-SHA256", &audio_sha)
+            .multipart(dup_form)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dup_res.status(), reqwest::StatusCode::CONFLICT);
+
+        let snap = state.phone_sync_status();
+        assert_eq!(snap.state, crate::sync_queue::SyncJobState::Failed);
+        assert_eq!(snap.failed_count, 1);
+        assert_eq!(
+            snap.items[0].status,
+            crate::sync_queue::SyncItemStatus::Failed
+        );
+        assert!(snap.items[0]
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("already imported"));
+    }
+
+    #[tokio::test]
+    async fn duplicate_upload_rejected_after_restart_using_persisted_marker() {
+        let dir = TempDir::new().unwrap();
+        let (base1, _state1) = spawn_test_server(dir.path().to_path_buf(), "secret-token").await;
+        let client = reqwest::Client::new();
+
+        let audio = b"persisted-audio-content".to_vec();
+        let audio_sha = compute_sha256_hex(&audio);
+
+        let first_form = reqwest::multipart::Form::new().part(
+            "audio",
+            reqwest::multipart::Part::bytes(audio.clone()).file_name("part_001.m4a"),
+        );
+        let first_res = client
+            .post(format!("{base1}/api/v1/sessions/upload"))
+            .header("X-Lifelog-Token", "secret-token")
+            .header("X-Lifelog-Session-ID", "rec_persist")
+            .header("X-Lifelog-SHA256", &audio_sha)
+            .multipart(first_form)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(first_res.status(), reqwest::StatusCode::OK);
+
+        // Simulate a desktop restart (brand new ReceiverState with empty in-memory transfers & queue).
+        let (base2, _state2) = spawn_test_server(dir.path().to_path_buf(), "secret-token").await;
+
+        let retry_form = reqwest::multipart::Form::new().part(
+            "audio",
+            reqwest::multipart::Part::bytes(audio.clone()).file_name("part_001.m4a"),
+        );
+        let retry_res = client
+            .post(format!("{base2}/api/v1/sessions/upload"))
+            .header("X-Lifelog-Token", "secret-token")
+            .header("X-Lifelog-Session-ID", "rec_persist")
+            .header("X-Lifelog-SHA256", &audio_sha)
+            .multipart(retry_form)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(retry_res.status(), reqwest::StatusCode::CONFLICT);
     }
 }

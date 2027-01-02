@@ -79,3 +79,19 @@ Version `0.0.7` focuses strictly on **reliable, encrypted, verified file transfe
 - **Android**: Unit tests for `LocalHostPolicy` (Tailscale CIDR, `*.ts.net`, public `http://` rejection, public `https://` acceptance + token requirement), `WorkstationAddress` URL parsing, `WorkManager` constraint mapping, and `HttpSyncTransport` `/health` probe; run `./gradlew testDebugUnitTest`.
 - **Desktop (Rust)**: Integration tests for `/health` and `/upload` (valid upload, SHA-256 mismatch rejection, token enforcement, atomic write to `Incoming/<session_id>/`); run `cargo test`.
 - **End-to-End**: Pair Android to Tauri Workstation over Tailscale (`100.x.y.z:port`), run **Test Connection**, trigger **Sync Now**, and verify audio + Companion Metadata arrive in `Incoming/<session_id>/` with matching SHA-256.
+
+---
+
+## Follow-up Delivery Status: Phone Sync Queue, Progress & Cancel (#132 / PR #140)
+
+- **Implemented:**
+  - Rust `SyncQueue` state machine (`idle` → `waiting_for_phone` → `syncing` → `cancelling` → `completed` / `partial` / `failed`), newest-first ordering, audio-only byte tracking, and stale-download watchdog.
+  - Receiver `GET /api/v1/phone/sync-command` (token-authenticated), cancel-under-lock enforcement (`409 Conflict` before payload read/write), duplicate/retry `409 Conflict` handling that finalizes queued items cleanly instead of hanging in `Downloading`, and persisted `.lifelog-imported-sha256` marker in `Incoming/<session_id>/` (dotfile ignored by `list_sessions`) so duplicate/overwrite rejection survives restarts and `>200` transfer history.
+  - Tauri IPC commands (`start_phone_sync`, `cancel_phone_sync`, `get_phone_sync_status`) and `phone-sync-progress` events.
+  - Persistent monochrome desktop banner (`sync_banner.js`) with split live regions (`role="status"` / `aria-live="off"` progressbar), reduced-motion CSS, and honest button labels (`Queue Phone Sync (N)` / `Syncing from Phone…`).
+  - Android pure-Java `SyncCommand`, strict `SyncCommandParser`, and `HttpSyncTransport.fetchSyncCommand` helper (fails closed on disallowed hosts / 401 / malformed JSON).
+- **Remaining Follow-ups (documented, non-hidden):**
+  - Wire Android's background `SyncWorker` / periodic loop to poll `fetchSyncCommand` before each upload; until then, Android `SyncCoordinator` remains the single push upload owner.
+  - Manifest discovery (`PhoneManifestBuilder`) remains metadata-only (no audio read/hash for battery/speed); upload integrity is verified via `X-Lifelog-SHA256` header and echoed digest verification.
+  - Native OS GUI launch and physical LAN Android-to-desktop pull testing remain `NOT EXECUTED (OS/hardware gap)`.
+- **Verification:** `workstation-core` tests (incl. HTTP cancel, truncated multipart, queued duplicate 409, and post-restart persisted marker 409), `cargo check --all-targets`, `cargo clippy --all-targets -- -D warnings`, Vite build + `node --test tests/*.test.mjs`, and Android `SyncCommandParserTest`.
