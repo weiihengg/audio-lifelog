@@ -37,6 +37,10 @@ import org.robolectric.annotation.ConscryptMode;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Locale;
 
 /**
  * ROBOLECTRIC FRAMEWORK OBSERVATION — JVM only, NOT device evidence. Real widgets in the real
@@ -142,30 +146,61 @@ public class EventLogActivityTest {
 
         Activity activity = launch();
         ListView list = activity.findViewById(R.id.event_list);
-        assertEquals(1, list.getAdapter().getCount());
-        String row = rowText(activity, 0);
+        // Day header + 1 Recording block (collapsed by default)
+        assertEquals(2, list.getAdapter().getCount());
+        assertEquals(EventLogActivity.VIEW_TYPE_DAY_HEADER, list.getAdapter().getItemViewType(0));
+        assertEquals(EventLogActivity.VIEW_TYPE_RECORDING_BLOCK, list.getAdapter().getItemViewType(1));
+        assertTrue(rowText(activity, 1).contains("Recording"));
+        assertTrue(rowText(activity, 1).contains("1 part"));
+
+        // Expand recording block to inspect exact raw event
+        list.performItemClick(list.getAdapter().getView(1, null, list), 1, 1);
+        assertEquals(3, list.getAdapter().getCount());
+        assertEquals(EventLogActivity.VIEW_TYPE_RAW_EVENT, list.getAdapter().getItemViewType(2));
+        String row = rowText(activity, 2);
         assertTrue(row, row.contains("Chunk rotated"));
         assertTrue(row, row.contains("ses-7 part 2"));
     }
 
     @Test
-    public void injectedEvents_renderNewestFirstWithPlainLanguageFields() {
+    public void injectedEvents_collapseIntoIdleSpanAndExpandToPlainLanguageRows() {
         injectThreeEvents();
 
         Activity activity = launch();
         ListView list = activity.findViewById(R.id.event_list);
 
-        assertEquals(3, list.getAdapter().getCount());
+        // Day header + 1 collapsed Idle span (3 non-recording events)
+        assertEquals(2, list.getAdapter().getCount());
         assertEquals(View.GONE, activity.findViewById(R.id.empty_state).getVisibility());
+        assertEquals(EventLogActivity.VIEW_TYPE_DAY_HEADER, list.getAdapter().getItemViewType(0));
+        assertEquals(EventLogActivity.VIEW_TYPE_IDLE_SPAN, list.getAdapter().getItemViewType(1));
 
-        String newest = rowText(activity, 0);
+        String header = rowText(activity, 0);
+        assertTrue(header, header.contains("Today"));
+        assertTrue(header, header.contains("0 recordings"));
+
+        View spanView = list.getAdapter().getView(1, null, list);
+        String spanText = textOf(spanView);
+        assertTrue(spanText, spanText.contains("Observed idle"));
+        assertTrue(spanText, spanText.contains("3 events"));
+        TextView symbolView = spanView.findViewById(R.id.idle_span_symbol);
+        assertEquals(activity.getString(R.string.event_log_idle_symbol),
+                symbolView.getText().toString());
+        assertNotNull(spanView.getContentDescription());
+        assertTrue(spanView.getContentDescription().toString().contains("Collapsed"));
+
+        // Tap Idle span to expand raw events
+        list.performItemClick(spanView, 1, 1);
+        assertEquals(5, list.getAdapter().getCount());
+
+        String newest = rowText(activity, 2);
         assertTrue(newest, newest.contains("Phone call started"));
         assertTrue(newest, newest.contains("Audio interrupted"));
-        String middle = rowText(activity, 1);
+        String middle = rowText(activity, 3);
         assertTrue(middle, middle.contains("Ambient light too low"));
         assertTrue(middle, middle.contains("While Idle"));
         assertTrue(middle, middle.contains("desk surface"));
-        String oldest = rowText(activity, 2);
+        String oldest = rowText(activity, 4);
         assertTrue(oldest, oldest.contains("Disarmed → Idle"));
         assertTrue(oldest, oldest.contains("State changed"));
 
@@ -173,6 +208,39 @@ public class EventLogActivityTest {
                 newest.matches("(?s).*\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}.*"));
         assertTrue("newest row must sort before the oldest one",
                 newest.compareTo(oldest) > 0);
+
+        // Tap Idle span again to collapse
+        list.performItemClick(list.getAdapter().getView(1, null, list), 1, 1);
+        assertEquals(2, list.getAdapter().getCount());
+    }
+
+    @Test
+    public void recordingAndIdleBlocks_useDistinctViewTypesAndTalkBackDescriptions() {
+        StepClock clock = new StepClock();
+        BatteryLevelSource battery = () -> 50;
+        TriggerEventStore store = new TriggerEventStore(filesDir, clock, battery, 2000,
+                TriggerEventStore.DEFAULT_MAX_AGE_MILLIS);
+        store.recordGuardRejection(GuardReason.VARIANCE_TOO_HIGH, State.IDLE, "desk pickup");
+        clock.advance();
+        store.recordTransition(State.IDLE, State.RECORDING, null);
+        clock.advance();
+        store.recordTransition(State.RECORDING, State.FINALIZED, null);
+
+        Activity activity = launch();
+        ListView list = activity.findViewById(R.id.event_list);
+
+        // Day header + Recording block (newest) + Idle span (oldest)
+        assertEquals(3, list.getAdapter().getCount());
+        assertEquals(EventLogActivity.VIEW_TYPE_DAY_HEADER, list.getAdapter().getItemViewType(0));
+        assertEquals(EventLogActivity.VIEW_TYPE_RECORDING_BLOCK, list.getAdapter().getItemViewType(1));
+        assertEquals(EventLogActivity.VIEW_TYPE_IDLE_SPAN, list.getAdapter().getItemViewType(2));
+
+        View recView = list.getAdapter().getView(1, null, list);
+        View idleView = list.getAdapter().getView(2, null, list);
+        assertTrue(recView.getContentDescription().toString().contains("Recording"));
+        assertTrue(recView.getContentDescription().toString().contains("Finalized"));
+        assertTrue(idleView.getContentDescription().toString().contains("Observed idle"));
+        assertTrue(rowText(activity, 0).contains("1 recording"));
     }
 
     @Test
@@ -229,5 +297,41 @@ public class EventLogActivityTest {
             }
         }
         assertTrue("the main screen must start the event log viewer", found);
+    }
+
+    @Test
+    public void refreshAcrossMidnight_updatesStaleTodayLabelToYesterday() {
+        long eventTime = Instant.parse("2026-12-31T23:55:00Z").toEpochMilli();
+        EventClock eventClock = () -> eventTime;
+        TriggerEventStore store = new TriggerEventStore(filesDir, eventClock, () -> 50, 2000,
+                TriggerEventStore.DEFAULT_MAX_AGE_MILLIS);
+        store.recordGuardRejection(GuardReason.LUX_TOO_LOW, State.IDLE, "desk");
+
+        EventLogActivity activity = Robolectric.buildActivity(EventLogActivity.class).setup().get();
+        activity.setClock(Clock.fixed(Instant.parse("2026-12-31T23:59:00Z"), ZoneOffset.UTC));
+        activity.refresh();
+        assertTrue(rowText(activity, 0), rowText(activity, 0).contains("Today"));
+
+        activity.setClock(Clock.fixed(Instant.parse("2027-01-01T00:05:00Z"), ZoneOffset.UTC));
+        activity.refresh();
+        assertTrue(rowText(activity, 0), rowText(activity, 0).contains("Yesterday"));
+        assertFalse(rowText(activity, 0), rowText(activity, 0).contains("Today"));
+    }
+
+    @Test
+    public void pipColorFor_isLocaleSafeUnderTurkishLocale() {
+        Locale previous = Locale.getDefault();
+        try {
+            Locale.setDefault(new Locale("tr", "TR"));
+            // Under Turkish locale, 'i'.toUpperCase() produces 'İ' (U+0130), not 'I',
+            // which breaks "finalized" and "interruption" matching without Locale.ROOT.
+            assertEquals(R.color.lifelog_accent_synced,
+                    EventLogActivity.pipColorFor(
+                            com.audio.lifelog.events.EventType.STATE_TRANSITION, "finalized"));
+            assertEquals(R.color.lifelog_accent_recording,
+                    EventLogActivity.pipColorFor("interruption", "", "audio focus lost"));
+        } finally {
+            Locale.setDefault(previous);
+        }
     }
 }

@@ -1,5 +1,6 @@
 package com.audio.lifelog.audiocapture;
 
+import android.annotation.SuppressLint;
 import android.media.MediaRecorder;
 
 import java.io.File;
@@ -31,6 +32,11 @@ public final class AndroidMediaRecorderBackend implements RecorderBackend {
         this.configuration = Objects.requireNonNull(configuration, "configuration");
     }
 
+    /**
+     * RecorderConfiguration keeps pure-Java integer mirrors of MediaRecorder constants so policy
+     * tests run without the Android framework; RecorderConfigurationPolicyTest locks their values.
+     */
+    @SuppressLint("WrongConstant")
     @Override
     public void start(File outputFile) {
         if (configuration == null) {
