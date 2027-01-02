@@ -5,7 +5,8 @@
 export function parseVersion(tagOrVersion) {
   if (typeof tagOrVersion !== "string") return null;
   const cleaned = tagOrVersion.trim().replace(/^(?:desktop-)?v/i, "");
-  const [core] = cleaned.split("-", 2);
+  const withoutBuild = cleaned.split("+", 1)[0];
+  const [core] = withoutBuild.split("-", 1);
   if (!/^\d+(?:\.\d+)*$/.test(core)) return null;
   return core.split(".").map((n) => Number.parseInt(n, 10));
 }
@@ -13,8 +14,9 @@ export function parseVersion(tagOrVersion) {
 function parsePrerelease(tagOrVersion) {
   if (typeof tagOrVersion !== "string") return null;
   const cleaned = tagOrVersion.trim().replace(/^(?:desktop-)?v/i, "");
-  const dashIdx = cleaned.indexOf("-");
-  return dashIdx >= 0 ? cleaned.slice(dashIdx + 1) : null;
+  const withoutBuild = cleaned.split("+", 1)[0];
+  const dashIdx = withoutBuild.indexOf("-");
+  return dashIdx >= 0 ? withoutBuild.slice(dashIdx + 1) : null;
 }
 
 /**

@@ -136,6 +136,9 @@ export class FakeElement {
   }
   focus() {
     this._focused = true;
+    if (globalThis.document) {
+      globalThis.document.activeElement = this;
+    }
   }
   select() {
     this._selected = true;
@@ -145,11 +148,6 @@ export class FakeElement {
   }
   close() {
     this.open = false;
-  }
-  focus() {
-    if (globalThis.document) {
-      globalThis.document.activeElement = this;
-    }
   }
   getContext() {
     return null;
