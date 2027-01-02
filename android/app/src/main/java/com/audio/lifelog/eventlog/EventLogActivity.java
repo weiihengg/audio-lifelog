@@ -86,6 +86,12 @@ public final class EventLogActivity extends Activity {
         super.onCreate(savedInstanceState);
         haptics = UiHapticFeedback.from(this);
         setContentView(R.layout.activity_event_log);
+        if (savedInstanceState != null) {
+            ArrayList<String> savedExpanded = savedInstanceState.getStringArrayList("expandedBlockIds");
+            if (savedExpanded != null) {
+                expandedBlockIds.addAll(savedExpanded);
+            }
+        }
         View backButton = findViewById(R.id.back_button);
         if (backButton != null) {
             backButton.setOnClickListener(v -> {
@@ -234,6 +240,12 @@ public final class EventLogActivity extends Activity {
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putStringArrayList("expandedBlockIds", new ArrayList<>(expandedBlockIds));
+        super.onSaveInstanceState(outState);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         if (adapter != null) {
@@ -337,6 +349,7 @@ public final class EventLogActivity extends Activity {
                     : inflater.inflate(R.layout.event_log_day_header, parent, false);
             setRowText(view, R.id.day_header_label, day.label());
             setRowText(view, R.id.day_header_summary, day.summaryLabel());
+            view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             view.setContentDescription(getString(R.string.event_log_day_cd,
                     day.label(), day.summaryLabel()));
             return view;
@@ -367,6 +380,7 @@ public final class EventLogActivity extends Activity {
 
             String hint = getString(expanded
                     ? R.string.event_log_collapse_hint : R.string.event_log_expand_hint);
+            view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             view.setContentDescription(getString(R.string.event_log_recording_cd,
                     block.timeRangeLabel(), block.durationLabel(), block.summaryLabel(), hint));
             return view;
@@ -378,7 +392,6 @@ public final class EventLogActivity extends Activity {
             boolean expanded = expandedBlockIds.contains(block.id());
             setRowText(view, R.id.idle_span_symbol, getString(R.string.event_log_idle_symbol));
             setRowText(view, R.id.idle_span_summary, block.summaryLabel());
-            view.setAlpha(block.durationMillis() < 60_000L ? 0.72f : 1.0f);
             View chevron = view.findViewById(R.id.idle_span_chevron);
             if (chevron != null) {
                 chevron.setRotation(expanded ? 0f : -90f);
@@ -386,6 +399,7 @@ public final class EventLogActivity extends Activity {
 
             String hint = getString(expanded
                     ? R.string.event_log_collapse_hint : R.string.event_log_expand_hint);
+            view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             view.setContentDescription(getString(R.string.event_log_idle_cd,
                     block.summaryLabel(), hint));
             return view;

@@ -5,13 +5,13 @@
     <string name="status_armed">Armed</string>
     <string name="status_recording">Recording</string>
     <string name="status_suspended">Paused</string>
-    <string name="status_denied">RECORD_AUDIO denied — service remains disarmed</string>
-    <string name="status_ready">RECORD_AUDIO granted — press Arm service</string>
-    <string name="status_permission_requested">Waiting for RECORD_AUDIO permission…</string>
+    <string name="status_denied">Microphone permission denied — service stays off</string>
+    <string name="status_ready">Microphone access ready — tap Arm service</string>
+    <string name="status_permission_requested">Waiting for microphone permission…</string>
     <string name="status_notifications_denied">Notifications denied — enable them in Settings to arm (a persistent notification is required)</string>
     <string name="notification_armed">Armed — waiting for desk placement</string>
     <string name="notification_recording">Recording — audio session in progress</string>
-    <string name="notification_suspended">Recording paused — replace the phone before the chosen pause window expires</string>
+    <string name="notification_suspended">Recording paused — put the phone back on the desk before the pause window ends</string>
     <string name="notification_disarmed">Disarmed — sensors off</string>
     <string name="tile_label">Audio Lifelog</string>
     <string name="arm_service">Arm service</string>
@@ -20,9 +20,9 @@
     <string name="battery_message">Audio Lifelog needs to keep its sensor listener alive while the screen is off. Allow it to ignore battery optimizations so long stationary sessions are not frozen by Doze.</string>
     <string name="battery_allow">Allow</string>
     <string name="battery_later">Later</string>
-    <string name="audit_title">Audit recordings</string>
+    <string name="audit_title">Recordings</string>
     <string name="open_audit">Recordings</string>
-    <string name="empty_sessions">No finalized sessions yet</string>
+    <string name="empty_sessions">No recordings yet</string>
     <string name="select_prompt">Select a session to play or delete it</string>
     <string name="position_zero">0:00 / 0:00</string>
     <string name="play">Play</string>
@@ -38,10 +38,10 @@
     <string name="waveform_unavailable">Waveform unavailable for this recording</string>
     <string name="waveform_scrub_description">Recording playback scrubber</string>
     <string name="delete_title">Delete this session?</string>
-    <string name="delete_message">The audio part and its metadata JSON will be permanently removed from app-private storage.</string>
+    <string name="delete_message">This recording and its details will be permanently deleted from this phone.</string>
     <string name="codec_label">Codec: </string>
     <string name="sync_now">Sync Now</string>
-    <string name="cleanup_now">Clean up synced audio now</string>
+    <string name="cleanup_now">Clean up</string>
     <string name="context_not_captured">Not captured</string>
     <string name="context_network">Network</string>
     <string name="context_orientation">Orientation</string>
@@ -53,11 +53,11 @@
     <string name="settings_desk_mode_label">Desk trigger mode</string>
     <string name="settings_desk_mode_face_down">Face-down only</string>
     <string name="settings_desk_mode_face_up">Face-up desk mode</string>
-    <string name="settings_wifi_filter">Wi-Fi whitelist filter (optional)</string>
-    <string name="settings_allowed_ssids">Allowed SSIDs, comma separated</string>
+    <string name="settings_wifi_filter">Trusted Wi-Fi networks (optional)</string>
+    <string name="settings_allowed_ssids">Trusted Wi-Fi names, separated by commas</string>
     <string name="wifi_add_current_network">Add current network</string>
     <string name="wifi_permission_title">Allow location access?</string>
-    <string name="wifi_permission_message">To record only on trusted Wi-Fi, Audio Lifelog needs location access to read the current network name. The SSID stays on this device; nothing is uploaded.</string>
+    <string name="wifi_permission_message">To record only on trusted Wi-Fi, Audio Lifelog needs location access to read the current network name. The network name stays on this device; nothing is uploaded.</string>
     <string name="wifi_permission_continue">Continue</string>
     <string name="wifi_permission_cancel">Not now</string>
     <string name="wifi_ssid_unavailable_title">Network unavailable</string>
@@ -96,12 +96,12 @@
         <item>Saturday</item>
         <item>Sunday</item>
     </string-array>
-    <string name="settings_workstation_auto">Auto-discover workstation (mDNS)</string>
-    <string name="settings_workstation_host">Workstation URL or host (e.g. 100.x.y.z:8765)</string>
-    <string name="settings_workstation_port">Manual port (optional if included in URL)</string>
-    <string name="settings_test_connection">Test Connection</string>
+    <string name="settings_workstation_auto">Find laptop automatically on Wi-Fi</string>
+    <string name="settings_workstation_host">Laptop address (e.g. your private IP or hostname)</string>
+    <string name="settings_workstation_port">Port (optional)</string>
+    <string name="settings_test_connection">Test connection</string>
     <string name="settings_testing_connection">Testing connection…</string>
-    <string name="settings_scan_pairing_qr">Scan Pairing QR</string>
+    <string name="settings_scan_pairing_qr">Scan pairing QR</string>
     <string name="settings_qr_scanner_hint">Point your camera at the pairing QR code on your computer.</string>
     <string name="settings_qr_scanner_paste">Paste setup code</string>
     <string name="settings_qr_scanner_close">Cancel</string>
@@ -114,15 +114,15 @@
     <string name="settings_retention_24">24 hours</string>
     <string name="settings_retention_48">48 hours</string>
     <string name="settings_retention_manual">Manual only</string>
-    <string name="settings_token_label">Local workstation pre-shared token</string>
-    <string name="settings_pre_shared_token">Token shared with the ingestion receiver</string>
+    <string name="settings_token_label">Pairing key</string>
+    <string name="settings_pre_shared_token">Key copied from your desktop app</string>
     <!-- v0.0.3 self-updater: one toggle and one on-demand action, no new colours or typography. -->
     <string name="settings_auto_update">Check for updates on launch</string>
     <string name="settings_update_channel_label">Update channel</string>
     <string name="settings_update_channel_stable">Stable</string>
     <string name="settings_update_channel_beta">Beta</string>
-    <string name="settings_update_channel_hint">Beta includes prerelease builds published from the beta branch.</string>
-    <string name="check_updates">Check for Updates</string>
+    <string name="settings_update_channel_hint">Beta includes early preview builds before they are released to everyone.</string>
+    <string name="check_updates">Check for updates</string>
     <string name="install_update">Install</string>
 
     <!-- v0.0.3 settings: all three defaults are unchanged zero-bloat choices. -->
@@ -199,6 +199,14 @@
     <string name="settings_section_wifi">Location &amp; Wi-Fi</string>
     <string name="settings_section_sync">Sync &amp; Storage</string>
     <string name="settings_section_updates">About &amp; Updates</string>
+    <string name="settings_section_glyph">Glyph Matrix</string>
+    <string name="quiet_schedule_delete_title">Delete quiet schedule?</string>
+    <string name="quiet_schedule_delete_message">This schedule will be removed and will no longer pause detection.</string>
+    <string name="quiet_schedule_invalid_time">Use 24-hour HH:mm format (e.g. 22:30)</string>
+    <string name="quiet_schedule_need_day">Select at least one active day</string>
+    <string name="settings_custom_seconds_invalid">Enter a whole number (%1$d or more)</string>
+    <string name="settings_pairing_qr_invalid_message">This doesn\'t look like a valid Audio Lifelog pairing code. Scan the QR code shown in the desktop app.</string>
+    <string name="settings_workstation_address_required">Enter your laptop address first, or turn on automatic discovery.</string>
 
     <string-array name="retention_options">
         <item>@string/settings_retention_24</item>

@@ -11,7 +11,7 @@
         android:id="@+id/pairing_paste_input"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@drawable/bg_popup_surface"
+        android:background="@drawable/bg_input_surface"
         android:fontFamily="monospace"
         android:gravity="top|start"
         android:hint="@string/settings_pairing_qr_paste_hint"

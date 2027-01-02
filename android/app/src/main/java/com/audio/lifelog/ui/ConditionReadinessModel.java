@@ -144,7 +144,7 @@ public final class ConditionReadinessModel {
             LifelogStatusSnapshot snapshot,
             boolean quietScheduleActive,
             boolean micPermissionGranted) {
-        return "Place your phone flat on a desk and keep it still...\n\n"
+        return "Place your phone flat on a desk and keep it still…\n\n"
                 + formatDryRunConditions(snapshot, quietScheduleActive, micPermissionGranted);
     }
 

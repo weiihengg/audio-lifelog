@@ -64,7 +64,7 @@ public class WorkstationLinkBusTest {
                     ProbeResult.unauthorized(), 600L);
             WorkstationLinkBus.publish(authFail);
             assertEquals(WorkstationLinkState.OFFLINE, seen.get().state());
-            assertTrue(seen.get().detail().toLowerCase().contains("unauthorized"));
+            assertTrue(seen.get().detail().toLowerCase().contains("pairing key"));
         } finally {
             WorkstationLinkBus.removeListener(seen::set);
             WorkstationLinkBus.resetForTest();

@@ -42,15 +42,15 @@ public class ThemeFoundationTest {
         Context app = RuntimeEnvironment.getApplication();
         app.setTheme(R.style.Theme_Lifelog);
 
-        assertEquals(Color.parseColor("#111827"),
+        assertEquals(Color.parseColor("#1D1D1F"),
                 resolveColor(app, com.google.android.material.R.attr.colorPrimary));
         assertEquals(Color.parseColor("#FFFFFF"),
                 resolveColor(app, com.google.android.material.R.attr.colorOnPrimary));
         assertEquals(Color.parseColor("#FFFFFF"),
                 resolveColor(app, com.google.android.material.R.attr.colorSurface));
-        assertEquals(Color.parseColor("#F9FAFB"),
+        assertEquals(Color.parseColor("#F5F5F7"),
                 resolveColor(app, com.google.android.material.R.attr.colorSurfaceVariant));
-        assertEquals(Color.parseColor("#E5E7EB"),
+        assertEquals(Color.parseColor("#E5E5EA"),
                 resolveColor(app, com.google.android.material.R.attr.colorOutline));
         assertEquals(Color.parseColor("#C40014"),
                 resolveColor(app, android.R.attr.colorError));

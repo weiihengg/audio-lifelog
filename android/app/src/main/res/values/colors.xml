@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Monochrome White & Black Material 3 Palette -->
+    <!-- Apple HIG × Braun Light Monochrome Palette (.docs/DESIGN.md) -->
     <color name="lifelog_canvas">#FFFFFF</color>
-    <color name="lifelog_surface_card">#F9FAFB</color>
-    <color name="lifelog_surface_elevated">#F3F4F6</color>
-    <color name="lifelog_outline">#E5E7EB</color>
+    <color name="lifelog_surface_card">#F5F5F7</color>
+    <color name="lifelog_surface_elevated">#ECECEF</color>
+    <color name="lifelog_outline">#E5E5EA</color>
     <color name="lifelog_outline_strong">#D1D5DB</color>
 
-    <color name="lifelog_ink_primary">#111827</color>
-    <color name="lifelog_ink_secondary">#4B5563</color>
-    <color name="lifelog_ink_tertiary">#9CA3AF</color>
+    <color name="lifelog_ink_primary">#1D1D1F</color>
+    <color name="lifelog_ink_secondary">#5E5E63</color>
+    <color name="lifelog_ink_tertiary">#86868B</color>
     <color name="lifelog_on_primary">#FFFFFF</color>
 
     <!-- Minimal Micro-Dot Semantic Accents (WCAG AA >= 4.5:1 on canvas, card & elevated) -->
     <color name="lifelog_accent_recording">#C40014</color>
     <color name="lifelog_accent_armed">#9A4500</color>
-    <color name="lifelog_accent_disarmed">#9CA3AF</color>
+    <color name="lifelog_accent_disarmed">#86868B</color>
     <color name="lifelog_accent_synced">#1A6E30</color>
 </resources>

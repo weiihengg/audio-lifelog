@@ -171,12 +171,21 @@ public final class MainActivity extends Activity {
                     com.audio.lifelog.settings.SettingsActivity.class));
         });
 
-        if (!requestRequiredPermissionsIfNeeded()) {
+        if (savedInstanceState != null) {
+            permissionRequestInFlight = savedInstanceState.getBoolean("permissionRequestInFlight", false);
+        }
+        if (!permissionRequestInFlight && !requestRequiredPermissionsIfNeeded()) {
             maybePromptBatteryOptimization();
         }
         // Quiet launch check: off the main thread, gated by the saved setting, and disabled in
         // unit tests so no test ever makes a live GitHub request.
         LaunchUpdateCheck.startOnLaunch(this);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putBoolean("permissionRequestInFlight", permissionRequestInFlight);
+        super.onSaveInstanceState(outState);
     }
 
     @Override
@@ -365,7 +374,13 @@ public final class MainActivity extends Activity {
         }
         if (modeCaption != null) {
             if (!armed) {
-                modeCaption.setText(getString(R.string.mic_standby_caption));
+                if (!PermissionChecks.hasRecordAudio(this)) {
+                    modeCaption.setText(getString(R.string.status_denied));
+                } else if (!PermissionChecks.hasPostNotifications(this)) {
+                    modeCaption.setText(getString(R.string.status_notifications_denied));
+                } else {
+                    modeCaption.setText(getString(R.string.mic_standby_caption));
+                }
             } else if (snapshot.state() == State.RECORDING) {
                 modeCaption.setText("Capturing live · " + modeLabel(snapshot.deskMode()));
             } else if (snapshot.state() == State.SUSPENDED) {
@@ -433,6 +448,7 @@ public final class MainActivity extends Activity {
         status.setText(item.label() + ": " + item.readout());
         status.setTextColor(getColor(textColorRes));
         if (row != null) {
+            row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             row.setContentDescription(item.contentDescription());
         }
     }
@@ -508,7 +524,13 @@ public final class MainActivity extends Activity {
                 || lower.contains("unknownhost")
                 || lower.contains("unreachable")
                 || lower.contains("socket")
-                || lower.contains("port "))) {
+                || lower.contains("port ")
+                || lower.contains("tls")
+                || lower.contains("ssl")
+                || lower.contains("cert")
+                || lower.contains("security policy")
+                || lower.contains("config")
+                || lower.contains("http "))) {
             return getString(R.string.workstation_offline_hint);
         }
         return raw;
@@ -545,7 +567,7 @@ public final class MainActivity extends Activity {
                         WorkstationLinkSnapshot.fromProbe(result, System.currentTimeMillis()));
             } catch (RuntimeException err) {
                 WorkstationLinkBus.publish(WorkstationLinkSnapshot.offline(
-                        "Invalid TLS/connection config", System.currentTimeMillis()));
+                        getString(R.string.workstation_offline_hint), System.currentTimeMillis()));
             } finally {
                 LINK_PROBE_IN_FLIGHT.set(false);
             }

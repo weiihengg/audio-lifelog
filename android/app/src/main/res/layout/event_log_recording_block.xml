@@ -12,12 +12,13 @@
     android:paddingHorizontal="14dp"
     android:paddingVertical="12dp">
 
-    <!-- Subtle accent bar cleanly inset inside card (no corner clipping artifact) -->
+    <!-- Subtle accent bar matching full block height (no floating gap on wrap) -->
     <View
         android:id="@+id/recording_rail"
         android:layout_width="3dp"
-        android:layout_height="32dp"
-        android:layout_marginEnd="10dp"
+        android:layout_height="match_parent"
+        android:layout_marginVertical="2dp"
+        android:layout_marginEnd="12dp"
         android:background="@color/lifelog_accent_synced"
         android:importantForAccessibility="no" />
 
@@ -37,9 +38,10 @@
                 android:id="@+id/recording_status_symbol"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
+                android:layout_marginEnd="8dp"
                 android:fontFamily="sans-serif-medium"
                 android:importantForAccessibility="no"
+                android:includeFontPadding="false"
                 android:textColor="@color/lifelog_accent_synced"
                 android:textSize="13sp"
                 android:textStyle="bold"
@@ -88,10 +90,8 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:ellipsize="end"
                 android:fontFamily="sans-serif"
                 android:fontFeatureSettings="tnum"
-                android:maxLines="1"
                 android:textColor="@color/lifelog_ink_secondary"
                 android:textSize="12sp"
                 tools:text="Interrupted · 17 events" />
