@@ -6,9 +6,17 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use workstation_core::hindsight::{
-    hindsight_url_origin, load_hindsight_config, probe_hindsight_endpoint, retain_session_memory,
-    save_hindsight_config, validate_and_normalize_hindsight_url, validate_bank_id, HindsightConfig,
-    HindsightProbeResult, HindsightStatus,
+    hindsight_url_origin, load_hindsight_config, probe_hindsight_endpoint,
+    retain_session_memory_with_manifest, save_hindsight_config,
+    validate_and_normalize_hindsight_url, validate_bank_id, HindsightConfig, HindsightProbeResult,
+    HindsightStatus,
+};
+use workstation_core::hindsight_search::{
+    query_hindsight_memories, HindsightSearchMode, HindsightSearchRequest, HindsightSearchResponse,
+};
+use workstation_core::metadata::{
+    compute_file_sha256_hex, load_or_synthesize_audio_metadata, now_epoch_ms,
+    persist_audio_metadata, AudioMetadataRecord, UploadedFileHint,
 };
 use workstation_core::llm::{
     extract_summary_to_txt, load_llm_config, probe_llm_endpoint, save_llm_config, url_origin,
@@ -25,10 +33,11 @@ use workstation_core::processor::{
 };
 use workstation_core::receiver::{build_router, ReceiverState, DEFAULT_PORT};
 use workstation_core::storage::{
-    ensure_layout, is_safe_segment, list_sessions, load_or_create_token, load_phone_manifest,
-    load_storage_root, merge_phone_manifest_with_sessions, read_session_audio_bytes,
-    regenerate_token, resolve_session_file, sanitize_segment, save_storage_root,
-    PhoneRecordingView, SessionSummary, TransferRecord, ALLOWED_AUDIO_EXTS,
+    ensure_layout, find_phone_manifest_hint, is_safe_segment, list_sessions, load_or_create_token,
+    load_phone_manifest, load_storage_root, merge_phone_manifest_with_sessions,
+    read_session_audio_bytes, regenerate_token, resolve_session_dir, resolve_session_file,
+    sanitize_segment, save_storage_root, PhoneRecordingView, SessionSummary, TransferRecord,
+    ALLOWED_AUDIO_EXTS,
 };
 use workstation_core::sync_queue::SyncProgressSnapshot;
 use workstation_core::tls::{load_or_create_tls_identity, rustls_server_config, serve_tls};
@@ -363,10 +372,42 @@ fn import_audio_file(
     let root = read_lock(&state.receiver.storage_root, "storage_root")?.clone();
     ensure_layout(&root).map_err(|e| format!("Failed to initialize storage layout: {e}"))?;
     let target_dir = root.join("Incoming").join(&safe_session);
+    if let Ok(meta) = std::fs::symlink_metadata(&target_dir) {
+        if !meta.file_type().is_dir() || meta.file_type().is_symlink() {
+            return Err("Target session folder is invalid".to_string());
+        }
+        // Fail loud before copying if existing metadata is corrupt.
+        let _ = workstation_core::metadata::read_audio_metadata(&target_dir)?;
+    }
     std::fs::create_dir_all(&target_dir)
         .map_err(|e| format!("Failed to create Incoming session directory: {e}"))?;
-    std::fs::copy(&src, target_dir.join(&safe_name))
+    let dest_path = target_dir.join(&safe_name);
+    if let Ok(meta) = std::fs::symlink_metadata(&dest_path) {
+        if meta.file_type().is_symlink() {
+            return Err("Target audio file path cannot be a symlink".to_string());
+        }
+    }
+    std::fs::copy(&src, &dest_path)
         .map_err(|e| format!("Failed to copy audio file: {e}"))?;
+    let size_bytes = std::fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
+    let sha256 = compute_file_sha256_hex(&dest_path)
+        .map_err(|e| format!("Failed to compute audio checksum: {e}"))?;
+    let hint = UploadedFileHint {
+        filename: safe_name,
+        sha256: sha256.clone(),
+        size_bytes,
+        verified: false,
+        timestamp_ms: now_epoch_ms(),
+    };
+    let phone_hint = find_phone_manifest_hint(&root, &safe_session, Some(&sha256));
+    persist_audio_metadata(
+        &target_dir,
+        &safe_session,
+        "desktop_import",
+        &[hint],
+        phone_hint.as_ref(),
+        None,
+    )?;
     Ok(safe_session)
 }
 
@@ -435,6 +476,17 @@ async fn process_session_command(
                     "Transcribed to Archive, but summary.txt extraction failed (retry from session row): {e}"
                 )
             })?;
+        let phone_hint = find_phone_manifest_hint(&root_for_extract, &session_id_for_extract, None);
+        if let Err(err) = persist_audio_metadata(
+            &archive_dir,
+            &session_id_for_extract,
+            "processing",
+            &[],
+            phone_hint.as_ref(),
+            None,
+        ) {
+            eprintln!("Warning: failed to refresh audio_metadata.json after summary: {err}");
+        }
     }
     maybe_auto_retain(
         &state.active_jobs,
@@ -528,8 +580,16 @@ async fn maybe_auto_retain(
     else {
         return;
     };
-    if let Err(err) = retain_session_memory(archive_dir, session_id, &cfg).await {
-        eprintln!("Warning: auto-retain to Memory failed for '{session_id}': {err}");
+    let phone_hint = archive_dir
+        .parent()
+        .and_then(Path::parent)
+        .and_then(|root| find_phone_manifest_hint(root, session_id, None));
+    if let Err(err) =
+        retain_session_memory_with_manifest(archive_dir, session_id, &cfg, phone_hint.as_ref())
+            .await
+    {
+        let safe_err = workstation_core::metadata::strip_control_and_cap(&err.to_string(), 240);
+        eprintln!("Warning: auto-retain to Memory failed for '{session_id}': {safe_err}");
     }
 }
 
@@ -655,12 +715,63 @@ async fn retain_session_memory_command(
     }
     let _job = ActiveJobGuard::try_acquire(&state.active_jobs, format!("memory:{session_id}"))?;
     let root = read_lock(&state.receiver.storage_root, "storage_root")?.clone();
-    let archive_dir = root.join("Archive").join(&session_id);
-    if !archive_dir.is_dir() {
-        return Err(format!("Archived session '{session_id}' not found"));
-    }
+    let (stage, archive_dir) = resolve_session_dir(&root, &session_id)
+        .filter(|(st, _)| st == "Archive")
+        .ok_or_else(|| format!("Archived session '{session_id}' not found"))?;
+    debug_assert_eq!(stage, "Archive");
     let cfg = load_hindsight_config(&state.config_dir).map_err(|e| e.to_string())?;
-    retain_session_memory(&archive_dir, &session_id, &cfg)
+    let phone_hint = find_phone_manifest_hint(&root, &session_id, None);
+    retain_session_memory_with_manifest(&archive_dir, &session_id, &cfg, phone_hint.as_ref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_session_metadata(
+    session_id: String,
+    state: State<'_, AppState>,
+) -> Result<AudioMetadataRecord, String> {
+    if !is_safe_segment(&session_id) {
+        return Err("Invalid session ID".to_string());
+    }
+    let root = read_lock(&state.receiver.storage_root, "storage_root")?.clone();
+    let (_, session_dir) = resolve_session_dir(&root, &session_id)
+        .ok_or_else(|| format!("Session '{session_id}' not found"))?;
+    let phone_hint = find_phone_manifest_hint(&root, &session_id, None);
+    load_or_synthesize_audio_metadata(&session_dir, &session_id, phone_hint.as_ref())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn query_hindsight_command(
+    query: String,
+    mode: Option<String>,
+    budget: Option<String>,
+    max_tokens: Option<u32>,
+    network_filter: Option<String>,
+    tags: Option<Vec<String>>,
+    session_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<HindsightSearchResponse, String> {
+    let parsed_mode = match mode.as_deref().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") | Some("recall") => HindsightSearchMode::Recall,
+        Some("reflect") => HindsightSearchMode::Reflect,
+        Some(_) => {
+            return Err("Unsupported memory search mode (use recall or reflect)".to_string());
+        }
+    };
+    let root = read_lock(&state.receiver.storage_root, "storage_root")?.clone();
+    let cfg = load_hindsight_config(&state.config_dir).map_err(|e| e.to_string())?;
+    let req = HindsightSearchRequest {
+        query,
+        mode: parsed_mode,
+        budget: budget.unwrap_or_else(|| "mid".to_string()),
+        max_tokens,
+        network_filter,
+        tags: tags.unwrap_or_default(),
+        session_id,
+    };
+    query_hindsight_memories(&root, &cfg, &req)
         .await
         .map_err(|e| e.to_string())
 }
@@ -675,14 +786,24 @@ async fn extract_session_summary_command(
     }
     let _job = ActiveJobGuard::try_acquire(&state.active_jobs, session_id.clone())?;
     let root = read_lock(&state.receiver.storage_root, "storage_root")?.clone();
-    let archive_dir = root.join("Archive").join(&session_id);
-    if !archive_dir.is_dir() {
-        return Err(format!("Archived session '{session_id}' not found"));
-    }
+    let (_, archive_dir) = resolve_session_dir(&root, &session_id)
+        .filter(|(st, _)| st == "Archive")
+        .ok_or_else(|| format!("Archived session '{session_id}' not found"))?;
     let cfg = load_llm_config(&state.config_dir).map_err(|e| e.to_string())?;
     let out_path = extract_summary_to_txt(&archive_dir, &session_id, &cfg)
         .await
         .map_err(|e| e.to_string())?;
+    let phone_hint = find_phone_manifest_hint(&root, &session_id, None);
+    if let Err(err) = persist_audio_metadata(
+        &archive_dir,
+        &session_id,
+        "processing",
+        &[],
+        phone_hint.as_ref(),
+        None,
+    ) {
+        eprintln!("Warning: failed to refresh audio_metadata.json after summary: {err}");
+    }
     maybe_auto_retain(&state.active_jobs, &state.config_dir, &archive_dir, &session_id).await;
     Ok(out_path.display().to_string())
 }
@@ -983,6 +1104,7 @@ pub fn run() {
             cancel_phone_sync,
             get_phone_sync_status,
             get_session_file_text,
+            get_session_metadata,
             get_session_audio_bytes,
             save_session_file_as,
             import_audio_file,
@@ -994,6 +1116,7 @@ pub fn run() {
             save_hindsight_config_command,
             probe_hindsight_connection,
             retain_session_memory_command,
+            query_hindsight_command,
             extract_session_summary_command,
             set_storage_root,
             rotate_token,

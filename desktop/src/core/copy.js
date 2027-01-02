@@ -7,6 +7,7 @@ export const NAV_ITEMS = [
   { id: "inbox", label: "Inbox", emptyTitle: "Your inbox is clear", emptyBody: "New recordings from your phone or imported audio files appear here." },
   { id: "notes", label: "All Notes", emptyTitle: "No notes yet", emptyBody: "Once a recording is transcribed, its summary and transcript live here." },
   { id: "retry", label: "Needs Retry", emptyTitle: "Nothing needs attention", emptyBody: "If transcription or note summarization fails, you can retry it here." },
+  { id: "memory", label: "Ask Memory", emptyTitle: "Search your memory", emptyBody: "Search across your recordings and jump straight to the original audio." },
 ];
 
 export const AI_PRESETS = [
@@ -38,6 +39,70 @@ export function memoryStatusMeta(status) {
   if (status === "pending") return { label: "Pending", tone: "amber" };
   if (status === "failed") return { label: "Sync failed", tone: "live" };
   return null;
+}
+
+export function integrityBadgeMeta(integrity) {
+  if (integrity === "verified") return { label: "Verified audio", tone: "ok" };
+  if (integrity === "mismatch") return { label: "Audio checksum mismatch", tone: "live" };
+  if (integrity === "missing") return { label: "Original audio missing", tone: "amber" };
+  return { label: "Unverified local audio", tone: "" };
+}
+
+export function matchReasonLabel(matchedBy) {
+  switch (matchedBy) {
+    case "session_id": return "Matched by recording";
+    case "document_id": return "Matched by saved record";
+    case "audio_sha256": return "Matched by audio fingerprint";
+    case "context": return "Matched by context";
+    case "tag": return "Matched by tag";
+    case "remote_id": return "Matched by saved entry";
+    default: return "";
+  }
+}
+
+export function formatOrientationLabel(raw) {
+  switch (String(raw ?? "").toUpperCase()) {
+    case "FACE_DOWN": return "Face down";
+    case "FACE_UP": return "Face up";
+    case "BOTH":
+    case "EITHER": return "Face up or down";
+    default: return raw ? String(raw) : "";
+  }
+}
+
+export function formatRecordedAt(raw) {
+  if (!raw) return "";
+  const parsed = Date.parse(raw);
+  if (Number.isNaN(parsed)) return String(raw);
+  return new Date(parsed).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function formatOffsetTime(seconds) {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) return "";
+  const whole = Math.floor(seconds);
+  const h = Math.floor(whole / 3600);
+  const m = Math.floor((whole % 3600) / 60);
+  const s = whole % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+export function formatMetadataLine(meta) {
+  if (!meta || typeof meta !== "object") return "";
+  const parts = [];
+  const rec = formatRecordedAt(meta.recorded_at);
+  if (rec) parts.push(rec);
+  const dur = formatOffsetTime(meta.total_duration_s ?? meta.duration_s);
+  if (dur) parts.push(dur);
+  if (meta.network_name) parts.push(String(meta.network_name));
+  if (meta.language) parts.push(String(meta.language).toUpperCase());
+  if (meta.codec) parts.push(String(meta.codec).toUpperCase());
+  return parts.join(" · ");
 }
 
 export function sessionDotTone(session, activeJob) {

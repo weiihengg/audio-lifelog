@@ -489,6 +489,12 @@ async fn upload_handler(
             .map(str::to_string)
             .unwrap_or_else(|| format!("{field_name}.bin"));
         let safe_filename = sanitize_segment(&raw_filename);
+        if crate::storage::is_reserved_session_artifact(&safe_filename) {
+            let err_msg = format!("Reserved filename cannot be uploaded: {safe_filename}");
+            drop_guard.disarm();
+            state.report_sync_item_failed(&session_id, err_msg.clone());
+            return json_error(StatusCode::BAD_REQUEST, err_msg);
+        }
         if seen_filenames.contains(&safe_filename) {
             let err_msg = format!("Duplicate filename in upload: {safe_filename}");
             drop_guard.disarm();
@@ -551,14 +557,15 @@ async fn upload_handler(
     {
         let root_check = read_recover(&state.storage_root).clone();
         let incoming_dir = root_check.join("Incoming").join(&session_id);
+        let is_json_name = |name: &str| name.to_ascii_lowercase().ends_with(".json");
         let uploaded_audio_sha = staged
             .iter()
-            .find(|p| !p.filename.ends_with(".json"))
+            .find(|p| !is_json_name(&p.filename))
             .map(|p| p.sha256.as_str());
         let already_completed_with_same_sha = uploaded_audio_sha.is_some_and(|sha| {
             read_recover(&state.transfers).iter().any(|t| {
                 t.session_id == session_id
-                    && !t.filename.ends_with(".json")
+                    && !is_json_name(&t.filename)
                     && t.sha256.eq_ignore_ascii_case(sha)
             })
         });
@@ -608,11 +615,33 @@ async fn upload_handler(
                 verified: part.verified,
             });
         }
-        if let Some(audio_sha) = records
+        let upload_hints: Vec<crate::metadata::UploadedFileHint> = records
             .iter()
-            .find(|r| !r.filename.ends_with(".json"))
-            .map(|r| r.sha256.as_str())
-        {
+            .map(|r| crate::metadata::UploadedFileHint {
+                filename: r.filename.clone(),
+                sha256: r.sha256.clone(),
+                size_bytes: r.size_bytes,
+                verified: r.verified,
+                timestamp_ms: r.timestamp_ms,
+            })
+            .collect();
+        let top_sha = records
+            .iter()
+            .find(|r| !r.filename.to_ascii_lowercase().ends_with(".json"))
+            .map(|r| r.sha256.as_str());
+        let phone_hint =
+            crate::storage::find_phone_manifest_hint(&root, &session_id_for_write, top_sha);
+        // Write audio_metadata.json BEFORE the imported-SHA marker so a metadata failure never poisons retries with HTTP 409.
+        crate::metadata::persist_audio_metadata(
+            &session_dir,
+            &session_id_for_write,
+            "phone_upload",
+            &upload_hints,
+            phone_hint.as_ref(),
+            None,
+        )
+        .map_err(std::io::Error::other)?;
+        if let Some(audio_sha) = top_sha {
             write_persisted_imported_sha(&session_dir, audio_sha)?;
         }
         Ok(records)
@@ -1892,5 +1921,83 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(retry_res.status(), reqwest::StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn upload_persists_audio_metadata_and_exposes_it_in_sessions_list() {
+        let dir = TempDir::new().unwrap();
+        let (base, _state) = spawn_test_server(dir.path().to_path_buf(), "secret-token").await;
+        let client = reqwest::Client::new();
+
+        let audio = b"opus-upload-bytes".to_vec();
+        let audio_sha = compute_sha256_hex(&audio);
+        let companion = br#"{"start":"2026-12-20T09:15:00Z","duration":75,"part":1,"codec":"opus","sampleRateHz":16000,"networkName":"Office_5G","orientationMode":"FACE_UP"}"#.to_vec();
+        let meta_sha = compute_sha256_hex(&companion);
+
+        let form = reqwest::multipart::Form::new()
+            .part(
+                "audio",
+                reqwest::multipart::Part::bytes(audio).file_name("part_001.opus"),
+            )
+            .part(
+                "metadata",
+                reqwest::multipart::Part::bytes(companion).file_name("part_001.json"),
+            );
+        let up = client
+            .post(format!("{base}/api/v1/sessions/upload"))
+            .header("X-Lifelog-Token", "secret-token")
+            .header("X-Lifelog-Session-ID", "2026-12-20_standup")
+            .header("X-Lifelog-SHA256", &audio_sha)
+            .header("X-Lifelog-Metadata-SHA256", &meta_sha)
+            .multipart(form)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(up.status(), reqwest::StatusCode::OK);
+
+        let saved = crate::metadata::read_audio_metadata(
+            &dir.path().join("Incoming/2026-12-20_standup"),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(saved.source, "phone_upload");
+        assert_eq!(saved.network_name.as_deref(), Some("Office_5G"));
+        assert_eq!(saved.audio_files[0].sha256.as_deref(), Some(audio_sha.as_str()));
+        assert!(saved.audio_files[0].sha256_verified);
+
+        let list = client
+            .get(format!("{base}/api/v1/sessions"))
+            .header("X-Lifelog-Token", "secret-token")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(list.status(), reqwest::StatusCode::OK);
+        let json: serde_json::Value = list.json().await.unwrap();
+        assert_eq!(
+            json["sessions"][0]["metadata"]["network_name"],
+            "Office_5G"
+        );
+        assert_eq!(
+            json["sessions"][0]["metadata"]["hindsight_document_id"],
+            "audio-lifelog:2026-12-20_standup"
+        );
+
+        // Reserved metadata files must be rejected without writing files or poison markers.
+        for bad_name in ["audio_metadata.json", "AUDIO_METADATA.JSON", "hindsight_status.json", "transcript.json"] {
+            let bad_form = reqwest::multipart::Form::new().part(
+                "metadata",
+                reqwest::multipart::Part::bytes(b"{}".to_vec()).file_name(bad_name),
+            );
+            let bad_res = client
+                .post(format!("{base}/api/v1/sessions/upload"))
+                .header("X-Lifelog-Token", "secret-token")
+                .header("X-Lifelog-Session-ID", "sess_spoof_attempt")
+                .multipart(bad_form)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(bad_res.status(), reqwest::StatusCode::BAD_REQUEST, "expected 400 for {bad_name}");
+            assert!(!dir.path().join("Incoming/sess_spoof_attempt").exists());
+        }
     }
 }

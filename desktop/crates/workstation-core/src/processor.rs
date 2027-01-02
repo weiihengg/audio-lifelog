@@ -50,62 +50,172 @@ fn find_audio_files(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut candidates: Vec<PathBuf> = entries
+    let mut candidates: Vec<(u32, String, PathBuf)> = entries
         .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_file()
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .map(|n| !n.starts_with('.'))
-                    .unwrap_or(false)
-                && p.extension()
-                    .and_then(|ext| ext.to_str())
-                    .map(|ext| AUDIO_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
-                    .unwrap_or(false)
+        .filter_map(|e| {
+            let ft = e.file_type().ok()?;
+            if !ft.is_file() || ft.is_symlink() {
+                return None;
+            }
+            let p = e.path();
+            let name = p.file_name()?.to_str()?.to_string();
+            if name.starts_with('.') {
+                return None;
+            }
+            let ext = p.extension()?.to_str()?.to_ascii_lowercase();
+            if !AUDIO_EXTENSIONS.contains(&ext.as_str()) {
+                return None;
+            }
+            let part = crate::metadata::parse_part_number_from_filename(&name).unwrap_or(u32::MAX);
+            Some((part, name, p))
         })
         .collect();
-    candidates.sort();
-    candidates
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    candidates.into_iter().map(|(_, _, p)| p).collect()
 }
 
-fn merge_part_transcripts(outputs: Vec<(String, String)>) -> Result<String, String> {
+fn value_as_positive_duration(val: Option<&Value>) -> Option<f64> {
+    let v = val?;
+    v.as_f64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+        .filter(|d| d.is_finite() && *d > 0.0)
+}
+
+fn companion_duration_for_audio(session_dir: &Path, audio_filename: &str) -> Option<f64> {
+    let stem = Path::new(audio_filename).file_stem()?.to_str()?;
+    let companion = session_dir.join(format!("{stem}.json"));
+    let raw = crate::metadata::read_bounded_string(&companion, 1024 * 1024).ok()?;
+    let parsed: Value = serde_json::from_str(&raw).ok()?;
+    value_as_positive_duration(parsed.get("duration"))
+}
+
+fn merge_part_transcripts(
+    session_dir: &Path,
+    outputs: Vec<(String, String)>,
+) -> Result<String, String> {
     if outputs.len() == 1 {
-        return Ok(outputs[0].1.clone());
+        let (filename, raw_json) = &outputs[0];
+        let mut parsed: Value = serde_json::from_str(raw_json)
+            .map_err(|e| format!("Invalid transcript JSON for {filename}: {e}"))?;
+        let part_duration = value_as_positive_duration(parsed.get("audio_duration_s"))
+            .or_else(|| companion_duration_for_audio(session_dir, filename));
+        if let Some(obj) = parsed.as_object_mut() {
+            if let Some(segs) = obj.get_mut("segments").and_then(Value::as_array_mut) {
+                for seg in segs {
+                    if let Some(seg_obj) = seg.as_object_mut() {
+                        seg_obj
+                            .entry("part".to_string())
+                            .or_insert_with(|| Value::from(filename.clone()));
+                    }
+                }
+            }
+            if let Some(dur) = part_duration {
+                obj.entry("audio_duration_s".to_string())
+                    .or_insert_with(|| Value::from(dur));
+            }
+            let mut offset_entry = serde_json::Map::new();
+            offset_entry.insert("filename".to_string(), Value::from(filename.clone()));
+            offset_entry.insert("start_offset_s".to_string(), Value::from(0.0));
+            if let Some(dur) = part_duration {
+                offset_entry.insert("duration_s".to_string(), Value::from(dur));
+            }
+            obj.insert(
+                "part_offsets".to_string(),
+                Value::Array(vec![Value::Object(offset_entry)]),
+            );
+        }
+        return serde_json::to_string_pretty(&parsed)
+            .map_err(|e| format!("Failed to serialize transcript: {e}"));
     }
     let mut merged_segments: Vec<Value> = Vec::new();
+    let mut part_offsets: Vec<Value> = Vec::new();
     let mut total_duration = 0.0_f64;
+    let mut offsets_contiguous = true;
+    let mut language: Option<String> = None;
+    let mut codec: Option<String> = None;
+    let mut sample_rate_hz: Option<Value> = None;
+    let mut channels: Option<Value> = None;
 
     for (filename, raw_json) in outputs {
-        let parsed: Value = serde_json::from_str(&raw_json)
+        let parsed: Value = serde_json::from_str(raw_json.as_str())
             .map_err(|e| format!("Invalid transcript JSON for {filename}: {e}"))?;
-        let part_duration = parsed
-            .get("audio_duration_s")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0);
+        if language.is_none() {
+            language = parsed
+                .get("language")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+        }
+        if codec.is_none() {
+            codec = parsed
+                .get("codec")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+        }
+        if sample_rate_hz.is_none() {
+            sample_rate_hz = parsed.get("sample_rate_hz").cloned();
+        }
+        if channels.is_none() {
+            channels = parsed.get("channels").cloned();
+        }
+        let part_duration = value_as_positive_duration(parsed.get("audio_duration_s"))
+            .or_else(|| companion_duration_for_audio(session_dir, &filename));
+        let mut offset_entry = serde_json::Map::new();
+        offset_entry.insert("filename".to_string(), Value::from(filename.clone()));
+        if offsets_contiguous {
+            offset_entry.insert("start_offset_s".to_string(), Value::from(total_duration));
+        }
+        if let Some(dur) = part_duration {
+            offset_entry.insert("duration_s".to_string(), Value::from(dur));
+        }
+        part_offsets.push(Value::Object(offset_entry));
         if let Some(segs) = parsed.get("segments").and_then(Value::as_array) {
             for seg in segs {
                 let mut cloned = seg.clone();
                 if let Some(obj) = cloned.as_object_mut() {
-                    if let Some(start) = obj.get("start").and_then(Value::as_f64) {
-                        obj.insert("start".to_string(), Value::from(start + total_duration));
-                    }
-                    if let Some(end) = obj.get("end").and_then(Value::as_f64) {
-                        obj.insert("end".to_string(), Value::from(end + total_duration));
+                    if offsets_contiguous {
+                        if let Some(start) = obj.get("start").and_then(Value::as_f64) {
+                            obj.insert("start".to_string(), Value::from(start + total_duration));
+                        }
+                        if let Some(end) = obj.get("end").and_then(Value::as_f64) {
+                            obj.insert("end".to_string(), Value::from(end + total_duration));
+                        }
                     }
                     obj.insert("part".to_string(), Value::from(filename.clone()));
                 }
                 merged_segments.push(cloned);
             }
         }
-        total_duration += part_duration;
+        if let Some(dur) = part_duration {
+            total_duration += dur;
+        } else {
+            offsets_contiguous = false;
+        }
     }
 
-    let merged = serde_json::json!({
-        "audio_duration_s": total_duration,
-        "segments": merged_segments,
-    });
-    serde_json::to_string_pretty(&merged).map_err(|e| format!("Failed to merge transcripts: {e}"))
+    let mut merged = serde_json::Map::new();
+    if offsets_contiguous {
+        merged.insert("audio_duration_s".to_string(), Value::from(total_duration));
+    }
+    if let Some(lang) = language {
+        merged.insert("language".to_string(), Value::from(lang));
+    }
+    if let Some(c) = codec {
+        merged.insert("codec".to_string(), Value::from(c));
+    }
+    if let Some(sr) = sample_rate_hz {
+        merged.insert("sample_rate_hz".to_string(), sr);
+    }
+    if let Some(ch) = channels {
+        merged.insert("channels".to_string(), ch);
+    }
+    merged.insert("part_offsets".to_string(), Value::Array(part_offsets));
+    merged.insert("segments".to_string(), Value::Array(merged_segments));
+    serde_json::to_string_pretty(&Value::Object(merged))
+        .map_err(|e| format!("Failed to merge transcripts: {e}"))
 }
 
 fn truncate_msg(s: &str, max_bytes: usize) -> String {
@@ -193,7 +303,7 @@ pub fn process_session(
         }
     }
 
-    let combined_json = match merge_part_transcripts(part_outputs) {
+    let combined_json = match merge_part_transcripts(&processing_dir, part_outputs) {
         Ok(json) => json,
         Err(err_msg) => {
             let bounded = truncate_msg(&err_msg, MAX_ERROR_BYTES);
@@ -209,6 +319,24 @@ pub fn process_session(
     let transcript_target = processing_dir.join("transcript.json");
     write_atomic_bytes(&transcript_target, combined_json.as_bytes(), false)
         .map_err(|e| ProcessError::Io(e.to_string()))?;
+
+    let phone_hint = crate::storage::find_phone_manifest_hint(root, session_id, None);
+    if let Err(err_msg) = crate::metadata::persist_audio_metadata(
+        &processing_dir,
+        session_id,
+        "processing",
+        &[],
+        phone_hint.as_ref(),
+        Some(crate::metadata::now_epoch_ms()),
+    ) {
+        let bounded = truncate_msg(&err_msg, MAX_ERROR_BYTES);
+        let _ = write_atomic_bytes(
+            &processing_dir.join("processing_error.txt"),
+            bounded.as_bytes(),
+            false,
+        );
+        return Err(ProcessError::Io(bounded));
+    }
 
     let _ = fs::remove_file(processing_dir.join("processing_error.txt"));
     fs::rename(&processing_dir, &archive_dir).map_err(|e| ProcessError::Io(e.to_string()))?;
@@ -494,6 +622,18 @@ mod tests {
         assert_eq!(saved["audio_duration_s"], 18.0);
         assert_eq!(saved["segments"].as_array().unwrap().len(), 2);
         assert_eq!(saved["segments"][1]["start"], 11.0);
+        assert_eq!(saved["segments"][0]["part"], "part_001.ogg");
+        assert_eq!(saved["segments"][1]["part"], "part_002.ogg");
+        assert_eq!(saved["part_offsets"][1]["start_offset_s"], 10.0);
+
+        let meta = crate::metadata::read_audio_metadata(&dir.path().join("Archive/sess-multi"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(meta.audio_files.len(), 2);
+        assert_eq!(meta.audio_files[0].start_offset_s, Some(0.0));
+        assert_eq!(meta.audio_files[1].start_offset_s, Some(10.0));
+        assert!(meta.transcript_sha256.is_some());
+        assert!(meta.processed_at_ms.is_some());
     }
 
     #[test]

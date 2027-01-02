@@ -1229,7 +1229,15 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
           timeoutSecs: null,
         });
         clearMemKeyPending = false;
-        store.setState({ hindsightConfig: saved });
+        const prevCfg = store.getState().hindsightConfig;
+        const resetMem =
+          !saved?.enabled ||
+          (prevCfg && (prevCfg.base_url !== saved.base_url || prevCfg.bank_id !== saved.bank_id));
+        store.setState(
+          resetMem
+            ? { hindsightConfig: saved, memoryResults: null, memorySelectedSessionId: null, memoryError: "", memoryLoading: false, pendingSeek: null }
+            : { hindsightConfig: saved }
+        );
         memProbeMsg = "Saved.";
         memProbeTone = "ok";
         playClick();

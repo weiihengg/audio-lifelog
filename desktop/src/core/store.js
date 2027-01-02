@@ -34,7 +34,7 @@ function writeStoredUpdateChannel(storage, channel) {
  */
 export function createStore({ storage = defaultStorage(), ...initial } = {}) {
   let state = {
-    nav: "inbox", // "inbox" | "notes" | "retry"
+    nav: "inbox", // "inbox" | "notes" | "retry" | "memory"
     search: "",
     selectedId: null,
     inspectorTab: "summary", // "summary" | "transcript" | "files"
@@ -45,6 +45,16 @@ export function createStore({ storage = defaultStorage(), ...initial } = {}) {
     phoneSyncDismissedAtMs: 0,
     llmConfig: null,
     hindsightConfig: null,
+    memoryQuery: "",
+    memoryMode: "recall", // "recall" | "reflect"
+    memoryBudget: "mid", // "low" | "mid" | "high"
+    memoryNetworkFilter: "",
+    memoryTagFilter: "",
+    memoryResults: null,
+    memoryLoading: false,
+    memoryError: "",
+    memorySelectedSessionId: null,
+    pendingSeek: null, // { sessionId, filename, offsetSec, nonce }
     modelCatalog: null,
     modelCatalogError: "",
     modelCatalogLoading: false,
@@ -155,9 +165,42 @@ export function selectNavCounts(sessions = [], phoneRecordings = []) {
   return { inbox, notes, retry };
 }
 
+export function sessionMatchesQuery(session, rawQuery = "") {
+  const needle = String(rawQuery ?? "").trim().toLowerCase();
+  if (!needle) return true;
+  if (String(session?.session_id ?? "").toLowerCase().includes(needle)) return true;
+  if (String(session?.display_name ?? "").toLowerCase().includes(needle)) return true;
+  if (String(session?.error_preview ?? "").toLowerCase().includes(needle)) return true;
+  if ((session?.files ?? []).some((f) => String(f?.filename ?? "").toLowerCase().includes(needle))) {
+    return true;
+  }
+  const meta = session?.metadata;
+  if (meta && typeof meta === "object") {
+    const fields = [
+      meta.display_name,
+      meta.source,
+      meta.recorded_at,
+      meta.primary_audio_file,
+      meta.primary_audio_sha256,
+      meta.network_name,
+      meta.orientation_mode,
+      meta.codec,
+      meta.language,
+      meta.hindsight_document_id,
+      ...(Array.isArray(meta.audio_filenames) ? meta.audio_filenames : []),
+      ...(Array.isArray(meta.tags) ? meta.tags : []),
+    ];
+    if (fields.some((v) => String(v ?? "").toLowerCase().includes(needle))) return true;
+  }
+  return false;
+}
+
 export function selectVisibleSessions(state) {
   const needle = (state.search ?? "").trim().toLowerCase();
   const baseSessions = state.sessions ?? [];
+  if (state.nav === "memory") {
+    return baseSessions;
+  }
   const candidates =
     state.nav === "inbox"
       ? [...baseSessions, ...onPhoneOnlyEntries(baseSessions, state.phoneRecordings)]
@@ -182,13 +225,7 @@ export function selectVisibleSessions(state) {
     ) {
       return false;
     }
-    if (!needle) return true;
-    return (
-      s.session_id.toLowerCase().includes(needle) ||
-      (s.display_name ?? "").toLowerCase().includes(needle) ||
-      (s.error_preview ?? "").toLowerCase().includes(needle) ||
-      (s.files ?? []).some((f) => f.filename.toLowerCase().includes(needle))
-    );
+    return sessionMatchesQuery(s, needle);
   });
 }
 
@@ -205,6 +242,10 @@ export async function fetchPhoneRecordingsWithFallback(listPhoneRecordings, curr
 }
 
 export function selectActiveSession(state) {
+  if (state.nav === "memory") {
+    if (!state.memorySelectedSessionId) return null;
+    return (state.sessions ?? []).find((s) => s.session_id === state.memorySelectedSessionId) ?? null;
+  }
   const visible = selectVisibleSessions(state);
   if (state.selectedId) {
     const exact = visible.find((s) => s.session_id === state.selectedId);
