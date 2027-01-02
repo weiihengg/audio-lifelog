@@ -142,21 +142,35 @@ export function syncBannerSummary(syncState) {
   };
 }
 
-export function formatTranscript(rawJson) {
+export function parseTranscriptSegments(rawJson) {
   try {
     const doc = JSON.parse(rawJson);
-    const segments = Array.isArray(doc?.segments) ? doc.segments : [];
-    if (!segments.length) return "No speech was detected in this recording.";
-    return segments
-      .map((s) => {
-        const start = typeof s.start === "number" ? formatTime(s.start) : "";
-        const text = String(s.text ?? "").trim();
-        return start ? `${start}  ${text}` : text;
-      })
-      .join("\n\n");
+    if (!doc || typeof doc !== "object" || Array.isArray(doc) || !Array.isArray(doc.segments)) {
+      return null;
+    }
+    const out = [];
+    for (const s of doc.segments) {
+      if (!s || typeof s !== "object") continue;
+      const start = typeof s.start === "number" && Number.isFinite(s.start) && s.start >= 0
+        ? s.start
+        : null;
+      const text = typeof s.text === "string" ? s.text.trim() : "";
+      if (!text) continue;
+      out.push({ start, label: start !== null ? formatTime(start) : "", text });
+    }
+    return out;
   } catch {
-    return rawJson;
+    return null;
   }
+}
+
+export function formatTranscript(rawJson) {
+  const segments = parseTranscriptSegments(rawJson);
+  if (!segments) return rawJson;
+  if (!segments.length) return "No speech was detected in this recording.";
+  return segments
+    .map((s) => (s.label ? `${s.label}  ${s.text}` : s.text))
+    .join("\n\n");
 }
 
 export function formatTime(seconds) {

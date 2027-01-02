@@ -120,6 +120,8 @@ export function createAudioPlayer(
   let disposed = false;
   let loaded = false;
   let loading = false;
+  let loadPromise = null;
+  let pendingSeekSec = null;
   let mode = "idle"; // idle | loading | playing | paused | error
   let duration = 0;
   let currentTime = 0;
@@ -237,6 +239,12 @@ export function createAudioPlayer(
       if (disposed) return;
       if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
         duration = audioEl.duration;
+        if (pendingSeekSec !== null) {
+          const target = Math.max(0, Math.min(pendingSeekSec, duration));
+          pendingSeekSec = null;
+          audioEl.currentTime = target;
+          currentTime = target;
+        }
         updateProgressVisual();
       }
     });
@@ -245,6 +253,12 @@ export function createAudioPlayer(
       currentTime = audioEl.currentTime || 0;
       if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
         duration = audioEl.duration;
+        if (pendingSeekSec !== null) {
+          const target = Math.max(0, Math.min(pendingSeekSec, duration));
+          pendingSeekSec = null;
+          audioEl.currentTime = target;
+          currentTime = target;
+        }
       }
       updateProgressVisual();
     });
@@ -276,48 +290,60 @@ export function createAudioPlayer(
   }
 
   async function ensureLoaded() {
+    if (disposed) return false;
     if (loaded) return true;
-    if (loading) return false;
+    if (loading && loadPromise) return loadPromise;
     loading = true;
     clearError();
     setMode("loading");
-    try {
-      const raw = await loadAudioBytes(sessionId, fileInfo.filename);
-      if (disposed) return false;
-      const bytes = normalizeToUint8Array(raw);
-      if (!bytes.byteLength) {
-        throw new Error("Audio file is empty");
-      }
-      const mime = audioMimeType(fileInfo.filename);
-      const blob = new Blob([bytes], { type: mime });
-      blobUrl = createObjectUrl(blob);
-      attachAudioElement(blobUrl);
+    loadPromise = (async () => {
+      try {
+        const raw = await loadAudioBytes(sessionId, fileInfo.filename);
+        if (disposed) return false;
+        const bytes = normalizeToUint8Array(raw);
+        if (!bytes.byteLength) {
+          throw new Error("Audio file is empty");
+        }
+        const mime = audioMimeType(fileInfo.filename);
+        const blob = new Blob([bytes], { type: mime });
+        blobUrl = createObjectUrl(blob);
+        attachAudioElement(blobUrl);
 
-      const decoded = await decodePeaks(bytes);
-      if (disposed) return false;
-      if (Array.isArray(decoded)) {
-        peaks = decoded;
-      } else if (decoded && Array.isArray(decoded.peaks)) {
-        peaks = decoded.peaks;
-        if (decoded.duration > 0 && duration === 0) duration = decoded.duration;
+        const decoded = await decodePeaks(bytes);
+        if (disposed) return false;
+        if (Array.isArray(decoded)) {
+          peaks = decoded;
+        } else if (decoded && Array.isArray(decoded.peaks)) {
+          peaks = decoded.peaks;
+          if (decoded.duration > 0 && duration === 0) duration = decoded.duration;
+        }
+        renderBars();
+        updateProgressVisual();
+        loaded = true;
+        setMode("idle");
+        return true;
+      } catch (err) {
+        if (disposed) return false;
+        const detail = err?.message || String(err);
+        showError(`Couldn't load audio: ${detail}`);
+        return false;
+      } finally {
+        loading = false;
+        loadPromise = null;
       }
-      renderBars();
-      updateProgressVisual();
-      loaded = true;
-      setMode("idle");
-      return true;
-    } catch (err) {
-      if (disposed) return false;
-      const detail = err?.message || String(err);
-      showError(`Couldn't load audio: ${detail}`);
-      return false;
-    } finally {
-      loading = false;
-    }
+    })();
+    return loadPromise;
   }
 
   function seekTo(seconds) {
-    if (!loaded || !audioEl || duration <= 0) return;
+    if (!Number.isFinite(seconds) || seconds < 0) return;
+    if (!loaded || !audioEl) return;
+    const elReady = audioEl.readyState === undefined || audioEl.readyState >= 1;
+    if (duration <= 0 || !elReady) {
+      pendingSeekSec = seconds;
+      return;
+    }
+    pendingSeekSec = null;
     const clamped = Math.max(0, Math.min(seconds, duration));
     audioEl.currentTime = clamped;
     currentTime = clamped;

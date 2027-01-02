@@ -7,6 +7,7 @@ import {
   formatTranscript,
   humanSessionTitle,
   memoryStatusMeta,
+  parseTranscriptSegments,
   pluralize,
   stageLabel,
 } from "../core/copy.js";
@@ -79,8 +80,13 @@ export function mountInspector(
 ) {
   let loadedKey = "";
   let loadedText = "";
+  let loadedSegments = null;
+  let loadedBodyEl = null;
+  let loadedPending = false;
   let activePlayerKey = "";
   let activePlayer = null;
+  let lastRenderSig = "";
+  let copyTimer = 0;
 
   function disposeActivePlayer() {
     if (activePlayer) {
@@ -102,13 +108,29 @@ export function mountInspector(
     { id: "files", label: "Files" },
   ];
   const tabBtns = new Map();
-  for (const t of tabDefs) {
+  for (let idx = 0; idx < tabDefs.length; idx += 1) {
+    const t = tabDefs[idx];
     const b = document.createElement("button");
     b.type = "button";
+    b.id = `inspector-tab-${t.id}`;
     b.className = "seg-btn";
     b.setAttribute("role", "tab");
+    b.setAttribute("aria-controls", "inspector-tabpanel");
     b.textContent = t.label;
     b.addEventListener("click", () => store.setState({ inspectorTab: t.id }));
+    b.addEventListener("keydown", (evt) => {
+      if (evt.key === "ArrowRight" || evt.key === "ArrowLeft" || evt.key === "Home" || evt.key === "End") {
+        evt.preventDefault?.();
+        let nextIdx = idx;
+        if (evt.key === "ArrowRight") nextIdx = (idx + 1) % tabDefs.length;
+        else if (evt.key === "ArrowLeft") nextIdx = (idx - 1 + tabDefs.length) % tabDefs.length;
+        else if (evt.key === "Home") nextIdx = 0;
+        else if (evt.key === "End") nextIdx = tabDefs.length - 1;
+        const nextDef = tabDefs[nextIdx];
+        store.setState({ inspectorTab: nextDef.id });
+        tabBtns.get(nextDef.id)?.focus?.();
+      }
+    });
     seg.appendChild(b);
     tabBtns.set(t.id, b);
   }
@@ -118,7 +140,14 @@ export function mountInspector(
   topbar.append(seg, actionRow);
 
   const scroll = document.createElement("div");
+  scroll.id = "inspector-tabpanel";
   scroll.className = "inspector-scroll";
+  scroll.setAttribute("role", "tabpanel");
+
+  const copyLive = document.createElement("span");
+  copyLive.className = "sr-only";
+  copyLive.setAttribute("role", "status");
+  copyLive.setAttribute("aria-live", "polite");
 
   const footer = document.createElement("div");
   footer.className = "inspector-footer";
@@ -128,28 +157,96 @@ export function mountInspector(
   footerRight.className = "tabular";
   footer.append(footerLeft, footerRight);
 
-  container.replaceChildren(topbar, scroll, footer);
+  container.replaceChildren(topbar, scroll, copyLive, footer);
+
+  function renderTranscriptSegments(target, segments) {
+    if (!segments.length) {
+      const empty = document.createElement("p");
+      empty.className = "doc-empty";
+      empty.textContent = "No speech was detected in this recording.";
+      target.replaceChildren(empty);
+      return;
+    }
+    const list = document.createElement("div");
+    list.className = "transcript-list";
+    for (const seg of segments) {
+      const row = document.createElement("div");
+      row.className = "transcript-row";
+      if (seg.label) {
+        if (activePlayer) {
+          const tsBtn = document.createElement("button");
+          tsBtn.type = "button";
+          tsBtn.className = "transcript-ts tabular";
+          tsBtn.textContent = seg.label;
+          tsBtn.setAttribute("aria-label", `Jump to ${seg.label}`);
+          tsBtn.addEventListener("click", async () => {
+            const player = activePlayer;
+            if (!player) return;
+            const ok = await player.ensureLoaded();
+            if (ok && activePlayer === player) player.seekTo(seg.start);
+          });
+          row.appendChild(tsBtn);
+        } else {
+          const tsText = document.createElement("span");
+          tsText.className = "transcript-ts tabular is-static";
+          tsText.textContent = seg.label;
+          row.appendChild(tsText);
+        }
+      } else {
+        const spacer = document.createElement("span");
+        spacer.setAttribute("aria-hidden", "true");
+        row.appendChild(spacer);
+      }
+      const txt = document.createElement("p");
+      txt.className = "transcript-text";
+      txt.textContent = seg.text;
+      row.appendChild(txt);
+      list.appendChild(row);
+    }
+    target.replaceChildren(list);
+  }
 
   async function ensureFileContent(session, tab, bodyEl) {
     const targetFile = tab === "summary" ? "summary.txt" : "transcript.json";
     const key = `${session.session_id}:${targetFile}:${session.has_summary_txt}:${session.has_transcript}`;
+    loadedBodyEl = bodyEl;
     if (key === loadedKey) {
-      bodyEl.textContent = loadedText;
+      if (loadedPending) {
+        bodyEl.textContent = "Loading…";
+      } else if (tab === "transcript" && loadedSegments) {
+        renderTranscriptSegments(bodyEl, loadedSegments);
+      } else {
+        bodyEl.textContent = loadedText;
+      }
       return;
     }
     loadedKey = key;
+    loadedText = "";
+    loadedSegments = null;
+    loadedPending = true;
     bodyEl.textContent = "Loading…";
     try {
       const raw = await ipc.getFileText(session.session_id, targetFile);
-      loadedText = tab === "transcript" ? formatTranscript(raw) : raw.trim();
-      if (loadedKey === key) {
-        bodyEl.textContent = loadedText;
+      if (loadedKey !== key) return;
+      loadedPending = false;
+      const target = loadedBodyEl || bodyEl;
+      if (tab === "transcript") {
+        loadedSegments = parseTranscriptSegments(raw);
+        loadedText = formatTranscript(raw);
+        if (loadedSegments) renderTranscriptSegments(target, loadedSegments);
+        else target.textContent = loadedText;
+      } else {
+        loadedText = raw.trim();
+        target.textContent = loadedText;
       }
     } catch (err) {
+      if (loadedKey !== key) return;
+      const target = loadedBodyEl || bodyEl;
+      loadedKey = "";
       loadedText = "";
-      if (loadedKey === key) {
-        bodyEl.textContent = `Could not open ${targetFile}: ${err}`;
-      }
+      loadedSegments = null;
+      loadedPending = false;
+      target.textContent = `Could not open ${targetFile}: ${err}`;
     }
   }
 
@@ -157,9 +254,22 @@ export function mountInspector(
     const session = selectActiveSession(state);
     if (!session) {
       disposeActivePlayer();
+      const hasOnPhone = (state.phoneRecordings ?? []).some((r) => r.sync_status === "on_phone");
+      const emptySig = JSON.stringify([
+        "empty",
+        state.sessions.length,
+        hasOnPhone,
+        state.status?.addresses?.[0]?.ip ?? "",
+        state.status?.addresses?.length ?? 0,
+        state.status?.port ?? 0,
+        state.status?.token ?? "",
+        state.status?.cert_sha256 ?? "",
+      ]);
+      if (emptySig === lastRenderSig) return;
+      lastRenderSig = emptySig;
       topbar.style.display = "none";
       footerRight.textContent = "";
-      if (!state.sessions.length && !(state.phoneRecordings ?? []).some((r) => r.sync_status === "on_phone")) {
+      if (!state.sessions.length && !hasOnPhone) {
         scroll.replaceChildren(mountOnboarding(state.status, { onImport, onOpenSettings }));
       } else {
         const empty = document.createElement("p");
@@ -172,6 +282,17 @@ export function mountInspector(
 
     if (session.on_phone) {
       disposeActivePlayer();
+      const phoneSig = JSON.stringify([
+        "phone",
+        session.session_id,
+        session.display_name ?? "",
+        session.recorded_at_ms ?? 0,
+        session.duration_ms ?? 0,
+        session.size_bytes ?? 0,
+        isPhoneSyncActive(state.phoneSync),
+      ]);
+      if (phoneSig === lastRenderSig) return;
+      lastRenderSig = phoneSig;
       topbar.style.display = "none";
       const article = document.createElement("article");
       article.className = "inspector-article";
@@ -232,15 +353,36 @@ export function mountInspector(
       return;
     }
 
+    const activeJob = state.inFlight.get(session.session_id) ?? "";
+    const renderSig = JSON.stringify([
+      session.session_id,
+      session.stage,
+      Boolean(session.has_summary_txt),
+      Boolean(session.has_transcript),
+      Boolean(session.has_processing_error),
+      Boolean(session.has_extraction_error),
+      session.error_preview ?? "",
+      Boolean(state.hindsightConfig?.enabled),
+      session.hindsight_status ?? "",
+      Boolean(session.has_hindsight_error),
+      session.hindsight_error ?? "",
+      state.inspectorTab,
+      activeJob,
+      (session.files ?? []).map((f) => [f.filename, f.size_bytes ?? 0]),
+    ]);
+    if (renderSig === lastRenderSig) return;
+    lastRenderSig = renderSig;
+
     topbar.style.display = "flex";
+    scroll.setAttribute("aria-labelledby", `inspector-tab-${state.inspectorTab}`);
     for (const [id, btn] of tabBtns.entries()) {
       const active = state.inspectorTab === id;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", String(active));
+      btn.setAttribute("tabindex", active ? "0" : "-1");
     }
 
     // Header actions tailored to current session state
-    const activeJob = state.inFlight.get(session.session_id);
     const acts = [];
     if (session.stage === "Incoming" || session.stage === "Processing") {
       const primary = document.createElement("button");
@@ -301,7 +443,10 @@ export function mountInspector(
         try {
           await navigator.clipboard.writeText(loadedText);
           copyBtn.textContent = "Copied";
-          setTimeout(() => {
+          copyLive.textContent = "";
+          copyLive.textContent = "Copied to clipboard.";
+          clearTimeout(copyTimer);
+          copyTimer = setTimeout(() => {
             copyBtn.textContent = "Copy";
           }, 1400);
         } catch (err) {
@@ -431,11 +576,10 @@ export function mountInspector(
         empty.textContent = "This recording hasn't been transcribed yet. Click Transcribe to begin.";
         article.appendChild(empty);
       } else {
-        const prose = document.createElement("pre");
-        prose.className = "doc-prose";
-        prose.style.fontFamily = "inherit";
-        article.appendChild(prose);
-        ensureFileContent(session, "transcript", prose);
+        const wrap = document.createElement("div");
+        wrap.className = "doc-transcript-wrap";
+        article.appendChild(wrap);
+        ensureFileContent(session, "transcript", wrap);
       }
     }
 

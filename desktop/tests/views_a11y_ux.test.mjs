@@ -67,11 +67,30 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       const statusBtn = el.querySelector(".sidebar-status");
       assert.equal(statusBtn.getAttribute("data-connection-state"), "waiting");
       assert.equal(statusBtn.getAttribute("role"), null, "button must keep its native button role");
-      const liveWrap = statusBtn.querySelector('[role="status"]');
-      assert.ok(liveWrap, "live status region belongs inside button copy wrapper");
+      const liveWrap = el.querySelector('[role="status"]');
+      assert.ok(liveWrap, "live status region sits as sibling outside interactive button");
       assert.equal(liveWrap.getAttribute("aria-live"), "polite");
+      assert.equal(statusBtn.querySelector('[role="status"]'), null, "avoid nesting role=status inside button");
       assert.match(statusBtn.getAttribute("aria-label"), /Waiting for phone/i);
       assert.match(el.querySelector(".sidebar-status-label").textContent, /Waiting for phone/i);
+
+      // Indexing job uses valid active-dot glyph (never is-undefined)
+      store.setJob("s_idx", "indexing");
+      render(store.getState());
+      assert.equal(el.querySelector(".connection-glyph").getAttribute("data-glyph"), "active-dot");
+      store.setJob("s_idx", null);
+
+      // NaN upload timestamp never leaks NaNd ago
+      store.setState({
+        status: {
+          ...sampleStatus,
+          active_uploads: 0,
+          last_peer_seen_at_ms: nowMs - 10_000,
+          last_upload_at_ms: Number.NaN,
+        },
+      });
+      render(store.getState());
+      assert.doesNotMatch(el.querySelector(".sidebar-status-sub").textContent, /NaN/i);
 
       // Recently seen authenticated peer -> connected
       store.setState({
@@ -251,8 +270,9 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
         assert.ok(chevron, "status control must show trailing chevron affordance");
         assert.equal(chevron.getAttribute("aria-hidden"), "true");
 
-        const liveWrap = statusBtn.querySelector('[role="status"]');
+        const liveWrap = el.querySelector('[role="status"]');
         assert.equal(liveWrap.getAttribute("aria-live"), "polite");
+        assert.equal(statusBtn.querySelector('[role="status"]'), null);
         assert.match(statusBtn.getAttribute("aria-label"), c.expectedLabel);
         assert.match(statusBtn.getAttribute("aria-label"), /Open connection settings/i);
       }
@@ -1165,6 +1185,90 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       assert.equal(el.hidden, false);
       assert.equal(el.querySelector(".sync-banner-title").textContent, "Sync cancelled.");
       assert.equal(bar.hidden, true);
+    } finally {
+      restore();
+    }
+  });
+
+  it("inspector transcript renders clickable timestamps that seek the inline player", async () => {
+    const restore = installFakeDom({
+      onInvoke: async (cmd) => {
+        if (cmd === "get_session_file_text") {
+          return JSON.stringify({
+            segments: [
+              { start: 12, text: "First spoken thought." },
+              { start: 65, text: "Second spoken thought." },
+            ],
+          });
+        }
+        return null;
+      },
+    });
+    try {
+      const { mountInspector } = await import("../src/views/inspector.js");
+      const store = createStore({
+        nav: "notes",
+        inspectorTab: "transcript",
+        sessions: [
+          {
+            session_id: "2027-01-02_interview",
+            stage: "Archive",
+            has_transcript: true,
+            has_summary_txt: false,
+            files: [
+              { filename: "part_001.ogg", size_bytes: 4096 },
+              { filename: "transcript.json", size_bytes: 256 },
+            ],
+          },
+        ],
+      });
+      let fakeAudio;
+      const el = new FakeElement("main");
+      const render = mountInspector(el, store, {
+        onTranscribe() {},
+        onSummarize() {},
+        onImport() {},
+        onOpenSettings() {},
+        audioPlayerOptions: {
+          loadAudioBytes: async () => new Uint8Array([79, 103, 103, 83]),
+          decodePeaks: async () => ({ peaks: [0.2, 0.8, 0.4], duration: 120 }),
+          createObjectUrl: () => "blob:mock-tx",
+          revokeObjectUrl: () => {},
+          createAudioElement: () => {
+            const listeners = new Map();
+            fakeAudio = {
+              preload: "",
+              src: "",
+              duration: 120,
+              currentTime: 0,
+              ended: false,
+              addEventListener(t, fn) {
+                const list = listeners.get(t) ?? [];
+                list.push(fn);
+                listeners.set(t, list);
+              },
+              async play() {
+                for (const fn of listeners.get("play") ?? []) fn();
+              },
+              pause() {
+                for (const fn of listeners.get("pause") ?? []) fn();
+              },
+            };
+            return fakeAudio;
+          },
+        },
+      });
+      render(store.getState());
+      await new Promise((r) => setTimeout(r, 10));
+
+      const tsBtns = el.querySelectorAll(".transcript-ts");
+      assert.equal(tsBtns.length, 2);
+      assert.equal(tsBtns[1].textContent, "1:05");
+      assert.equal(tsBtns[1].getAttribute("aria-label"), "Jump to 1:05");
+      assert.equal(el.querySelector('[role="tabpanel"]').getAttribute("aria-labelledby"), "inspector-tab-transcript");
+
+      await tsBtns[1].click();
+      assert.equal(fakeAudio.currentTime, 65);
     } finally {
       restore();
     }
