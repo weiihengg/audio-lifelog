@@ -1,4 +1,5 @@
 import { ipc } from "./core/ipc.js";
+import { applyProgressEvent } from "./core/model_catalog.js";
 import {
   createStore,
   fetchPhoneRecordingsWithFallback,
@@ -17,29 +18,54 @@ let lastReceiverError = "";
 let lastPhoneError = "";
 
 async function refreshAll() {
+  store.setState({ modelCatalogLoading: true });
   try {
-    const [status, llmConfig, hindsightConfig, sessions, phoneResult, phoneSync] =
-      await Promise.all([
-        ipc.getStatus(),
-        ipc.getLlmConfig(),
-        ipc.getHindsightConfig().catch(() => null),
-        ipc.getSessions(),
-        fetchPhoneRecordingsWithFallback(() => ipc.listPhoneRecordings(), store.getState().phoneRecordings),
-        ipc.getPhoneSyncStatus().catch(() => store.getState().phoneSync),
-      ]);
+    const [
+      status,
+      llmConfig,
+      hindsightConfig,
+      modelCatalogResult,
+      sessions,
+      phoneResult,
+      phoneSync,
+    ] = await Promise.all([
+      ipc.getStatus(),
+      ipc.getLlmConfig(),
+      ipc.getHindsightConfig().catch(() => null),
+      ipc
+        .listTranscriptionModels()
+        .then((data) => ({ ok: true, data, error: "" }))
+        .catch((err) => ({
+          ok: false,
+          data: store.getState().modelCatalog,
+          error: `Could not load local model catalog: ${err}`,
+        })),
+      ipc.getSessions(),
+      fetchPhoneRecordingsWithFallback(
+        () => ipc.listPhoneRecordings(),
+        store.getState().phoneRecordings,
+      ),
+      ipc.getPhoneSyncStatus().catch(() => store.getState().phoneSync),
+    ]);
     lastReceiverError = status?.receiver_error || "";
     lastPhoneError = phoneResult.phoneError;
     store.setState({
       status,
       llmConfig,
       hindsightConfig,
+      modelCatalog: modelCatalogResult.data,
+      modelCatalogError: modelCatalogResult.error,
+      modelCatalogLoading: false,
       sessions,
       phoneRecordings: phoneResult.phoneRecordings,
       phoneSync,
       globalError: lastReceiverError || lastPhoneError,
     });
   } catch (err) {
-    store.setState({ globalError: `Could not connect to workstation service: ${err}` });
+    store.setState({
+      modelCatalogLoading: false,
+      globalError: `Could not connect to workstation service: ${err}`,
+    });
   }
 }
 
@@ -189,7 +215,43 @@ const renderInspector = mountInspector(document.getElementById("inspector-pane")
   onOpenSettings: (tab) => settingsModal.open(tab),
 });
 
+let prevAppSlice = null;
+function hasAppSliceChanged(state) {
+  const prev = prevAppSlice;
+  const next = {
+    globalError: state.globalError,
+    nav: state.nav,
+    search: state.search,
+    selectedId: state.selectedId,
+    inspectorTab: state.inspectorTab,
+    status: state.status,
+    sessions: state.sessions,
+    llmConfig: state.llmConfig,
+    hindsightConfig: state.hindsightConfig,
+    whisperModel: state.whisperModel,
+    updateChannel: state.updateChannel,
+    inFlight: state.inFlight,
+  };
+  prevAppSlice = next;
+  if (!prev) return true;
+  return (
+    prev.globalError !== next.globalError ||
+    prev.nav !== next.nav ||
+    prev.search !== next.search ||
+    prev.selectedId !== next.selectedId ||
+    prev.inspectorTab !== next.inspectorTab ||
+    prev.status !== next.status ||
+    prev.sessions !== next.sessions ||
+    prev.llmConfig !== next.llmConfig ||
+    prev.hindsightConfig !== next.hindsightConfig ||
+    prev.whisperModel !== next.whisperModel ||
+    prev.updateChannel !== next.updateChannel ||
+    prev.inFlight !== next.inFlight
+  );
+}
+
 store.subscribe((state) => {
+  if (!hasAppSliceChanged(state)) return;
   if (state.globalError) {
     bannerEl.hidden = false;
     bannerEl.textContent = state.globalError;
@@ -233,6 +295,17 @@ document.addEventListener("keydown", (e) => {
       : Math.max(0, idx - 1);
     store.setState({ selectedId: list[nextIdx].session_id });
   }
+});
+
+ipc.onTranscriptionModelProgress((event) => {
+  const current = store.getState().modelCatalog;
+  if (!current) return;
+  store.setState({ modelCatalog: applyProgressEvent(current, event) });
+}).catch((err) => {
+  console.error("Failed to subscribe to transcription model progress events:", err);
+  store.setState({
+    modelCatalogError: `Live download progress updates are unavailable: ${err}`,
+  });
 });
 
 refreshAll();

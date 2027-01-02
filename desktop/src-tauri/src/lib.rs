@@ -14,6 +14,10 @@ use workstation_core::llm::{
     extract_summary_to_txt, load_llm_config, probe_llm_endpoint, save_llm_config, url_origin,
     validate_and_normalize_base_url, LlmConfig, LlmProbeResult,
 };
+use workstation_core::models::{
+    default_models_dir, ModelCatalogSnapshot, ModelManager, ModelProgressEvent, ModelProgressSink,
+    ModelSelectionState,
+};
 use workstation_core::network::{detect_addresses, NetworkAddress};
 use workstation_core::processor::{
     process_session, resolve_python_bin, resolve_verify_audio_script, ProcessResult,
@@ -35,12 +39,24 @@ use workstation_core::updater::{
 
 const ALLOWED_EXTERNAL_PREFIX: &str = "https://github.com/weiihengg/audio-lifelog";
 const MAX_INSPECTOR_TEXT_BYTES: usize = 512 * 1024;
+const MODEL_PROGRESS_EVENT: &str = "transcription-model-progress";
 const PHONE_SYNC_PROGRESS_EVENT: &str = "phone-sync-progress";
+
+struct TauriModelProgressSink {
+    app: AppHandle,
+}
+
+impl ModelProgressSink for TauriModelProgressSink {
+    fn emit(&self, event: ModelProgressEvent) {
+        let _ = self.app.emit(MODEL_PROGRESS_EVENT, event);
+    }
+}
 
 pub struct AppState {
     pub receiver: Arc<ReceiverState>,
     pub receiver_error: Arc<RwLock<Option<String>>>,
     pub active_jobs: Arc<Mutex<HashSet<String>>>,
+    pub model_manager: Arc<ModelManager>,
     pub config_dir: PathBuf,
     pub port: u16,
     pub cert_sha256: String,
@@ -354,6 +370,24 @@ fn import_audio_file(
     Ok(safe_session)
 }
 
+fn acquire_transcribing_guard_for_command(
+    model_manager: &Arc<ModelManager>,
+    resolved_model: Option<&str>,
+) -> Vec<workstation_core::models::TranscribingGuard> {
+    let mut guards = Vec::new();
+    if let Some(id) = resolved_model.map(str::trim).filter(|s| !s.is_empty()) {
+        guards.push(model_manager.acquire_transcribing_guard(id));
+    }
+    // Also guard the currently selected catalog model (if different) so delete-mid-transcription
+    // is blocked consistently while the native engine transition is in progress.
+    if let Some(selected) = model_manager.load_selection().selected_model_id {
+        if resolved_model != Some(selected.as_str()) {
+            guards.push(model_manager.acquire_transcribing_guard(&selected));
+        }
+    }
+    guards
+}
+
 #[tauri::command]
 async fn process_session_command(
     app: AppHandle,
@@ -365,7 +399,13 @@ async fn process_session_command(
     if !is_safe_segment(&session_id) {
         return Err("Invalid session ID".to_string());
     }
+    let validated_model = workstation_core::models::validate_legacy_whisper_model(
+        whisper_model.as_deref(),
+        state.model_manager.catalog(),
+    )?;
     let _job = ActiveJobGuard::try_acquire(&state.active_jobs, session_id.clone())?;
+    let _model_guards =
+        acquire_transcribing_guard_for_command(&state.model_manager, validated_model.as_deref());
     let root = read_lock(&state.receiver.storage_root, "storage_root")?.clone();
     let resource_dir = app
         .path()
@@ -373,7 +413,7 @@ async fn process_session_command(
         .map_err(|e| format!("Failed to locate application resource directory: {e}"))?;
     let script_path = resolve_verify_audio_script(&resource_dir)?;
     let resolved_python = resolve_python_bin(python_bin.as_deref())?;
-    let runner = VerifyAudioCliRunner::new(resolved_python, script_path, whisper_model);
+    let runner = VerifyAudioCliRunner::new(resolved_python, script_path, validated_model);
     let root_for_extract = root.clone();
     let session_id_for_extract = session_id.clone();
     let result: ProcessResult =
@@ -705,6 +745,54 @@ fn reveal_in_finder(
 }
 
 #[tauri::command]
+fn list_transcription_models(state: State<'_, AppState>) -> Result<ModelCatalogSnapshot, String> {
+    state.model_manager.list_models()
+}
+
+#[tauri::command]
+fn select_transcription_model(
+    model_id: String,
+    state: State<'_, AppState>,
+) -> Result<ModelSelectionState, String> {
+    state.model_manager.select_model(&model_id)
+}
+
+#[tauri::command]
+async fn download_transcription_model(
+    app: AppHandle,
+    model_id: String,
+    state: State<'_, AppState>,
+) -> Result<ModelCatalogSnapshot, String> {
+    let sink: Arc<dyn ModelProgressSink> = Arc::new(TauriModelProgressSink { app });
+    state.model_manager.download_model(&model_id, sink).await?;
+    state.model_manager.list_models()
+}
+
+#[tauri::command]
+fn cancel_transcription_model_download(
+    model_id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.model_manager.cancel_download(&model_id)
+}
+
+#[tauri::command]
+fn delete_transcription_model(
+    model_id: String,
+    state: State<'_, AppState>,
+) -> Result<ModelCatalogSnapshot, String> {
+    state.model_manager.delete_model(&model_id)
+}
+
+#[tauri::command]
+fn verify_transcription_model(
+    model_id: String,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    state.model_manager.verify_installed_model(&model_id)
+}
+
+#[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
     let allowed = trimmed == ALLOWED_EXTERNAL_PREFIX
@@ -821,6 +909,20 @@ pub fn run() {
     let receiver = Arc::new(ReceiverState::new(root, token));
     let receiver_error: Arc<RwLock<Option<String>>> = Arc::new(RwLock::new(None));
     let active_jobs: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let app_data_dir = dirs::data_local_dir()
+        .unwrap_or_else(|| config_dir.clone())
+        .join("audio-lifelog-workstation");
+    let models_dir = default_models_dir(&app_data_dir);
+    let model_manager = match ModelManager::new(models_dir, config_dir.clone()) {
+        Ok(mgr) => {
+            mgr.cleanup_stale_temp_dirs();
+            Arc::new(mgr)
+        }
+        Err(err) => {
+            eprintln!("Fatal: failed to initialize transcription model manager: {err}");
+            std::process::exit(1);
+        }
+    };
 
     let server_state = receiver.clone();
     let server_error_slot = receiver_error.clone();
@@ -852,6 +954,7 @@ pub fn run() {
             receiver,
             receiver_error,
             active_jobs,
+            model_manager,
             config_dir,
             port: DEFAULT_PORT,
             cert_sha256,
@@ -897,6 +1000,12 @@ pub fn run() {
             reveal_in_finder,
             open_external_url,
             install_desktop_update,
+            list_transcription_models,
+            select_transcription_model,
+            download_transcription_model,
+            cancel_transcription_model_download,
+            delete_transcription_model,
+            verify_transcription_model,
         ])
         .run(tauri::generate_context!())
     {
@@ -998,5 +1107,48 @@ mod hindsight_command_tests {
 
         let _ = fs::remove_dir_all(&config_dir);
         let _ = fs::remove_dir_all(&archive_dir);
+    }
+
+    #[test]
+    fn transcribing_guard_blocks_delete_mid_transcription_and_rejects_catalog_id() {
+        let dir = unique_temp_dir("model-guard");
+        let models_dir = dir.join("models");
+        let config_dir = dir.join("config");
+        let manager = Arc::new(
+            ModelManager::new(models_dir.clone(), config_dir.clone()).expect("model manager"),
+        );
+
+        // Select a curated catalog model and verify delete is blocked while a transcription guard is held.
+        manager
+            .select_model("whisper-base")
+            .expect("select whisper-base");
+        let guards = acquire_transcribing_guard_for_command(&manager, Some("base"));
+        assert!(
+            manager.is_transcribing("base"),
+            "legacy profile id must be guarded"
+        );
+        assert!(
+            manager.is_transcribing("whisper-base"),
+            "selected catalog model must be guarded while transcribing"
+        );
+        let err = manager
+            .delete_model("whisper-base")
+            .expect_err("delete must fail while transcribing guard is held");
+        assert!(err.contains("actively transcribing"), "unexpected err: {err}");
+
+        drop(guards);
+        assert!(!manager.is_transcribing("whisper-base"));
+        manager
+            .delete_model("whisper-base")
+            .expect("delete succeeds once transcribing guard drops");
+
+        // Incompatible GGML catalog IDs must be rejected before invoking verify_audio.py.
+        let rejected = workstation_core::models::validate_legacy_whisper_model(
+            Some("whisper-large-v3-q5_0"),
+            manager.catalog(),
+        );
+        assert!(rejected.is_err());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

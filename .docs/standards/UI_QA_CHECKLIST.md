@@ -98,7 +98,16 @@ Run these checks on real hardware before promoting `beta` → `main` (cannot be 
 1. Download the `.dmg` / `.exe` artifact produced by the **Desktop package dry-run** CI job on PR #105 / #106.
 2. Verify 3-pane layout at both default (`880×640`) and minimum (`720×520`) window sizes — zero horizontal overflow, clean `1px` dividers, crisp system sans-serif typography, `⌘,` / `Ctrl+,` Settings sheet focus trap and ESC close.
 3. Import a real `.m4a`, `.wav`, and `.ogg`/`.opus` recording: confirm **Play** loads the waveform bars, **Playing** pulses the playhead, switching `Notes → Transcript → Files` keeps audio playing, keyboard arrows scrub ±5s, and any unsupported codec (e.g. Ogg Opus on older macOS WebKit) shows the honest plain-English alert instead of silent failure.
-4. Record OS version, WebView engine, pass/fail, and screenshot notes in `.agents/qa_logs/`.
+4. Open **Settings → Transcription** at both `720×520` minimum and `200%` zoom on WebKit/WebView2: verify the legacy faster-whisper selector, catalog card wrapping, `role="meter"` accuracy bars, `role="progressbar"` in-place progress updates, `Verify integrity`, and two-step Delete announcement without horizontal overflow or focus loss.
+5. Record OS version, WebView engine, pass/fail, and screenshot notes in `.agents/qa_logs/`.
+
+### Local Transcription Model Catalog — Automated Gate Rows
+| ID | Check | Automated Test | Status |
+| --- | --- | --- | --- |
+| `UX-MODEL-01` | Legacy `whisperModel` stays engine-compatible (`base` default) and rejects GGML catalog IDs in `verify_audio.py` command | `settings_model_catalog.test.mjs` + `lib.rs::transcribing_guard_blocks_delete_mid_transcription_and_rejects_catalog_id` | PASS |
+| `UX-MODEL-02` | In-place progress patching preserves card/Cancel DOM nodes and skips app-wide re-renders during download ticks | `settings_model_catalog.test.mjs` | PASS |
+| `UX-MODEL-03` | Catalog fetch failure shows retryable error state (never eternal Loading); Parakeet stays honestly disabled until SHA-256 live-verified | `settings_model_catalog.test.mjs` + `models.rs::unverified_manifest_refuses_download_fail_closed` | PASS |
+| `UX-MODEL-04` | Delete disabled while transcribing, two-step confirmation announced via `aria-live`, atomic `.backups` swap recovery & combined disk-space check | `settings_model_catalog.test.mjs` + `models.rs` swap/cancel/integrity tests | PASS |
 
 ### Physical Nothing Phone (3) / (4a) Pro — `UX-HW-02`
 1. Download `GlyphMatrixSDK.aar` from Nothing's official `GlyphMatrix-Developer-Kit` and place it at `android/app/libs/GlyphMatrixSDK.aar` (gitignored — do not commit the binary).
