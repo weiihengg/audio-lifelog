@@ -66,25 +66,25 @@ Replaces crude millisecond buzz waveforms with sculpted, Nothing-style Android A
    - Permanent privacy trust badge.
    - Live-synced Central State Disc indicating true service status (`DISARMED`, `ARMED · WAITING`, `RECORDING`, `SUSPENDED`) and active desk mode.
    - Compact **Live Condition Checklist** below the disc showing real-time semantic readiness (green/amber/red/neutral dot + `✓`/`✗`/progress text + TalkBack label) for all six items: `Wi-Fi`, `Motion`, `Desk`, `Still`, `Private`, and `Mic` — with zero simulated on-screen Glyph Matrix/Bar.
-   - Full-width black pill master toggle button (`ARM DETECTOR` / `DISARM`).
-   - Bottom quick-access card deck (`Sessions`, `Diagnostics`, `Preferences`).
+   - Single visible primary toggle pill (`Arm service` in solid `#111827` when disarmed; `Stop service` in crimson `#C40014` when armed/recording — `Stop service` hidden when disarmed).
+   - Bottom quick-access deck (`Recordings`, `Event log`, `Settings`) with lightweight text/hairline separation.
 2. **Audit Dashboard (`AuditDashboardActivity`):**
    - Session cards with date, duration, context tags, and outlined pill badges (`SYNCED` / `PENDING`).
    - Fixed bottom playback deck with waveform scrubber, tabular timestamps, and circular control buttons.
 3. **Settings Screen (`SettingsActivity`):**
    - 4 thematic card groups: *Detection Posture*, *Location & Wi-Fi*, *Sync & Storage*, and *About & Updates*.
-   - Preset segmented pills (`15s / 30s / 60s`) plus custom integer seconds inputs for both **Debounce Window** and **Lift Grace**.
-   - **Quiet Schedules** management allowing users to add, enable/disable, and delete multiple recurring sleep/commute windows (start/end time + day-of-week selection).
+   - Preset segmented pills (`15s / 30s / 60s / Custom`) with unit-labeled custom integer seconds inputs revealed only when `Custom` is selected or active for both **Pause / resume window** and **Lift Grace**.
+   - **Quiet Schedules** management rendered as flat hairline-divided rows with flush-right `MaterialSwitch` toggles; tap a row to edit or delete inside the styled modal dialog (preventing accidental 1-tap deletion).
    - Interactive **"Test Trigger & Sensors"** dry-run diagnostic dialog in *Detection Posture* that shows live sensor readiness, fires the start haptic and a green checkmark (`✓ System Working`) when triggered, and writes zero audio files.
    - *Sync & Storage* (`v0.0.7`): Flexible Workstation endpoint input (Tailscale `100.x.y.z:port`, `*.ts.net`, LAN, or `https://`), **Scan Pairing QR** button, **Test Connection** button with live status badge, **Auto-Sync** frequency pills (`Off` / `Daily` / `Weekly` + day picker), and independent **Require Charging** / **Require Unmetered Wi-Fi** switches.
    - *Glyph Matrix* (Nothing hardware): **Glyph brightness** monochrome slider (`1%–100%`, default `15%`, tabular percentage readout) scaling the rear LED PWM ceiling without simulating LEDs on-screen. Drives the calm outer-rim 12-dot recording snake (`3.0 s/dot`) and transient water-drop start/stop ripples (`6 × 100 ms`), while keeping `DISARMED` strictly `0` PWM.
    - In-app update check with download progress and verified APK install prompt.
 4. **Event & Diagnostics Log Screen (`EventLogActivity`):**
-   - Day-grouped timeline (`Today`, `Yesterday`, formatted local date) built purely as a read model via `EventTimelineGrouper` from `TriggerEventStore.entries()` — never mutates the store, drops events, or invents synthetic entries.
+   - Read-only day-grouped timeline (`Today`, `Yesterday`, formatted local date — stacked 2-line headers so dates never wrap into narrow columns) built purely as a read model via `EventTimelineGrouper` from `TriggerEventStore.entries()` — users can collapse/expand entries, never delete them.
    - Evaluates `Instant.now()` and `ZoneId.systemDefault()` fresh on every `refresh()`/`onResume()` so day labels stay accurate across local midnight and DST/timezone transitions.
-   - Separates prominent collapsible **Recording** blocks (`●` live, `✓` finalized, `!` interrupted; plain-English `part`/`parts` count; live wall-clock duration to `now` when `RECORDING_NOW`) from compact muted **Observed idle** spans (`—`, explicitly bounded between recorded non-recording events within each day — never claiming unobserved time as idle).
+   - Separates prominent collapsible **Recording** blocks (`●` live, `✓` finalized, `!` interrupted; plain-English `part`/`parts` count; live wall-clock duration to `now` when `RECORDING_NOW`; identical start/end minutes collapsed) from compact muted **Standby** spans (`—`, explicitly bounded between recorded non-recording events within each day; sub-minute gaps subtly dimmed).
    - Cross-midnight sessions split at the first event recorded on the new local calendar day. Unknown `INTERRUPTION` reasons are treated conservatively as `INTERRUPTED`.
-   - Tapping any Recording block or Observed idle span expands/collapses its raw local-timestamped rows (`ZoneId.systemDefault()`) with deterministic, locale-safe (`Locale.ROOT`) semantic `timeline_pip` color-coding across all `EventType`s (`STATE_TRANSITION`, `GUARD_REJECTION`, `INTERRUPTION`, `CHUNK_ROTATED`, `BATTERY_CHANGED`), 4dp-aligned spacing, and TalkBack expand/collapse descriptions. Export writes the exact unaltered `EventLogFormatter` snapshot.
+   - Tapping any Recording block or Standby span expands/collapses its raw local-timestamped rows (`ZoneId.systemDefault()`) with rotating `18dp` chevrons, sans-serif `tabular-nums` typography, deterministic locale-safe (`Locale.ROOT`) semantic `timeline_pip` color-coding across all `EventType`s, 4dp-aligned spacing, and TalkBack expand/collapse descriptions. Export writes the exact unaltered `EventLogFormatter` snapshot.
 5. **Silent Heads-Up Lift Grace Notification (`LifelogForegroundService`):**
    - Dedicated `IMPORTANCE_HIGH` silent `NotificationChannel` (no sound, no vibration) that surfaces a non-intrusive heads-up banner over any active app during Lift Grace showing remaining seconds, and dismisses immediately upon desk return or suspension.
 6. **Desktop Workstation App (`desktop/`, `v0.0.7`+):**

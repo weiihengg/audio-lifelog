@@ -26,8 +26,8 @@ A single-page contract for humans and AI agents. Our standard is **Apple Human I
 ## 3. Typography & Spacing
 - **Sans-serif for all UI and prose.** System font stack (`-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif`).
 - **Reading measure:** Summary & transcript prose capped at `68ch`, `14px`, `line-height: 1.62`.
-- **`tabular-nums` strictly for numeric timestamps, durations, byte sizes, and counters.**
-- **Monospace strictly for cryptographic keys, URLs, and file paths** inside *Connection details* / *Settings*.
+- **Typography:** System sans-serif for all UI and prose; `tabular-nums` strictly for numeric timestamps, durations, byte sizes, and counters. Monospace strictly for cryptographic keys, URLs, and file paths inside *Connection details* / *Settings*.
+- **Radius hierarchy:** `999px` capsules only for true segmented controls, micro-status pills, and primary CTAs; `10–12dp` rounded rectangles for text inputs, dropdowns, and Event Log cards; flat hairline-divided rows inside grouped Settings cards.
 - **Spacing scale:** `4 · 8 · 12 · 16 · 20 · 24 · 32`.
 
 ## 4. Plain-English Copy Map
@@ -40,6 +40,9 @@ A single-page contract for humans and AI agents. Our standard is **Apple Human I
 | `Ingestion Token / Rotate` | **Pairing Key / Reset Key** *(Connection details)* |
 | `cert_sha256` | **Security fingerprint** *(Connection details)* |
 | `WF · MO · PO · ST · PR · MIC` | **Wi-Fi · Motion · Desk · Still · Private · Mic** |
+| `Audit recordings` | **Recordings** |
+| `Observed idle` | **Standby** |
+| Raw socket exceptions (`failed to connect to /100.x.y.z...`) | **Couldn't reach laptop · Tap to reconnect** *(diagnostics stay in Settings)* |
 
 ## 5. Explicit Anti-Slop Checklist (Fail PR Review If Violated)
 - [ ] No decorative dot-grid, gradient glow, or glassmorphism wallpaper.

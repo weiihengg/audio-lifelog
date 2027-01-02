@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@drawable/bg_popup_surface" />
+    <item android:drawable="@drawable/bg_input_surface" />
     <item
         android:drawable="@drawable/ic_chevron_down"
         android:end="12dp"

@@ -11,13 +11,31 @@
         android:paddingHorizontal="20dp"
         android:paddingVertical="24dp">
 
-        <TextView
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-medium"
-            android:text="@string/settings_title"
-            android:textColor="@color/lifelog_ink_primary"
-            android:textSize="22sp" />
+            android:layout_height="48dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/back_button"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="-12dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/cd_navigate_back"
+                android:src="@drawable/ic_arrow_back" />
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:fontFamily="sans-serif-medium"
+                android:text="@string/settings_title"
+                android:textColor="@color/lifelog_ink_primary"
+                android:textSize="22sp" />
+        </LinearLayout>
 
         <!-- Card 1: Detection Posture -->
         <com.google.android.material.card.MaterialCardView
@@ -62,10 +80,19 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
+                    android:layout_marginTop="16dp"
+                    android:fontFamily="sans-serif-medium"
                     android:text="@string/settings_debounce_label"
                     android:textColor="@color/lifelog_ink_primary"
                     android:textSize="14sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/settings_debounce_hint"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="12sp" />
 
                 <RadioGroup
                     android:id="@+id/debounce_group"
@@ -78,11 +105,12 @@
                         android:id="@+id/debounce_15_radio"
                         android:layout_width="0dp"
                         android:layout_height="38dp"
-                        android:layout_marginEnd="6dp"
+                        android:layout_marginEnd="4dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_segmented_pill"
                         android:button="@null"
-                        android:fontFamily="monospace"
+                        android:fontFamily="sans-serif-medium"
+                        android:fontFeatureSettings="tnum"
                         android:gravity="center"
                         android:text="@string/settings_debounce_15"
                         android:textColor="@color/selector_segmented_pill_text"
@@ -92,11 +120,12 @@
                         android:id="@+id/debounce_30_radio"
                         android:layout_width="0dp"
                         android:layout_height="38dp"
-                        android:layout_marginHorizontal="3dp"
+                        android:layout_marginHorizontal="2dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_segmented_pill"
                         android:button="@null"
-                        android:fontFamily="monospace"
+                        android:fontFamily="sans-serif-medium"
+                        android:fontFeatureSettings="tnum"
                         android:gravity="center"
                         android:text="@string/settings_debounce_30"
                         android:textColor="@color/selector_segmented_pill_text"
@@ -106,21 +135,37 @@
                         android:id="@+id/debounce_60_radio"
                         android:layout_width="0dp"
                         android:layout_height="38dp"
-                        android:layout_marginStart="6dp"
+                        android:layout_marginHorizontal="2dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_segmented_pill"
                         android:button="@null"
-                        android:fontFamily="monospace"
+                        android:fontFamily="sans-serif-medium"
+                        android:fontFeatureSettings="tnum"
                         android:gravity="center"
                         android:text="@string/settings_debounce_60"
                         android:textColor="@color/selector_segmented_pill_text"
                         android:textSize="13sp" />
+
+                    <RadioButton
+                        android:id="@+id/debounce_custom_radio"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_weight="1.15"
+                        android:background="@drawable/bg_segmented_pill"
+                        android:button="@null"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:text="@string/settings_custom_option"
+                        android:textColor="@color/selector_segmented_pill_text"
+                        android:textSize="12sp" />
                 </RadioGroup>
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
+                    android:layout_marginTop="16dp"
+                    android:fontFamily="sans-serif-medium"
                     android:text="@string/settings_chunk_label"
                     android:textColor="@color/lifelog_ink_primary"
                     android:textSize="14sp" />
@@ -140,7 +185,8 @@
                         android:layout_weight="1"
                         android:background="@drawable/bg_segmented_pill"
                         android:button="@null"
-                        android:fontFamily="monospace"
+                        android:fontFamily="sans-serif-medium"
+                        android:fontFeatureSettings="tnum"
                         android:gravity="center"
                         android:text="@string/settings_chunk_30"
                         android:textColor="@color/selector_segmented_pill_text"
@@ -154,7 +200,8 @@
                         android:layout_weight="1"
                         android:background="@drawable/bg_segmented_pill"
                         android:button="@null"
-                        android:fontFamily="monospace"
+                        android:fontFamily="sans-serif-medium"
+                        android:fontFeatureSettings="tnum"
                         android:gravity="center"
                         android:text="@string/settings_chunk_60"
                         android:textColor="@color/selector_segmented_pill_text"
@@ -168,7 +215,7 @@
                         android:layout_weight="1"
                         android:background="@drawable/bg_segmented_pill"
                         android:button="@null"
-                        android:fontFamily="monospace"
+                        android:fontFamily="sans-serif-medium"
                         android:gravity="center"
                         android:text="@string/settings_chunk_off"
                         android:textColor="@color/selector_segmented_pill_text"
@@ -180,10 +227,18 @@
                     style="@style/Widget.Lifelog.Switch"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
+                    android:layout_marginTop="16dp"
                     android:text="@string/settings_transit_inhibit"
                     android:textColor="@color/lifelog_ink_primary"
                     android:textSize="14sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/settings_transit_inhibit_hint"
+                    android:textColor="@color/lifelog_ink_secondary"
+                    android:textSize="12sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/test_trigger_button"

@@ -78,7 +78,9 @@ public final class EventLogFormatter {
 
     /** Factual caption for the screen: the bounded window, not a claim about actual pruning. */
     public String windowCaption() {
-        return "Newest first • " + retention() + "; older entries are pruned automatically.";
+        return "Newest first · keeps last " + maxAgeDays
+                + (maxAgeDays == 1 ? " day" : " days")
+                + " (up to " + maxEntries + " events)";
     }
 
     private String retention() {

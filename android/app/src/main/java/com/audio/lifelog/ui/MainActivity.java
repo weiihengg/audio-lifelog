@@ -339,15 +339,29 @@ public final class MainActivity extends Activity {
                 break;
         }
         View armButton = findViewById(R.id.arm_button);
-        View stopButton = findViewById(R.id.stop_button);
+        com.google.android.material.button.MaterialButton stopButton = findViewById(R.id.stop_button);
         boolean armed = snapshot.state() != State.DISARMED;
+        boolean recording = snapshot.state() == State.RECORDING;
         if (armButton != null) {
             armButton.setEnabled(!armed);
-            armButton.setAlpha(armed ? 0.45f : 1.0f);
+            armButton.setVisibility(armed ? View.GONE : View.VISIBLE);
         }
         if (stopButton != null) {
             stopButton.setEnabled(armed);
-            stopButton.setAlpha(armed ? 1.0f : 0.45f);
+            stopButton.setVisibility(armed ? View.VISIBLE : View.GONE);
+            if (recording) {
+                stopButton.setBackgroundTintList(
+                        ColorStateList.valueOf(getColor(R.color.lifelog_accent_recording)));
+                stopButton.setTextColor(getColor(R.color.lifelog_on_primary));
+                stopButton.setStrokeWidth(0);
+            } else {
+                stopButton.setBackgroundTintList(
+                        ColorStateList.valueOf(getColor(R.color.lifelog_canvas)));
+                stopButton.setTextColor(getColor(R.color.lifelog_accent_recording));
+                stopButton.setStrokeColor(
+                        ColorStateList.valueOf(getColor(R.color.lifelog_accent_recording)));
+                stopButton.setStrokeWidth(Math.round(getResources().getDisplayMetrics().density));
+            }
         }
         if (modeCaption != null) {
             if (!armed) {
@@ -461,7 +475,7 @@ public final class MainActivity extends Activity {
             workstationLinkDot.setBackgroundTintList(ColorStateList.valueOf(getColor(dotColor)));
         }
         if (workstationLinkDetail != null) {
-            String detail = snapshot.detail();
+            String detail = humanizeWorkstationDetail(snapshot.state(), snapshot.detail());
             boolean showDetail = detail != null && !detail.trim().isEmpty()
                     && snapshot.state() != WorkstationLinkState.UNPAIRED;
             workstationLinkDetail.setVisibility(showDetail ? View.VISIBLE : View.GONE);
@@ -470,12 +484,34 @@ public final class MainActivity extends Activity {
             }
         }
         if (workstationLinkRow != null) {
-            String detail = snapshot.detail();
+            String detail = humanizeWorkstationDetail(snapshot.state(), snapshot.detail());
             String desc = (detail == null || detail.trim().isEmpty())
                     ? snapshot.label() + ". Tap to open settings."
                     : snapshot.label() + ". " + detail + ". Tap to open settings.";
             workstationLinkRow.setContentDescription(desc);
         }
+    }
+
+    private String humanizeWorkstationDetail(WorkstationLinkState state, String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return state == WorkstationLinkState.OFFLINE
+                    ? getString(R.string.workstation_offline_hint)
+                    : "";
+        }
+        String lower = raw.toLowerCase(Locale.ROOT);
+        if (state == WorkstationLinkState.OFFLINE
+                && (lower.contains("failed to connect")
+                || lower.contains("econnrefused")
+                || lower.contains("connection refused")
+                || lower.contains("timed out")
+                || lower.contains("timeout")
+                || lower.contains("unknownhost")
+                || lower.contains("unreachable")
+                || lower.contains("socket")
+                || lower.contains("port "))) {
+            return getString(R.string.workstation_offline_hint);
+        }
+        return raw;
     }
 
     private void maybeProbeWorkstationAsync(

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Audio Lifelog</string>
-    <string name="status_disarmed">Disarmed — microphone permission not yet used</string>
-    <string name="status_armed">Armed — foreground service running with microphone type</string>
-    <string name="status_recording">Recording — capturing ambient audio</string>
-    <string name="status_suspended">Suspended — paused on movement</string>
+    <string name="status_disarmed">Disarmed</string>
+    <string name="status_armed">Armed</string>
+    <string name="status_recording">Recording</string>
+    <string name="status_suspended">Paused</string>
     <string name="status_denied">RECORD_AUDIO denied — service remains disarmed</string>
     <string name="status_ready">RECORD_AUDIO granted — press Arm service</string>
     <string name="status_permission_requested">Waiting for RECORD_AUDIO permission…</string>
@@ -21,7 +21,7 @@
     <string name="battery_allow">Allow</string>
     <string name="battery_later">Later</string>
     <string name="audit_title">Audit recordings</string>
-    <string name="open_audit">Audit recordings</string>
+    <string name="open_audit">Recordings</string>
     <string name="empty_sessions">No finalized sessions yet</string>
     <string name="select_prompt">Select a session to play or delete it</string>
     <string name="position_zero">0:00 / 0:00</string>
@@ -68,9 +68,18 @@
     <string name="transit_permission_continue">Continue</string>
     <string name="transit_permission_cancel">Not now</string>
     <string name="settings_debounce_label">Pause / resume window</string>
-    <string name="settings_debounce_15">15 s</string>
-    <string name="settings_debounce_30">30 s</string>
-    <string name="settings_debounce_60">60 s</string>
+    <string name="settings_debounce_hint">Wait before starting or stopping after desk placement changes.</string>
+    <string name="settings_debounce_15">15s</string>
+    <string name="settings_debounce_30">30s</string>
+    <string name="settings_debounce_60">60s</string>
+    <string name="settings_custom_option">Custom</string>
+    <string name="settings_seconds_unit">seconds</string>
+    <string name="settings_lift_grace_label">Lift Grace</string>
+    <string name="settings_lift_grace_hint">Keep recording silently when briefly picked up from the desk.</string>
+    <string name="settings_transit_inhibit_hint">Blocks recording while walking or driving.</string>
+    <string name="settings_quiet_schedules_label">Quiet Schedules</string>
+    <string name="settings_quiet_schedules_hint">Automatically pause detection during sleep or commute hours.</string>
+    <string name="settings_add_quiet_schedule">Add quiet schedule</string>
     <string name="settings_nightly_sync">Enable Auto-Sync</string>
     <string name="settings_sync_frequency_label">Auto-Sync Schedule</string>
     <string name="settings_sync_freq_off">Off</string>
@@ -118,8 +127,8 @@
 
     <!-- v0.0.3 settings: all three defaults are unchanged zero-bloat choices. -->
     <string name="settings_chunk_label">Recording part length</string>
-    <string name="settings_chunk_30">30 min</string>
-    <string name="settings_chunk_60">60 min</string>
+    <string name="settings_chunk_30">30m</string>
+    <string name="settings_chunk_60">60m</string>
     <string name="settings_chunk_off">Off</string>
 
     <string name="settings_wifi_auto_arm">Auto-arm when rejoining an allowed Wi-Fi network</string>
@@ -149,8 +158,11 @@
         <item>@string/settings_desk_mode_face_down</item>
         <item>@string/settings_desk_mode_face_up</item>
     </string-array>
-    <string name="privacy_trust_badge">Sandboxed · Local Ingestion Only · 0 Cloud Telemetry</string>
-    <string name="mic_standby_caption">Microphone inactive until desk trigger conditions are met</string>
+    <string name="privacy_trust_badge">Sandboxed · Local Ingestion Only · Zero Cloud Telemetry</string>
+    <string name="mic_standby_caption">Microphone inactive until desk triggers match</string>
+    <string name="conditions_header_label">Trigger conditions</string>
+    <string name="workstation_offline_hint">Couldn\'t reach laptop · Tap to reconnect</string>
+    <string name="cd_navigate_back">Back</string>
     <string name="main_header_title">Audio-Lifelog</string>
     <string name="settings_test_trigger">Test Trigger &amp; Sensors</string>
     <string name="trigger_test_title">Trigger &amp; Sensor Check</string>
@@ -168,6 +180,9 @@
     <string name="trigger_test_close">Close</string>
     <string name="dropdown_selected_item">%1$s, selected</string>
     <string name="quiet_schedule_title">Add Quiet Schedule</string>
+    <string name="quiet_schedule_edit_title">Edit Quiet Schedule</string>
+    <string name="quiet_schedule_save">Save</string>
+    <string name="quiet_schedule_delete">Delete</string>
     <string name="quiet_schedule_label_hint">Label (e.g. Sleep, Commute)</string>
     <string name="quiet_schedule_start_hint">Start HH:mm (e.g. 22:30)</string>
     <string name="quiet_schedule_end_hint">End HH:mm (e.g. 06:30)</string>
