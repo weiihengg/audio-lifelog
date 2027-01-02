@@ -19,7 +19,24 @@ describe("AI presets & upstream local tools (#135)", () => {
   });
 
   it("renders a single Summarization card with single-line Memory link and collapses Advanced on preset switch", async () => {
-    const restore = installFakeDom();
+    const savedCalls = [];
+    const restore = installFakeDom({
+      onInvoke: async (cmd, args) => {
+        if (cmd === "save_hindsight_config_command") {
+          savedCalls.push(args);
+          return {
+            enabled: Boolean(args.enabled),
+            base_url: args.baseUrl,
+            bank_id: args.bankId,
+            has_api_key: false,
+            auto_retain: Boolean(args.autoRetain),
+            include_transcript: Boolean(args.includeTranscript),
+            include_summary: Boolean(args.includeSummary),
+          };
+        }
+        return null;
+      },
+    });
     try {
       const { mountSettingsModal } = await import("../src/views/settings_modal.js");
       const store = createStore({
@@ -82,10 +99,18 @@ describe("AI presets & upstream local tools (#135)", () => {
 
       // Preserved Memory tab controls & collapsed-when-unset key disclosure
       assert.ok(dialog.querySelector("#settings-mem-bank"), "Memory tab renders bank input");
-      assert.ok(dialog.querySelector("#settings-mem-enabled"), "Memory tab renders enabled switch");
-      assert.ok(dialog.querySelector("#settings-mem-auto"), "Memory tab renders auto-retain switch");
-      assert.ok(dialog.querySelector("#settings-mem-transcript"), "Memory tab renders include transcript switch");
-      assert.ok(dialog.querySelector("#settings-mem-summary"), "Memory tab renders include summary switch");
+      const memEnabledEl = dialog.querySelector("#settings-mem-enabled");
+      const memAutoEl = dialog.querySelector("#settings-mem-auto");
+      const memTranscriptEl = dialog.querySelector("#settings-mem-transcript");
+      const memSummaryEl = dialog.querySelector("#settings-mem-summary");
+      assert.ok(memEnabledEl, "Memory tab renders enabled switch");
+      assert.ok(memAutoEl, "Memory tab renders auto-retain switch");
+      assert.ok(memTranscriptEl, "Memory tab renders include transcript switch");
+      assert.ok(memSummaryEl, "Memory tab renders include summary switch");
+      assert.equal(memEnabledEl.checked, false, "enabled switch reflects false");
+      assert.equal(memAutoEl.checked, false, "auto-retain switch reflects false");
+      assert.equal(memTranscriptEl.checked, true, "include transcript switch reflects true");
+      assert.equal(memSummaryEl.checked, true, "include summary switch reflects true");
       const memKeyDetails = dialog.querySelector("details");
       assert.equal(memKeyDetails.open, false, "Advanced (API key) collapses when no key is saved");
       const memKeyInput = dialog.querySelector("#settings-mem-key");
@@ -110,6 +135,21 @@ describe("AI presets & upstream local tools (#135)", () => {
         .querySelectorAll("button")
         .find((b) => b.textContent === "Clear Key");
       assert.equal(clearKeyBtnSaved.hidden, false, "Clear Key is visible when a key is saved");
+
+      // Clicking Clear Key and saving passes clearApiKey: true over IPC
+      await clearKeyBtnSaved.click();
+      assert.equal(clearKeyBtnSaved.hidden, true, "Clear Key hides once cleared pending save");
+      const saveBtn = dialog
+        .querySelectorAll("button")
+        .find((b) => b.textContent === "Save");
+      assert.ok(saveBtn, "Save button exists on Memory tab");
+      await saveBtn.click();
+      assert.equal(savedCalls.length, 1, "Save invokes save_hindsight_config once");
+      assert.equal(
+        savedCalls[0].clearApiKey ?? savedCalls[0].clear_api_key,
+        true,
+        "Save after Clear Key sends clearApiKey: true"
+      );
     } finally {
       restore();
     }
@@ -156,20 +196,46 @@ describe("AI presets & upstream local tools (#135)", () => {
       assert.equal(fetchCalls.length, 1, "Explicit click fetches only configured tools (oMLX here, not unconfigured Hindsight/Ollama)");
       assert.match(fetchCalls[0], /jundot\/omlx/);
       assert.match(dialog.textContent, /Latest: v1\.2\.3/i);
+      const checkBtnAfterOk = dialog
+        .querySelectorAll("button")
+        .find((b) => b.textContent === "Check Tool Updates");
+      assert.equal(
+        checkBtnAfterOk._focused,
+        true,
+        "Check Tool Updates restores keyboard focus after re-render"
+      );
 
-      // Zero configured tools makes 0 fetch calls
+      // Zero configured tools makes 0 fetch calls and clears stale toolUpdatesMap
       fetchCalls.length = 0;
       store.setState({
         llmConfig: { base_url: "https://llm.internal.example/v1", model: "", has_api_key: false, auto_extract: false },
         hindsightConfig: { enabled: false, base_url: "http://127.0.0.1:8888", bank_id: "lifelog" },
       });
       modal.open("updates");
+      assert.doesNotMatch(
+        dialog.textContent,
+        /Latest: v1\.2\.3/i,
+        "Unconfigured oMLX row must not retain stale Latest line after config change"
+      );
       const checkBtnNone = dialog
         .querySelectorAll("button")
         .find((b) => b.textContent === "Check Tool Updates");
       await checkBtnNone.click();
       assert.equal(fetchCalls.length, 0, "Zero configured tools performs zero GitHub API requests");
-      assert.match(dialog.textContent, /No local tools are configured/i);
+      assert.match(dialog.textContent, /No preset-matched local tools are configured/i);
+      assert.doesNotMatch(
+        dialog.textContent,
+        /Latest: v1\.2\.3/i,
+        "Recheck with zero configured tools leaves no stale Latest line"
+      );
+      const checkBtnNoneAfter = dialog
+        .querySelectorAll("button")
+        .find((b) => b.textContent === "Check Tool Updates");
+      assert.equal(
+        checkBtnNoneAfter._focused,
+        true,
+        "Check Tool Updates restores keyboard focus after zero-config re-render"
+      );
     } finally {
       globalThis.fetch = origFetch;
       restore();
@@ -258,10 +324,48 @@ describe("AI presets & upstream local tools (#135)", () => {
       "unsafe upstream html_url falls back to static official releases URL"
     );
 
+    const resBuildMeta = await checkLocalToolUpdates({
+      fetchFn: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          tag_name: "v1.2.3+build-1",
+          prerelease: false,
+          html_url: "https://github.com/ollama/ollama/releases/tag/v1.2.3+build-1",
+        }),
+      }),
+      tools: [LOCAL_TOOLS[2]],
+    });
+    assert.equal(resBuildMeta.ollama.status, "ok", "Build metadata with hyphen is not a prerelease");
+    assert.equal(resBuildMeta.ollama.latestVersion, "v1.2.3+build-1");
+
+    const resPreWithMeta = await checkLocalToolUpdates({
+      fetchFn: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          tag_name: "v1.2.3-rc.1+build-2",
+          prerelease: false,
+          html_url: "https://github.com/ollama/ollama/releases/tag/v1.2.3-rc.1+build-2",
+        }),
+      }),
+      tools: [LOCAL_TOOLS[2]],
+    });
+    assert.equal(resPreWithMeta.ollama.status, "skipped", "Prerelease with build metadata is still skipped");
+
     const omlxEp = resolveToolEndpoint(LOCAL_TOOLS[0], {
       llmConfig: { base_url: "http://localhost:8000/v1" },
     });
     assert.equal(omlxEp.configured, true);
     assert.equal(omlxEp.endpoint, "http://localhost:8000/v1");
+
+    const customPortOllama = resolveToolEndpoint(LOCAL_TOOLS[2], {
+      llmConfig: { base_url: "http://127.0.0.1:11435/v1" },
+    });
+    assert.equal(
+      customPortOllama.configured,
+      false,
+      "Custom-port local server is not matched to the default Ollama preset"
+    );
   });
 });

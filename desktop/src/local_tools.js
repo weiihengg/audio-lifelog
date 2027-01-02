@@ -65,7 +65,7 @@ export function resolveToolEndpoint(tool, { llmConfig = null, hindsightConfig = 
 
 function isPrereleaseTag(tag) {
   if (typeof tag !== "string") return false;
-  const cleaned = tag.trim().replace(/^(?:desktop-)?v/i, "");
+  const cleaned = tag.trim().replace(/^(?:desktop-)?v/i, "").split("+")[0];
   return cleaned.includes("-");
 }
 

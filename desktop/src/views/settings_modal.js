@@ -961,6 +961,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
     toolsTitle.className = "settings-card-title";
     toolsTitle.textContent = "Local Tools & Updates";
     const checkToolsBtn = document.createElement("button");
+    checkToolsBtn.id = "settings-check-tool-updates-btn";
     checkToolsBtn.type = "button";
     checkToolsBtn.className = "btn";
     checkToolsBtn.textContent = checkingToolUpdates ? "Checking…" : "Check Tool Updates";
@@ -975,10 +976,12 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
           }).configured
       );
       if (!configuredTools.length) {
+        toolUpdatesMap = null;
         toolUpdatesMsg =
-          "No local tools are configured yet. Configure a server in AI Notes or Memory to check updates.";
+          "No preset-matched local tools are configured yet. Configure oMLX, Ollama, or enable Hindsight in AI Notes or Memory to check updates.";
         toolUpdatesTone = "";
         render();
+        body.querySelector("#settings-check-tool-updates-btn")?.focus();
         return;
       }
       checkingToolUpdates = true;
@@ -987,7 +990,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
       render();
       try {
         const checked = await checkLocalToolUpdates({ tools: configuredTools });
-        toolUpdatesMap = { ...(toolUpdatesMap ?? {}), ...checked };
+        toolUpdatesMap = checked;
         const values = Object.values(checked);
         const okCount = values.filter((r) => r.status === "ok").length;
         const skippedCount = values.filter((r) => r.status === "skipped").length;
@@ -1004,6 +1007,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
       } finally {
         checkingToolUpdates = false;
         render();
+        body.querySelector("#settings-check-tool-updates-btn")?.focus();
       }
     });
     toolsHeader.append(toolsTitle, checkToolsBtn);
@@ -1023,7 +1027,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
         llmConfig: state.llmConfig,
         hindsightConfig: state.hindsightConfig,
       });
-      const result = toolUpdatesMap?.[tool.id] ?? null;
+      const result = configured ? (toolUpdatesMap?.[tool.id] ?? null) : null;
 
       const row = document.createElement("div");
       row.className = "tool-update-row";
