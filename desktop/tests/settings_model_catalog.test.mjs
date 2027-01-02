@@ -151,6 +151,9 @@ describe("Settings → Transcription model catalog UI", () => {
       assert.equal(meters.length, 3);
       assert.equal(meters[0].getAttribute("aria-valuenow"), "95.50");
 
+      // Default GGML badge is explicitly scoped to the native engine so users do not conflate it with Transcribe's base profile.
+      assert.match(cards[1].textContent, /Default \(native engine\)/);
+
       // Active downloaded card has NO dead disabled "Active model" button; it exposes Verify + Delete.
       const baseCard = cards[0];
       const baseButtons = baseCard.querySelectorAll("button");
@@ -267,8 +270,8 @@ describe("Settings → Transcription model catalog UI", () => {
       const modal = mountSettingsModal(dialog, store, { onRefreshAll() {} });
       modal.open("transcription");
 
-      // Wait for initial async fetch failure to settle.
-      await new Promise((r) => setTimeout(r, 10));
+      // Wait for initial async fetch failure to settle deterministically.
+      await new Promise((r) => setImmediate(r));
       assert.match(dialog.textContent, /backend unavailable/i);
       const retryBtn = dialog
         .querySelectorAll("button")
@@ -276,10 +279,49 @@ describe("Settings → Transcription model catalog UI", () => {
       assert.ok(retryBtn, "Retry button must be shown when catalog fetch fails");
 
       await retryBtn.click();
-      await new Promise((r) => setTimeout(r, 10));
+      await new Promise((r) => setImmediate(r));
       assert.equal(dialog.querySelectorAll(".model-card").length, 3);
     } finally {
       ipc.listTranscriptionModels = origList;
+      restore();
+    }
+  });
+
+  it("restores focus to matching model action button after structural re-render", async () => {
+    const restore = installFakeDom();
+    try {
+      const { mountSettingsModal } = await import("../src/views/settings_modal.js");
+      const store = createStore({ modelCatalog: makeFixtureCatalog() });
+      const dialog = new FakeElement("dialog");
+      const modal = mountSettingsModal(dialog, store, { onRefreshAll() {} });
+      modal.open("transcription");
+
+      const firstVerify = dialog
+        .querySelectorAll(".model-card")[0]
+        .querySelectorAll("button")
+        .find((b) => b.dataset.action === "verify");
+      assert.ok(firstVerify);
+      globalThis.document.activeElement = firstVerify;
+
+      let refocused = false;
+      const origCreate = globalThis.document.createElement;
+      globalThis.document.createElement = (tag) => {
+        const el = origCreate(tag);
+        const origFocus = el.focus?.bind(el);
+        el.focus = () => {
+          if (el.dataset?.modelId === "whisper-base" && el.dataset?.action === "verify") {
+            refocused = true;
+          }
+          origFocus?.();
+        };
+        return el;
+      };
+
+      // Trigger structural re-render by flipping transcribing state.
+      store.setJob("s1", "transcribing");
+      assert.equal(refocused, true, "matching action button should receive focus after re-render");
+      globalThis.document.createElement = origCreate;
+    } finally {
       restore();
     }
   });

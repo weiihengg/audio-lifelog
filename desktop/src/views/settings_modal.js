@@ -454,7 +454,7 @@ export function mountSettingsModal(dialog, store, { onRefreshAll }) {
         badges.appendChild(b);
       };
       if (entry.is_selected) addBadge("Active", "model-badge is-active");
-      if (spec.is_default) addBadge("Default multilingual");
+      if (spec.is_default) addBadge("Default (native engine)");
       if (entry.is_recommended) addBadge("Recommended for this laptop");
       if (!spec.is_default && spec.highlight_tag) addBadge(spec.highlight_tag);
       addBadge(action.statusLabel, entry.state === "failed" ? "model-badge is-err" : "model-badge");

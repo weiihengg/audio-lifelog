@@ -87,7 +87,14 @@ export class FakeElement {
   getAttribute(name) {
     if (name === "id" && this.id) return this.id;
     if (name === "for" && this.htmlFor) return this.htmlFor;
-    return this.attributes.has(name) ? this.attributes.get(name) : null;
+    if (this.attributes.has(name)) return this.attributes.get(name);
+    if (name.startsWith("data-")) {
+      const key = name.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+      if (this.dataset && Object.prototype.hasOwnProperty.call(this.dataset, key)) {
+        return String(this.dataset[key]);
+      }
+    }
+    return null;
   }
 
   appendChild(node) {
@@ -146,10 +153,14 @@ export class FakeElement {
   _matches(selector) {
     if (selector.startsWith(".")) return this.classList.contains(selector.slice(1));
     if (selector.startsWith("#")) return this.id === selector.slice(1);
-    const attrMatch = selector.match(/^\[([a-zA-Z-]+)(?:="([^"]*)")?\]$/);
-    if (attrMatch) {
-      const actual = this.getAttribute(attrMatch[1]);
-      return attrMatch[2] === undefined ? actual !== null : actual === attrMatch[2];
+    if (selector.startsWith("[")) {
+      const attrs = [...selector.matchAll(/\[([a-zA-Z-]+)(?:="([^"]*)")?\]/g)];
+      if (attrs.length > 0 && attrs.map((m) => m[0]).join("") === selector) {
+        return attrs.every((m) => {
+          const actual = this.getAttribute(m[1]);
+          return m[2] === undefined ? actual !== null : actual === m[2];
+        });
+      }
     }
     return this.tagName === selector.toUpperCase();
   }

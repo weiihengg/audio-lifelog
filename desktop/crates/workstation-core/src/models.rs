@@ -19,6 +19,7 @@ pub const DISK_SAFETY_MARGIN_BYTES: u64 = 64 * 1024 * 1024;
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(120);
 const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(60);
+const DOWNLOAD_TOTAL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const TEMP_ROOT_DIR: &str = ".tmp";
 const BACKUP_ROOT_DIR: &str = ".backups";
 const ALLOWED_HF_HOST: &str = "huggingface.co";
@@ -839,6 +840,7 @@ pub struct ModelManager {
     hardware_probe: Arc<dyn HardwareProbe>,
     runtime: Mutex<RuntimeState>,
     http_client: reqwest::Client,
+    download_timeout: Duration,
 }
 
 impl ModelManager {
@@ -877,7 +879,13 @@ impl ModelManager {
             hardware_probe,
             runtime: Mutex::new(RuntimeState::default()),
             http_client,
+            download_timeout: DOWNLOAD_TOTAL_TIMEOUT,
         })
+    }
+
+    #[cfg(test)]
+    pub fn set_download_timeout(&mut self, timeout: Duration) {
+        self.download_timeout = timeout;
     }
 
     pub fn catalog(&self) -> &[ModelCatalogEntry] {
@@ -956,21 +964,12 @@ impl ModelManager {
         }
     }
 
-    pub fn set_transcribing_model(&self, model_id: Option<String>) {
-        if let Ok(mut rt) = self.runtime.lock() {
-            rt.transcribing_models.clear();
-            if let Some(id) = model_id {
-                rt.transcribing_models.insert(id, 1);
-            }
-        }
-    }
-
     pub fn acquire_transcribing_guard(self: &Arc<Self>, model_id: &str) -> TranscribingGuard {
-        if let Ok(mut rt) = self.runtime.lock() {
-            *rt.transcribing_models
-                .entry(model_id.to_string())
-                .or_insert(0) += 1;
-        }
+        let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+        *rt.transcribing_models
+            .entry(model_id.to_string())
+            .or_insert(0) += 1;
+        drop(rt);
         TranscribingGuard {
             manager: Arc::clone(self),
             model_id: model_id.to_string(),
@@ -978,22 +977,22 @@ impl ModelManager {
     }
 
     fn release_transcribing_model(&self, model_id: &str) {
-        if let Ok(mut rt) = self.runtime.lock() {
-            if let Some(count) = rt.transcribing_models.get_mut(model_id) {
-                if *count <= 1 {
-                    rt.transcribing_models.remove(model_id);
-                } else {
-                    *count -= 1;
-                }
+        let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = rt.transcribing_models.get_mut(model_id) {
+            if *count <= 1 {
+                rt.transcribing_models.remove(model_id);
+            } else {
+                *count -= 1;
             }
         }
     }
 
     pub fn is_transcribing(&self, model_id: &str) -> bool {
+        // Fail closed on lock poison so active models are never deleted silently.
         self.runtime
             .lock()
             .map(|rt| rt.transcribing_models.get(model_id).copied().unwrap_or(0) > 0)
-            .unwrap_or(false)
+            .unwrap_or(true)
     }
 
     /// Re-hashes all installed files of a model against its pinned SHA-256 digests.
@@ -1327,12 +1326,30 @@ impl ModelManager {
         // Emit immediate start feedback.
         sink.emit(initial_event);
 
-        let result = tokio::select! {
-            biased;
-            _ = cancel_notify.notified() => {
-                Err(("cancelled".to_string(), "Download cancelled.".to_string()))
+        // Register the cancel waiter before re-checking cancel_flag to avoid lost wakeups.
+        let cancelled = cancel_notify.notified();
+        tokio::pin!(cancelled);
+        cancelled.as_mut().enable();
+
+        let result = if cancel_flag.load(Ordering::SeqCst) {
+            Err(("cancelled".to_string(), "Download cancelled.".to_string()))
+        } else {
+            let timeout_dur = self.download_timeout;
+            tokio::select! {
+                biased;
+                _ = &mut cancelled => {
+                    Err(("cancelled".to_string(), "Download cancelled.".to_string()))
+                }
+                timed = tokio::time::timeout(timeout_dur, self.run_download_inner(&entry, &cancel_flag, sink.as_ref())) => {
+                    match timed {
+                        Ok(res) => res,
+                        Err(_) => Err((
+                            "timeout".to_string(),
+                            "Download timed out before completing.".to_string(),
+                        )),
+                    }
+                }
             }
-            res = self.run_download_inner(&entry, &cancel_flag, sink.as_ref()) => res,
         };
 
         {
@@ -1850,22 +1867,24 @@ mod tests {
         let (base_url, server) = spawn_mock_server(payload.clone()).await;
 
         let tmp = TempDir::new().unwrap();
-        let manager = ModelManager::with_dependencies(
-            tmp.path().join("models"),
-            tmp.path().join("config"),
-            base_url,
-            sample_catalog(&payload, Some(expected_sha)),
-            Arc::new(FakeFreeSpace(Some(1024 * 1024 * 1024))),
-            Arc::new(FakeHardware(HardwareFacts {
-                os: "linux".to_string(),
-                arch: "x86_64".to_string(),
-                total_ram_bytes: 16 * 1024 * 1024 * 1024,
-                cpu_cores: 8,
-                gpu_available: false,
-                gpu_label: None,
-            })),
-        )
-        .unwrap();
+        let manager = Arc::new(
+            ModelManager::with_dependencies(
+                tmp.path().join("models"),
+                tmp.path().join("config"),
+                base_url,
+                sample_catalog(&payload, Some(expected_sha)),
+                Arc::new(FakeFreeSpace(Some(1024 * 1024 * 1024))),
+                Arc::new(FakeHardware(HardwareFacts {
+                    os: "linux".to_string(),
+                    arch: "x86_64".to_string(),
+                    total_ram_bytes: 16 * 1024 * 1024 * 1024,
+                    cpu_cores: 8,
+                    gpu_available: false,
+                    gpu_label: None,
+                })),
+            )
+            .unwrap(),
+        );
 
         let sink = Arc::new(CollectingSink::default());
         let done = manager
@@ -1885,9 +1904,9 @@ mod tests {
         assert_eq!(fs::read(&installed).unwrap(), payload);
 
         // Delete refused while actively transcribing.
-        manager.set_transcribing_model(Some("test-model".to_string()));
+        let guard = manager.acquire_transcribing_guard("test-model");
         assert!(manager.delete_model("test-model").is_err());
-        manager.set_transcribing_model(None);
+        drop(guard);
 
         // Delete succeeds when idle and clears selection.
         let after = manager.delete_model("test-model").unwrap();
@@ -2217,6 +2236,64 @@ mod tests {
             res2.unwrap_err().to_lowercase().contains("cancel"),
             "retry task should have started and then been cancelled, not rejected as already in progress"
         );
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn download_times_out_on_slow_drip_stream() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut req_buf = [0u8; 1024];
+                let _ = socket.read(&mut req_buf).await;
+                let headers = "HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n";
+                if socket.write_all(headers.as_bytes()).await.is_err() {
+                    return;
+                }
+                for _ in 0..20 {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    if socket.write_all(b"x").await.is_err() {
+                        return;
+                    }
+                    let _ = socket.flush().await;
+                }
+            }
+        });
+
+        let payload = vec![b'x'; 20];
+        let tmp = TempDir::new().unwrap();
+        let mut manager = ModelManager::with_dependencies(
+            tmp.path().join("models"),
+            tmp.path().join("config"),
+            format!("http://{addr}"),
+            sample_catalog(&payload, Some(sha256_hex(&payload))),
+            Arc::new(FakeFreeSpace(Some(1024 * 1024 * 1024))),
+            Arc::new(SystemHardwareProbe),
+        )
+        .unwrap();
+        manager.set_download_timeout(Duration::from_millis(120));
+
+        let err = manager
+            .download_model("test-model", Arc::new(NoopProgressSink))
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_lowercase().contains("timed out"),
+            "expected overall timeout error on slow-drip stream, got: {err}"
+        );
+        // Active slot must be released and staging directory cleaned up.
+        assert!(manager.list_models().unwrap().active_download_model_id.is_none());
+        let tmp_root = tmp.path().join("models").join(".tmp");
+        let remaining = if tmp_root.exists() {
+            fs::read_dir(&tmp_root).unwrap().count()
+        } else {
+            0
+        };
+        assert_eq!(remaining, 0, "staging temp dir should be cleaned up after timeout");
 
         server.abort();
     }
