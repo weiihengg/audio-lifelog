@@ -257,7 +257,7 @@ pub struct SessionFileInfo {
     pub size_bytes: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SessionSummary {
     pub session_id: String,
     pub stage: String,
@@ -273,6 +273,10 @@ pub struct SessionSummary {
     pub hindsight_error: Option<String>,
     #[serde(default)]
     pub has_hindsight_error: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<crate::metadata::AudioMetadataSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata_error: Option<String>,
 }
 
 fn read_hindsight_summary(path: &Path) -> (Option<String>, Option<String>, bool) {
@@ -383,6 +387,8 @@ pub fn list_sessions(root: &Path) -> std::io::Result<Vec<SessionSummary>> {
                 }
             }
             files.sort_by(|a, b| a.filename.cmp(&b.filename));
+            let (metadata, metadata_error) =
+                crate::metadata::read_session_metadata_summary(&path, &session_id);
             sessions.push(SessionSummary {
                 session_id,
                 stage: stage.to_string(),
@@ -395,6 +401,8 @@ pub fn list_sessions(root: &Path) -> std::io::Result<Vec<SessionSummary>> {
                 hindsight_status,
                 hindsight_error,
                 has_hindsight_error,
+                metadata,
+                metadata_error,
             });
         }
     }
@@ -404,25 +412,68 @@ pub fn list_sessions(root: &Path) -> std::io::Result<Vec<SessionSummary>> {
     Ok(sessions)
 }
 
-pub fn resolve_session_file(root: &Path, session_id: &str, filename: &str) -> Option<(String, PathBuf)> {
-    if !is_safe_segment(session_id) || !is_safe_segment(filename) {
+pub fn is_reserved_session_artifact(filename: &str) -> bool {
+    let lower = filename.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "audio_metadata.json"
+            | "hindsight_status.json"
+            | "transcript.json"
+            | "summary.txt"
+            | "processing_error.txt"
+            | "extraction_error.txt"
+            | ".lifelog-imported-sha256"
+    )
+}
+
+pub fn resolve_session_dir(root: &Path, session_id: &str) -> Option<(String, PathBuf)> {
+    if !is_safe_segment(session_id) {
         return None;
     }
     let canonical_root = fs::canonicalize(root).ok()?;
     for stage in ["Archive", "Processing", "Incoming"] {
-        let candidate = root.join(stage).join(session_id).join(filename);
+        let stage_dir = root.join(stage);
+        let Ok(stage_meta) = fs::symlink_metadata(&stage_dir) else {
+            continue;
+        };
+        if !stage_meta.file_type().is_dir() || stage_meta.file_type().is_symlink() {
+            continue;
+        }
+        let candidate = stage_dir.join(session_id);
         let Ok(meta) = fs::symlink_metadata(&candidate) else {
             continue;
         };
-        if !meta.file_type().is_file() || meta.file_type().is_symlink() {
+        if !meta.file_type().is_dir() || meta.file_type().is_symlink() {
             continue;
         }
+        let Ok(canonical_stage) = fs::canonicalize(&stage_dir) else {
+            continue;
+        };
         let Ok(canonical_candidate) = fs::canonicalize(&candidate) else {
             continue;
         };
-        if canonical_candidate.starts_with(&canonical_root) {
-            return Some((filename.to_string(), canonical_candidate));
+        if canonical_stage.starts_with(&canonical_root)
+            && canonical_candidate.starts_with(&canonical_stage)
+        {
+            return Some((stage.to_string(), canonical_candidate));
         }
+    }
+    None
+}
+
+pub fn resolve_session_file(root: &Path, session_id: &str, filename: &str) -> Option<(String, PathBuf)> {
+    if !is_safe_segment(session_id) || !is_safe_segment(filename) {
+        return None;
+    }
+    let (_, canonical_session_dir) = resolve_session_dir(root, session_id)?;
+    let candidate = canonical_session_dir.join(filename);
+    let meta = fs::symlink_metadata(&candidate).ok()?;
+    if !meta.file_type().is_file() || meta.file_type().is_symlink() {
+        return None;
+    }
+    let canonical_candidate = fs::canonicalize(&candidate).ok()?;
+    if canonical_candidate.starts_with(&canonical_session_dir) {
+        return Some((filename.to_string(), canonical_candidate));
     }
     None
 }
@@ -756,6 +807,43 @@ pub fn save_phone_manifest(
         .map_err(|e| e.to_string())
 }
 
+pub fn hint_from_phone_manifest(
+    manifest: &PhoneManifest,
+    session_id: &str,
+    audio_sha256: Option<&str>,
+) -> Option<crate::metadata::PhoneManifestHint> {
+    let matched = manifest
+        .recordings
+        .iter()
+        .find(|r| r.session_id == session_id)
+        .or_else(|| {
+            let needle = audio_sha256?.trim();
+            if needle.is_empty() {
+                return None;
+            }
+            manifest
+                .recordings
+                .iter()
+                .find(|r| r.sha256.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(needle)))
+        })?;
+    Some(crate::metadata::PhoneManifestHint {
+        display_name: Some(matched.display_name.clone()),
+        recorded_at_ms: (matched.recorded_at_ms > 0).then_some(matched.recorded_at_ms),
+        duration_ms: matched.duration_ms,
+        device_id: matched.device_id.clone(),
+        sha256: matched.sha256.clone(),
+    })
+}
+
+pub fn find_phone_manifest_hint(
+    root: &Path,
+    session_id: &str,
+    audio_sha256: Option<&str>,
+) -> Option<crate::metadata::PhoneManifestHint> {
+    let manifest = load_phone_manifest(root).ok()?;
+    hint_from_phone_manifest(&manifest, session_id, audio_sha256)
+}
+
 pub fn load_phone_manifest(root: &Path) -> Result<PhoneManifest, String> {
     let path = root.join(PHONE_MANIFEST_FILE);
     if !path.exists() {
@@ -939,6 +1027,8 @@ mod tests {
             hindsight_status: None,
             hindsight_error: None,
             has_hindsight_error: false,
+            metadata: None,
+            metadata_error: None,
         }];
         let mut known_shas = std::collections::HashSet::new();
         known_shas.insert(sha_imported);

@@ -18,6 +18,8 @@ export const ipc = {
   saveHindsightConfig: (payload) => invoke("save_hindsight_config_command", payload),
   probeHindsight: (payload) => invoke("probe_hindsight_connection", payload),
   retainSessionMemory: (sessionId) => invoke("retain_session_memory_command", { sessionId }),
+  queryHindsight: (payload) => invoke("query_hindsight_command", payload),
+  getSessionMetadata: (sessionId) => invoke("get_session_metadata", { sessionId }),
   processSession: (sessionId, whisperModel) =>
     invoke("process_session_command", { sessionId, whisperModel }),
   extractSummary: (sessionId) =>

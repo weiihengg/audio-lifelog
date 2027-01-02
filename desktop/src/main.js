@@ -8,6 +8,7 @@ import {
   selectVisibleSessions,
 } from "./core/store.js";
 import { mountInspector } from "./views/inspector.js";
+import { mountMemorySearch } from "./views/memory_search.js";
 import { mountSessionList } from "./views/session_list.js";
 import { mountSettingsModal } from "./views/settings_modal.js";
 import { mountSidebar } from "./views/sidebar.js";
@@ -203,11 +204,18 @@ const renderSidebar = mountSidebar(document.getElementById("sidebar"), store, {
   onImport: handleImport,
   onOpenSettings: (tab) => settingsModal.open(tab),
 });
-const sessionList = mountSessionList(document.getElementById("list-pane"), store, {
+const listPaneEl = document.getElementById("list-pane");
+const memoryPaneEl = document.getElementById("memory-pane");
+const sessionList = mountSessionList(listPaneEl, store, {
   onSyncAllPhone: () => handleImportPhone(null),
   onImportPhone: (ids) => handleImportPhone(ids),
 });
-const renderInspector = mountInspector(document.getElementById("inspector-pane"), store, {
+const inspectorPaneEl = document.getElementById("inspector-pane");
+const memorySearch = mountMemorySearch(memoryPaneEl, store, {
+  onOpenSettings: (tab) => settingsModal.open(tab),
+  onOpenResult: () => inspectorPaneEl.querySelector("#inspector-audio-part, .play-toggle, .inspector-topbar .seg-btn.active")?.focus?.(),
+});
+const renderInspector = mountInspector(inspectorPaneEl, store, {
   onTranscribe: handleTranscribe,
   onSummarize: handleSummarize,
   onRetainMemory: handleRetainMemory,
@@ -229,7 +237,11 @@ store.subscribe((state) => {
   }
   renderSyncBanner(state);
   renderSidebar(state);
-  sessionList.render(state);
+  const inMemory = state.nav === "memory";
+  listPaneEl.hidden = inMemory;
+  memoryPaneEl.hidden = !inMemory;
+  if (inMemory) memorySearch.render(state);
+  else sessionList.render(state);
   renderInspector(state);
 });
 
@@ -248,10 +260,12 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     settingsModal.open("phone");
   } else if (mod && e.key.toLowerCase() === "f") {
-    e.preventDefault();
-    sessionList.focusSearch();
-  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     if (settingsDialog?.open) return;
+    e.preventDefault();
+    if (store.getState().nav === "memory") memorySearch.focusSearch();
+    else sessionList.focusSearch();
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (settingsDialog?.open || store.getState().nav === "memory") return;
     const tag = document.activeElement?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     const list = selectVisibleSessions(store.getState());

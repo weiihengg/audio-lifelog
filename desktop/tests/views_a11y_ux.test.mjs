@@ -30,7 +30,7 @@ describe("Desktop views: ease of use, live feedback & accessibility", () => {
       render(store.getState());
 
       const navBtns = el.querySelectorAll(".nav-item");
-      assert.equal(navBtns.length, 3);
+      assert.equal(navBtns.length, 4);
       assert.equal(navBtns[0].getAttribute("aria-current"), "page");
 
       // Active job updates sidebar live status copy clearly

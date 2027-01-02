@@ -11,6 +11,16 @@ const APP_SLICE_KEYS = [
   "whisperModel",
   "updateChannel",
   "inFlight",
+  "memoryQuery",
+  "memoryMode",
+  "memoryBudget",
+  "memoryNetworkFilter",
+  "memoryTagFilter",
+  "memoryResults",
+  "memoryLoading",
+  "memoryError",
+  "memorySelectedSessionId",
+  "pendingSeek",
 ];
 
 /** Returns a predicate that is true only when a top-level shell field changes. */

@@ -1110,3 +1110,139 @@
     opacity: 0;
   }
 }
+
+/* Hindsight Memory Search & Provenance Metadata */
+.memory-search-form {
+  display: flex;
+  gap: var(--s-2);
+  align-items: center;
+}
+
+.memory-search-form .search-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.memory-filters {
+  margin-top: var(--s-1);
+}
+
+.memory-status {
+  margin: 0;
+}
+
+.memory-error {
+  margin: var(--s-1) 0 0;
+}
+
+.memory-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-2);
+}
+
+.memory-empty-hint {
+  padding: var(--s-3) var(--s-2);
+}
+
+.memory-filter-label {
+  margin-top: var(--s-2);
+}
+
+.memory-mode-hint {
+  margin: 0;
+}
+
+.memory-hit-warning {
+  color: var(--amber);
+}
+
+.memory-metadata-value {
+  word-break: break-all;
+}
+
+.memory-answer {
+  padding: var(--s-3);
+  margin-bottom: var(--s-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.memory-answer-text {
+  margin: var(--s-1) 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+
+.memory-hit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-2);
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+
+.memory-hit.selected {
+  background: var(--selected);
+}
+
+.memory-hit-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.memory-hit-meta {
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.memory-hit-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+
+.memory-hit-badges {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+
+.doc-meta-details {
+  margin: 0 0 var(--s-3);
+}
+
+.audio-part-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-bottom: var(--s-2);
+}
+
+.memory-details-block {
+  margin-top: var(--s-4);
+}
+
+.metadata-kv {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: var(--s-2);
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.metadata-kv:first-of-type {
+  margin-top: var(--s-2);
+}

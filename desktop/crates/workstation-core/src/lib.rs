@@ -1,6 +1,8 @@
 pub mod hindsight;
+pub mod hindsight_search;
 pub mod http_policy;
 pub mod llm;
+pub mod metadata;
 pub mod models;
 pub mod network;
 pub mod processor;

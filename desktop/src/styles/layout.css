@@ -195,6 +195,10 @@
   min-height: 0;
 }
 
+.list-pane[hidden] {
+  display: none;
+}
+
 .list-header {
   padding: var(--s-3) var(--s-3) var(--s-2);
   border-bottom: 1px solid var(--line);
@@ -205,8 +209,10 @@
 
 .list-title-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
+  gap: var(--s-2);
+  flex-wrap: wrap;
   padding: 0 2px;
 }
 

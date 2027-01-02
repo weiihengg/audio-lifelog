@@ -1,9 +1,9 @@
-# Hindsight Memory Provider (v0.0.9 — Phase 1 Implemented, PR #126)
+# Hindsight Memory Provider (v0.0.9 — Phase 1 & Phase 2 Implemented)
 
-> **Status:** **Phase 1 implemented** on `feat/v0.0.9-hindsight-memory` (**PR #126**, `Refs #119`). Phase 2 (**Recall / Reflect** search view) remains planned for a follow-up PR.
+> **Status:** **Phase 1 implemented** (**PR #126**, `Refs #119`). **Phase 2 (canonical audio metadata mapping, Recall / Reflect search, and Original Audio resolution)** implemented on `feat/hindsight-audio-metadata-search`.
 
 ## Goal
-Use a **self-hosted Hindsight** instance as the primary long-term memory provider (`retain`, `recall`, `reflect`) once local audio transcription and LLM extraction are proven reliable.
+Use a **self-hosted Hindsight** instance as the primary long-term memory provider (`retain`, `recall`, `reflect`) with full audio metadata mapping so users can search across uploaded & processed recordings and jump directly back to the exact original audio file and timestamp offset.
 
 ## Privacy & Transport Constraints (Implemented)
 - Aligns with [INTENT.md](INTENT.md) and [CODE_STANDARDS.md](../standards/CODE_STANDARDS.md):
@@ -21,19 +21,29 @@ Use a **self-hosted Hindsight** instance as the primary long-term memory provide
 4. **Pipeline & retry state (`hindsight_status.json`):** idempotent skip on matching `(payload_sha256, bank_id, base_url_origin)`, atomic writes on success/failure leaving `Archive/` untouched, and shared `ActiveJobGuard` on `memory:{session_id}` between `maybe_auto_retain` and manual retain.
 5. **Desktop UI (Quiet Instrument):** 5th **Memory** Settings tab (`enabled`, `base_url`, `bank_id`, collapsible `Advanced (API key)` + `Clear Key` expanded when saved, content toggles, `auto_retain`, `Test Connection`, `Save`), zero clutter when disabled, Inspector status pill (`Indexed` / `Pending` / `Sync failed`), `Save to Memory` / `Retry Sync` / `Re-index` action with `Indexing…` duplicate-click guard, `Needs Retry` integration, and `role="alert"` error recovery.
 
-## Verification Status (2027-01-01)
-- `cargo test --manifest-path desktop/Cargo.toml -p workstation-core` → **PASS (37/37 in 0.32s)** (including `hindsight` 8/8)
-- `cargo test --manifest-path desktop/Cargo.toml --lib hindsight_command_tests` → **PASS (2/2 in 0.06s)**
-- `cargo clippy --manifest-path desktop/Cargo.toml --all-targets -- -D warnings` → **PASS (0 warnings)**
-- `cd desktop && npm run build && node --test tests/*.test.mjs` → **PASS (36/36 in 820.59ms, `vite build` 1.79s)**
-- `ruff check backend release tests && python3 -m unittest tests/unit/test_ui_qa_gate.py -v` → **PASS (8/8 in 0.029s)**
+## Verification Status — Phase 2 (2027-01-02)
+- `cargo clippy --manifest-path desktop/Cargo.toml --all-targets -- -D warnings` → **PASS (0 warnings, 7.81s)**
+- `cargo test --manifest-path desktop/Cargo.toml -p workstation-core` → **PASS (88/88 in 0.79s, 0 doc-tests)**
+- `cargo test --manifest-path desktop/Cargo.toml --lib` → **PASS (3/3 `hindsight_command_tests` in 0.07s + 88/88 `workstation-core` in 0.79s)**
+- `cd desktop && npm run build && node --test tests/*.test.mjs` → **PASS (`vite build` 1.75s, `dist/index.html 0.99 kB`, `dist/assets/index-D7gHvVot.css 22.74 kB`, `dist/assets/index-CfP5PqZM.js 137.57 kB`; 66/66 JS tests in 14 suites)**
+- `ruff check backend release tests && python3 -m unittest discover -s tests -v` → **PASS (ruff exit 0; 116/116 Python tests in 26.728s, including `UiQaGateTest`)**
+- Android Gradle (`android/` untouched) → **NOT EXECUTED (unchanged module)**
 - Native macOS `.dmg` / Windows `.exe` WebView & live self-hosted Hindsight server → **NOT EXECUTED (OS/hardware gap)**
-- QA scorecard rows: `UX-MEM-01`..`UX-MEM-04` in [UI_QA_CHECKLIST.md](../standards/UI_QA_CHECKLIST.md)
-- QA log: `.agents/qa_logs/v0.0.9_hindsight_qa_20261231.md`
+- QA scorecard rows: `UX-MEM-01`..`UX-MEM-06` in [UI_QA_CHECKLIST.md](../standards/UI_QA_CHECKLIST.md)
+- QA log: `.agents/qa_logs/hindsight_audio_metadata_qa_20270102.md`
+
+### Phase 1 Historical Verification (2027-01-01, PR #126)
+- `workstation-core` `37/37`, `hindsight_command_tests` `2/2`, `clippy` 0 warnings, JS `36/36`, `test_ui_qa_gate.py` `8/8` (QA log: `.agents/qa_logs/v0.0.9_hindsight_qa_20261231.md`).
+
+## Phase 2 Architecture & Seams (Audio Metadata Mapping + Recall / Reflect)
+1. **Canonical audio metadata (`metadata.rs` / `audio_metadata.json`):** atomically written on phone upload (`receiver.rs`), manual Desktop import (`import_audio_file`), and transcription completion (`processor.rs`), merging Android companion JSON (`start`, `end`, `duration`, `pauseCount`, `codec`, `container`, `audioSource`, `sampleRateHz`, `channels`, `bitrateBps`, `networkName`, `orientationMode`, `batteryImpact`), streaming SHA-256 digests, cumulative multi-part offsets, `transcript.json` metadata (`language`, `audio_duration_s`, `part_offsets`), optional `phone_manifest.json` hints, normalized tags, and deterministic `hindsight_document_id` (`audio-lifelog:<session_id>`). Never overwrites existing capture provenance during reprocessing; fails loud on corrupt JSON.
+2. **Fast non-hashing listing & local metadata search (`storage.rs`, `store.js`):** `list_sessions` attaches `AudioMetadataSummary` without hashing audio bytes; local search matches uploaded & processed sessions by `network_name`, `orientation_mode`, `codec`, `language`, `recorded_at`, `audio_filenames`, `primary_audio_sha256`, `hindsight_document_id`, and `tags`.
+3. **Compliant Hindsight `retain`, `recall`, and `reflect` (`hindsight.rs`):** `retain` sends deterministic `document_id`, ISO-8601 `timestamp` (omitted if unknown), `tags`, and string-only `metadata` (`BTreeMap<String, String>`), plus `## Recording Metadata` and timestamped/part-tagged transcript lines. `recall` calls `POST /v1/default/banks/{bank_id}/memories/recall` (with `include.chunks`) and `reflect` calls `POST /v1/default/banks/{bank_id}/reflect` (with `include.facts`), both reusing capped streaming reads (boolean truncation flag), redirect refusal, and secret redaction.
+4. **Original Audio Resolver (`hindsight_search.rs`):** maps hits and `reflect` `based_on` citations back to local `Archive`/`Processing`/`Incoming` sessions using strict priority (`session_id` → `document_id` → `context` → `tag` → `remote_id` → `audio_sha256`), validates all names with `is_safe_segment`, parses `[MM:SS]`/`[HH:MM:SS]` and `[part_xxx.opus]` hints into `(filename, part_offset_s)`, verifies on-disk SHA-256 lazily with per-query caching (`verified` / `mismatch` / `unverified` / `missing`), and never fabricates missing local audio.
+5. **Desktop UI (`memory_search.js`, `components/memory_hit.js`, `inspector.js`):** 4th sidebar view **Ask Memory** with Recall/Reflect toggle, collapsible `Filters` (`Location / Wi-Fi`, `Tag`, `Search depth`), duplicate-submit guard, integrity badges (icon dot + text), Reflect synthesized answer, and `Play at M:SS` / `Open Original Audio` jumps that switch multi-part audio selection and seek the waveform player directly to the offset.
 
 ## Remaining Work / Follow-Up
-- **Phase 2 PR:** Recall/Reflect search view (`POST .../recall` & `POST .../reflect`).
-- **Live server validation:** Verify Phase 1 against a running self-hosted Hindsight instance (confirming `id`/`operation_id` receipt field and auth behavior).
+- **Live server validation:** Verify retain, recall, and reflect against a running self-hosted Hindsight instance (confirming `id`/`operation_id` receipt field, `chunks` map, and `based_on` shape).
 - **Non-blocking hardening follow-ups:** Cross-process claim file for concurrent retains, extracting `renderMemoryTab` out of `settings_modal.js` (sharing Clear-Key logic with AI tab), and surfacing `attempt_count` + unknown states in `storage.rs`.
 
 ## Issue #135 Cleanup (PR #137 — AI Notes, Memory & Local Tools)

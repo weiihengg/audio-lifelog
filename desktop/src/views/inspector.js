@@ -3,6 +3,9 @@ import { createAudioPlayer } from "../components/audio_player.js";
 import {
   formatBytes,
   formatDurationMs,
+  formatMetadataLine,
+  formatOrientationLabel,
+  formatRecordedAt,
   formatTimeOfDay,
   formatTranscript,
   humanSessionTitle,
@@ -12,7 +15,7 @@ import {
 } from "../core/copy.js";
 import { ipc } from "../core/ipc.js";
 import { isPhoneSyncActive, selectActiveSession } from "../core/store.js";
-import { findPrimaryAudioFile } from "../core/waveform.js";
+import { findPrimaryAudioFile, isAudioFilename } from "../core/waveform.js";
 
 export function mountOnboarding(status, { onImport, onOpenSettings }) {
   const wrap = document.createElement("div");
@@ -81,6 +84,9 @@ export function mountInspector(
   let loadedText = "";
   let activePlayerKey = "";
   let activePlayer = null;
+  let selectedAudioBySession = new Map();
+  let lastHandledSeekNonce = 0;
+  let seekNotice = null; // { sessionId, missingName, mismatch }
 
   function disposeActivePlayer() {
     if (activePlayer) {
@@ -164,7 +170,12 @@ export function mountInspector(
       } else {
         const empty = document.createElement("p");
         empty.className = "doc-empty";
-        empty.textContent = "Select a recording on the left to read its notes and transcript.";
+        empty.textContent =
+          state.nav === "memory"
+            ? state.hindsightConfig?.enabled
+              ? "Select a memory result on the left to open and play its original audio."
+              : "Turn on Memory in Settings to search your recordings."
+            : "Select a recording on the left to read its notes and transcript.";
         scroll.replaceChildren(empty);
       }
       return;
@@ -275,6 +286,9 @@ export function mountInspector(
         memBtn.type = "button";
         memBtn.className = session.has_hindsight_error ? "btn primary" : "btn";
         memBtn.disabled = Boolean(activeJob) || !memoryEnabled;
+        if (!memoryEnabled) {
+          memBtn.title = "Turn on Memory in Settings to sync.";
+        }
         memBtn.textContent =
           activeJob === "indexing"
             ? "Indexing…"
@@ -350,7 +364,78 @@ export function mountInspector(
     }
     article.append(h, meta);
 
-    const primaryAudio = findPrimaryAudioFile(session.files);
+    const mappedMetaLine = formatMetadataLine(session.metadata);
+    if (mappedMetaLine) {
+      const subMeta = document.createElement("p");
+      subMeta.className = "setting-hint tabular doc-meta-details";
+      subMeta.textContent = mappedMetaLine;
+      article.appendChild(subMeta);
+    }
+
+    const audioFiles = (session.files ?? [])
+      .filter((f) => f && typeof f.filename === "string" && isAudioFilename(f.filename))
+      .slice()
+      .sort((a, b) => a.filename.localeCompare(b.filename));
+
+    if (seekNotice && seekNotice.sessionId !== session.session_id) {
+      seekNotice = null;
+    }
+    const pendingSeek =
+      state.pendingSeek &&
+      state.pendingSeek.sessionId === session.session_id &&
+      state.pendingSeek.nonce !== lastHandledSeekNonce
+        ? state.pendingSeek
+        : null;
+    const targetExists = pendingSeek?.filename
+      ? audioFiles.some((f) => f.filename === pendingSeek.filename)
+      : false;
+    if (pendingSeek) {
+      if (targetExists) {
+        selectedAudioBySession.set(session.session_id, pendingSeek.filename);
+        seekNotice =
+          pendingSeek.integrity === "mismatch"
+            ? { sessionId: session.session_id, missingName: "", mismatch: true }
+            : null;
+      } else {
+        lastHandledSeekNonce = pendingSeek.nonce;
+        seekNotice = {
+          sessionId: session.session_id,
+          missingName: pendingSeek.filename || "original audio",
+          mismatch: false,
+        };
+      }
+    }
+
+    const chosenName = selectedAudioBySession.get(session.session_id);
+    const primaryAudio =
+      (chosenName ? audioFiles.find((f) => f.filename === chosenName) : null) ||
+      findPrimaryAudioFile(session.files);
+
+    if (audioFiles.length > 1) {
+      const partWrap = document.createElement("div");
+      partWrap.className = "audio-part-row";
+      const partLabel = document.createElement("label");
+      partLabel.className = "setting-label";
+      partLabel.setAttribute("for", "inspector-audio-part");
+      partLabel.textContent = "Audio part";
+      const partSelect = document.createElement("select");
+      partSelect.id = "inspector-audio-part";
+      partSelect.className = "select";
+      for (const af of audioFiles) {
+        const opt = document.createElement("option");
+        opt.value = af.filename;
+        opt.textContent = af.filename;
+        if (primaryAudio && af.filename === primaryAudio.filename) opt.selected = true;
+        partSelect.appendChild(opt);
+      }
+      partSelect.addEventListener("change", () => {
+        selectedAudioBySession.set(session.session_id, partSelect.value);
+        render(store.getState());
+      });
+      partWrap.append(partLabel, partSelect);
+      article.appendChild(partWrap);
+    }
+
     if (primaryAudio) {
       const nextKey = `${session.session_id}:${primaryAudio.filename}`;
       if (nextKey !== activePlayerKey) {
@@ -362,8 +447,43 @@ export function mountInspector(
         });
       }
       article.appendChild(activePlayer.element);
+      if (pendingSeek && targetExists) {
+        lastHandledSeekNonce = pendingSeek.nonce;
+        const player = activePlayer;
+        const seekTarget = pendingSeek.offsetSec;
+        if (typeof seekTarget === "number" && Number.isFinite(seekTarget) && seekTarget >= 0) {
+          player.ensureLoaded().then((ok) => {
+            if (ok && activePlayer === player) {
+              player.seekTo(seekTarget);
+            }
+          });
+        }
+      }
     } else {
       disposeActivePlayer();
+    }
+
+    if (seekNotice?.missingName) {
+      const missingCallout = document.createElement("div");
+      missingCallout.className = "doc-callout";
+      missingCallout.setAttribute("role", "alert");
+      missingCallout.textContent = `Original audio file '${seekNotice.missingName}' isn't available locally.`;
+      article.appendChild(missingCallout);
+    } else if (seekNotice?.mismatch) {
+      const mismatchCallout = document.createElement("div");
+      mismatchCallout.className = "doc-callout";
+      mismatchCallout.setAttribute("role", "alert");
+      mismatchCallout.textContent =
+        "Warning: this local audio file does not match the fingerprint saved in Memory.";
+      article.appendChild(mismatchCallout);
+    }
+
+    if (session.metadata_error) {
+      const metaCallout = document.createElement("div");
+      metaCallout.className = "doc-callout";
+      metaCallout.setAttribute("role", "alert");
+      metaCallout.textContent = `Could not read recording metadata: ${session.metadata_error}`;
+      article.appendChild(metaCallout);
     }
 
     if (session.error_preview) {
@@ -409,6 +529,39 @@ export function mountInspector(
         list.appendChild(row);
       }
       article.appendChild(list);
+      if (session.metadata) {
+        const details = document.createElement("details");
+        details.className = "details-block memory-details-block";
+        const sum = document.createElement("summary");
+        sum.textContent = "Recording metadata";
+        details.appendChild(sum);
+        const rows = [
+          ["Source", session.metadata.source],
+          ["Recorded", formatRecordedAt(session.metadata.recorded_at)],
+          ["Location / Wi-Fi", session.metadata.network_name],
+          ["Posture", formatOrientationLabel(session.metadata.orientation_mode)],
+          ["Codec", session.metadata.codec],
+          ["Language", session.metadata.language],
+          ["Primary audio", session.metadata.primary_audio_file],
+          ["Audio fingerprint", session.metadata.primary_audio_sha256],
+          ["Saved record ID", session.metadata.hindsight_document_id],
+          ["Tags", (session.metadata.tags ?? []).join(", ")],
+        ];
+        for (const [k, v] of rows) {
+          if (!v) continue;
+          const row = document.createElement("div");
+          row.className = "metadata-kv";
+          const kl = document.createElement("span");
+          kl.className = "setting-hint";
+          kl.textContent = k;
+          const vl = document.createElement("span");
+          vl.className = "memory-metadata-value";
+          vl.textContent = String(v);
+          row.append(kl, vl);
+          details.appendChild(row);
+        }
+        article.appendChild(details);
+      }
     } else if (state.inspectorTab === "summary") {
       if (!session.has_summary_txt) {
         const empty = document.createElement("p");
@@ -439,7 +592,11 @@ export function mountInspector(
       }
     }
 
+    const hadPartSelectFocus = document.activeElement?.id === "inspector-audio-part";
     scroll.replaceChildren(article);
+    if (hadPartSelectFocus) {
+      article.querySelector("#inspector-audio-part")?.focus?.();
+    }
     footerRight.textContent = session.session_id;
   };
 }
