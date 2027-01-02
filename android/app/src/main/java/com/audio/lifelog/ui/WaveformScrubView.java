@@ -9,19 +9,20 @@ import android.graphics.drawable.ColorDrawable;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.View;
-import android.widget.SeekBar;
+
+import androidx.appcompat.widget.AppCompatSeekBar;
 
 import com.audio.lifelog.R;
 import com.audio.lifelog.dashboard.WaveformEnvelope;
 
 /**
- * Calm monochrome voice-waveform scrubber that extends {@link SeekBar} so native drag handling,
- * keyboard stepping, and TalkBack range semantics remain intact.
+ * Calm monochrome voice-waveform scrubber that extends {@link AppCompatSeekBar} so native drag
+ * handling, keyboard stepping, and TalkBack range semantics remain intact.
  *
  * <p>Only renders vertical amplitude bars when backed by a real {@link WaveformEnvelope}; when no
  * waveform is available (loading, pruned, or unsupported codec), renders an honest hairline track.
  */
-public final class WaveformScrubView extends SeekBar {
+public final class WaveformScrubView extends AppCompatSeekBar {
     private static final float MIN_BAR_HEIGHT_DP = 2.5f;
     private static final float PLAYHEAD_WIDTH_DP = 2f;
     private static final float BASELINE_TRACK_DP = 2.5f;

@@ -76,6 +76,11 @@ public final class JdkHttpConnectionOpener implements HttpConnectionOpener {
         }
 
         @Override
+        public void setInstanceFollowRedirects(boolean followRedirects) {
+            delegate.setInstanceFollowRedirects(followRedirects);
+        }
+
+        @Override
         public OutputStream getOutputStream() throws IOException {
             return delegate.getOutputStream();
         }

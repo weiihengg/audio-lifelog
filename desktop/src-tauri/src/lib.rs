@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use workstation_core::hindsight::{
     hindsight_url_origin, load_hindsight_config, probe_hindsight_endpoint, retain_session_memory,
     save_hindsight_config, validate_and_normalize_hindsight_url, validate_bank_id, HindsightConfig,
@@ -21,10 +21,12 @@ use workstation_core::processor::{
 };
 use workstation_core::receiver::{build_router, ReceiverState, DEFAULT_PORT};
 use workstation_core::storage::{
-    ensure_layout, is_safe_segment, list_sessions, load_or_create_token, load_storage_root,
-    read_session_audio_bytes, regenerate_token, resolve_session_file, sanitize_segment,
-    save_storage_root, SessionSummary, TransferRecord, ALLOWED_AUDIO_EXTS,
+    ensure_layout, is_safe_segment, list_sessions, load_or_create_token, load_phone_manifest,
+    load_storage_root, merge_phone_manifest_with_sessions, read_session_audio_bytes,
+    regenerate_token, resolve_session_file, sanitize_segment, save_storage_root,
+    PhoneRecordingView, SessionSummary, TransferRecord, ALLOWED_AUDIO_EXTS,
 };
+use workstation_core::sync_queue::SyncProgressSnapshot;
 use workstation_core::tls::{load_or_create_tls_identity, rustls_server_config, serve_tls};
 use workstation_core::updater::{
     current_platform_exts, download_verified_asset, preflight_install_target,
@@ -33,6 +35,7 @@ use workstation_core::updater::{
 
 const ALLOWED_EXTERNAL_PREFIX: &str = "https://github.com/weiihengg/audio-lifelog";
 const MAX_INSPECTOR_TEXT_BYTES: usize = 512 * 1024;
+const PHONE_SYNC_PROGRESS_EVENT: &str = "phone-sync-progress";
 
 pub struct AppState {
     pub receiver: Arc<ReceiverState>,
@@ -214,6 +217,40 @@ fn get_transfers(state: State<'_, AppState>) -> Result<Vec<TransferRecord>, Stri
 fn get_sessions(state: State<'_, AppState>) -> Result<Vec<SessionSummary>, String> {
     let root = read_lock(&state.receiver.storage_root, "storage_root")?.clone();
     list_sessions(&root).map_err(|e| format!("Failed to list sessions: {e}"))
+}
+
+#[tauri::command]
+fn list_phone_recordings(state: State<'_, AppState>) -> Result<Vec<PhoneRecordingView>, String> {
+    let root = read_lock(&state.receiver.storage_root, "storage_root")?.clone();
+    let known_shas: HashSet<String> = read_lock(&state.receiver.transfers, "transfers")?
+        .iter()
+        .map(|t| t.sha256.to_ascii_lowercase())
+        .collect();
+    let manifest = load_phone_manifest(&root)?;
+    let local = list_sessions(&root).map_err(|e| format!("Failed to list sessions: {e}"))?;
+    Ok(merge_phone_manifest_with_sessions(
+        &manifest,
+        &local,
+        &known_shas,
+    ))
+}
+
+#[tauri::command]
+fn start_phone_sync(
+    session_ids: Option<Vec<String>>,
+    state: State<'_, AppState>,
+) -> Result<SyncProgressSnapshot, String> {
+    state.receiver.start_phone_sync(session_ids)
+}
+
+#[tauri::command]
+fn cancel_phone_sync(state: State<'_, AppState>) -> Result<SyncProgressSnapshot, String> {
+    Ok(state.receiver.cancel_phone_sync())
+}
+
+#[tauri::command]
+fn get_phone_sync_status(state: State<'_, AppState>) -> Result<SyncProgressSnapshot, String> {
+    Ok(state.receiver.phone_sync_status())
 }
 
 #[tauri::command]
@@ -820,6 +857,11 @@ pub fn run() {
             cert_sha256,
         })
         .setup(|app| {
+            let handle = app.handle().clone();
+            let receiver_state = app.state::<AppState>().receiver.clone();
+            receiver_state.set_sync_progress_listener(Arc::new(move |snapshot| {
+                let _ = handle.emit(PHONE_SYNC_PROGRESS_EVENT, &snapshot);
+            }));
             setup_tray(app.handle())?;
             Ok(())
         })
@@ -833,6 +875,10 @@ pub fn run() {
             get_status,
             get_transfers,
             get_sessions,
+            list_phone_recordings,
+            start_phone_sync,
+            cancel_phone_sync,
+            get_phone_sync_status,
             get_session_file_text,
             get_session_audio_bytes,
             save_session_file_as,

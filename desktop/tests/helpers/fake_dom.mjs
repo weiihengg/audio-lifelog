@@ -128,6 +128,9 @@ export class FakeElement {
   }
   focus() {
     this._focused = true;
+    if (globalThis.document) {
+      globalThis.document.activeElement = this;
+    }
   }
   select() {
     this._selected = true;
@@ -183,6 +186,7 @@ export function installFakeDom({ onInvoke, clipboardWrite } = {}) {
 
   globalThis.document = {
     hidden: true,
+    activeElement: null,
     createElement: (tag) => new FakeElement(tag),
     createDocumentFragment: () => new FakeElement("#FRAGMENT"),
   };

@@ -17,7 +17,7 @@
             android:id="@+id/timeline_pip"
             android:layout_width="10dp"
             android:layout_height="10dp"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="16dp"
             android:background="@drawable/bg_status_dot" />
 
         <View
@@ -35,7 +35,7 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
-        android:layout_marginBottom="6dp"
+        android:layout_marginBottom="8dp"
         android:layout_weight="1">
 
         <LinearLayout

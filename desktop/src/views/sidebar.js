@@ -133,7 +133,7 @@ export function mountSidebar(container, store, { onImport, onOpenSettings, now =
   container.replaceChildren(brand, nav, spacer, actions);
 
   return function render(state) {
-    const counts = selectNavCounts(state.sessions);
+    const counts = selectNavCounts(state.sessions, state.phoneRecordings);
     for (const [id, refs] of buttons.entries()) {
       const active = state.nav === id;
       refs.btn.classList.toggle("active", active);

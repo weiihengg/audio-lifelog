@@ -347,6 +347,194 @@
   white-space: nowrap;
 }
 
+/* Day-grouped expandable recording sections (#131) */
+.day-group + .day-group {
+  margin-top: var(--s-2);
+}
+
+.day-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.day-group-header:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.day-group-chevron {
+  width: 10px;
+  font-size: 10px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.day-group-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.day-group-count {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.day-group-items {
+  display: flex;
+  flex-direction: column;
+}
+
+.on-phone-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.audio-disabled-note {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-3) 0;
+  margin-bottom: var(--s-5);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+/* Phone sync progress banner & import actions (#132) */
+.sync-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-4);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line-strong);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.sync-banner[hidden] {
+  display: none;
+}
+
+.sync-banner.is-error {
+  border-bottom-color: var(--ink);
+}
+
+.sync-banner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
+.sync-banner-copy {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.sync-banner-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sync-banner-metrics {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.sync-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-shrink: 0;
+}
+
+.sync-banner-percent {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sync-banner-btn {
+  padding: var(--s-1) var(--s-3);
+  font-size: 12px;
+}
+
+.sync-progress-track {
+  width: 100%;
+  height: var(--s-1);
+  background: var(--line);
+  border-radius: var(--r-pill);
+  overflow: hidden;
+}
+
+.sync-progress-track[hidden] {
+  display: none;
+}
+
+.sync-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--ink);
+  transition: width 0.18s ease;
+}
+
+.sync-all-btn {
+  width: 100%;
+  justify-content: center;
+  margin-bottom: var(--s-1);
+}
+
+.on-phone-import-btn {
+  padding: var(--s-1) var(--s-2);
+  font-size: 12px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.session-row-bottom {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.session-row-bottom .session-row-meta {
+  flex: 1;
+  min-width: 0;
+}
+
 /* Inspector prose */
 .doc-title {
   margin: 0 0 4px 0;
@@ -788,6 +976,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sync-progress-fill {
+    transition: none;
+  }
+  .day-group-header {
+    transition: none;
+  }
   .audio-deck.is-playing .waveform-playhead {
     animation: none;
   }
