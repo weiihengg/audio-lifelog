@@ -40,6 +40,9 @@ export function createStore({ storage = defaultStorage(), ...initial } = {}) {
     inspectorTab: "summary", // "summary" | "transcript" | "files"
     status: null,
     sessions: [],
+    phoneRecordings: [],
+    phoneSync: null,
+    phoneSyncDismissedAtMs: 0,
     llmConfig: null,
     hindsightConfig: null,
     modelCatalog: null,
@@ -92,7 +95,49 @@ export function createStore({ storage = defaultStorage(), ...initial } = {}) {
   };
 }
 
-export function selectNavCounts(sessions = []) {
+/**
+ * Deduplicates phone-only manifest entries against locally present sessions by `session_id`.
+ * Rust (`merge_phone_manifest_with_sessions`) additionally deduplicates by known `transfers`
+ * SHA-256 digests before returning `phoneRecordings`. Android keeps `session_id` stable for the
+ * lifetime of a recording; reinstalling the app may generate new ids unless matched by SHA-256.
+ */
+function onPhoneOnlyEntries(sessions = [], phoneRecordings = []) {
+  const localIds = new Set((sessions ?? []).map((s) => s.session_id));
+  const out = [];
+  for (const r of phoneRecordings ?? []) {
+    if (!r || r.sync_status !== "on_phone") continue;
+    if (localIds.has(r.session_id)) continue;
+    out.push({
+      session_id: r.session_id,
+      display_name: r.display_name || r.session_id,
+      recorded_at_ms: r.recorded_at_ms,
+      duration_ms: r.duration_ms ?? null,
+      size_bytes: r.size_bytes ?? 0,
+      sha256: r.sha256 ?? null,
+      sync_status: "on_phone",
+      on_phone: true,
+      stage: "On phone",
+      files: [],
+      has_transcript: false,
+      has_summary_txt: false,
+      has_processing_error: false,
+      has_extraction_error: false,
+      error_preview: null,
+    });
+  }
+  return out;
+}
+
+export function countUnimportedPhoneRecordings(sessions = [], phoneRecordings = []) {
+  return onPhoneOnlyEntries(sessions, phoneRecordings).length;
+}
+
+export function isPhoneSyncActive(syncState) {
+  const s = syncState?.state;
+  return s === "waiting_for_phone" || s === "syncing" || s === "cancelling";
+}
+
+export function selectNavCounts(sessions = [], phoneRecordings = []) {
   let inbox = 0;
   let notes = 0;
   let retry = 0;
@@ -106,13 +151,24 @@ export function selectNavCounts(sessions = []) {
       notes += 1;
     }
   }
+  inbox += onPhoneOnlyEntries(sessions, phoneRecordings).length;
   return { inbox, notes, retry };
 }
 
 export function selectVisibleSessions(state) {
   const needle = (state.search ?? "").trim().toLowerCase();
-  return (state.sessions ?? []).filter((s) => {
-    if (state.nav === "inbox" && s.stage !== "Incoming" && s.stage !== "Processing") {
+  const baseSessions = state.sessions ?? [];
+  const candidates =
+    state.nav === "inbox"
+      ? [...baseSessions, ...onPhoneOnlyEntries(baseSessions, state.phoneRecordings)]
+      : baseSessions;
+  return candidates.filter((s) => {
+    if (
+      state.nav === "inbox" &&
+      !s.on_phone &&
+      s.stage !== "Incoming" &&
+      s.stage !== "Processing"
+    ) {
       return false;
     }
     if (state.nav === "notes" && s.stage !== "Archive") {
@@ -129,10 +185,23 @@ export function selectVisibleSessions(state) {
     if (!needle) return true;
     return (
       s.session_id.toLowerCase().includes(needle) ||
+      (s.display_name ?? "").toLowerCase().includes(needle) ||
       (s.error_preview ?? "").toLowerCase().includes(needle) ||
       (s.files ?? []).some((f) => f.filename.toLowerCase().includes(needle))
     );
   });
+}
+
+export async function fetchPhoneRecordingsWithFallback(listPhoneRecordings, currentRecordings = []) {
+  try {
+    const recordings = await listPhoneRecordings();
+    return { phoneRecordings: recordings, phoneError: "" };
+  } catch (err) {
+    return {
+      phoneRecordings: currentRecordings,
+      phoneError: `Could not load phone recordings list: ${err}`,
+    };
+  }
 }
 
 export function selectActiveSession(state) {

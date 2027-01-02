@@ -146,6 +146,11 @@ export class FakeElement {
   close() {
     this.open = false;
   }
+  focus() {
+    if (globalThis.document) {
+      globalThis.document.activeElement = this;
+    }
+  }
   getContext() {
     return null;
   }
@@ -195,6 +200,7 @@ export function installFakeDom({ onInvoke, clipboardWrite } = {}) {
 
   globalThis.document = {
     hidden: true,
+    activeElement: null,
     createElement: (tag) => new FakeElement(tag),
     createDocumentFragment: () => new FakeElement("#FRAGMENT"),
   };

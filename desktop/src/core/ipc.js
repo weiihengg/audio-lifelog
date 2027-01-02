@@ -6,6 +6,11 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 export const ipc = {
   getStatus: () => invoke("get_status"),
   getSessions: () => invoke("get_sessions"),
+  listPhoneRecordings: () => invoke("list_phone_recordings"),
+  startPhoneSync: (sessionIds = null) => invoke("start_phone_sync", { sessionIds }),
+  cancelPhoneSync: () => invoke("cancel_phone_sync"),
+  getPhoneSyncStatus: () => invoke("get_phone_sync_status"),
+  onPhoneSyncProgress: (handler) => listen("phone-sync-progress", (event) => handler(event.payload)),
   getLlmConfig: () => invoke("get_llm_config"),
   saveLlmConfig: (payload) => invoke("save_llm_config_command", payload),
   probeLlm: (payload) => invoke("probe_llm_connection", payload),
